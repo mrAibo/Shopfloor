@@ -196,7 +196,7 @@ class Chore(Project):
         self.assertEqual(self.head(), head)
 
 
-class Land(Project):
+class LandProject(Project):
     def plan(self, *init_args, interfaces=GENERATORS):
         self.init(*init_args)
         with open(os.path.join(self.dir, "manifest.md"), "w", encoding="utf-8") as f:
@@ -221,6 +221,8 @@ class Land(Project):
         self.assertEqual(self.head(), head)
         self.assertNotEqual(self.state()["tickets"][0]["status"], "done")
 
+
+class Land(LandProject):
     def test_green_path_commits_the_zone_and_marks_the_ticket_done(self):
         self.plan()
         self.work()
@@ -301,6 +303,44 @@ class Land(Project):
         self.assertIn("worktree", out)
 
 
+class LandWithoutLock(LandProject):
+    """Пока идёт проверка, state.lock свободен; после неё условия проверяются заново. Проверка сама зовёт `ap.py`."""
+
+    def during(self, code):
+        self.plan(interfaces="Полная проверка: `{py} .autopilot/during.py`\n")
+        self.put(".autopilot/during.py", "import subprocess, sys\n"
+                 "ap = lambda *a: subprocess.run([sys.executable, '.autopilot/ap.py', *a, '--no-serve'], check=True)\n"
+                 + code + "\nprint('Ran 3 tests in 0.1s\\n\\nOK')\n")
+        self.commit_all("during")
+        self.work()
+        return self.head()
+
+    def test_another_command_works_during_the_check_and_its_write_survives(self):
+        self.during("ap('add', 'concerns', 'записано во время проверки')")
+        code, out = self.land()
+        self.assertEqual(code, 0, out)
+        state = self.state()
+        self.assertEqual(state["tickets"][0]["status"], "done")
+        self.assertIn("записано во время проверки", json.dumps(state, ensure_ascii=False))
+
+    def test_a_ticket_failed_during_the_check_is_not_landed(self):
+        head = self.during("ap('ticket', '01', 'fail', '--note', 'стоп')")
+        code, out = self.land()
+        self.refused(out, code, head, "дальше решает пользователь")
+        self.assertEqual(self.state()["tickets"][0]["status"], "failed")
+
+    def test_a_zone_file_changed_during_the_check_is_not_landed(self):
+        head = self.during("open('src/core/a.py', 'a').write('y = 2\\n')")
+        code, out = self.land()
+        self.refused(out, code, head, "изменились")
+
+    def test_files_created_by_the_check_itself_do_not_stop_the_landing(self):
+        self.during("open('coverage.xml', 'w').write('x')")
+        code, out = self.land()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.last_files(), ["src/core/a.py"])
+
+
 class CountTests(unittest.TestCase):
     def test_unittest_pytest_and_cargo_outputs(self):
         ap = load_ap()
@@ -311,6 +351,29 @@ class CountTests(unittest.TestCase):
         self.assertEqual(ap.count_tests("test result: ok. 5 passed; 0 failed; 0 ignored\n"
                                         "test result: FAILED. 2 passed; 1 failed; 0 ignored\n"), (7, 1))
         self.assertIsNone(ap.count_tests("всё хорошо\n"))
+
+    def test_expected_failures_are_not_failures(self):
+        ap = load_ap()
+        self.assertEqual(ap.count_tests("Ran 3 tests in 0.1s\n\nOK (expected failures=1)\n"), (3, 0))
+        self.assertEqual(ap.count_tests("Ran 4 tests in 0.1s\n\nFAILED (failures=1, expected failures=2)\n"), (3, 1))
+
+    def test_javascript_and_go_outputs(self):
+        # строки сняты с настоящих запусков jest, vitest 5, mocha, node 22 и go
+        ap = load_ap()
+        for name, text, want in (
+                ("jest", "Test Suites: 1 failed, 1 passed, 2 total\n"
+                         "Tests:       1 failed, 1 skipped, 2 passed, 4 total\nSnapshots:   0 total\n", (2, 1)),
+                ("vitest", " Test Files  1 failed | 1 passed (2)\n      Tests  1 failed | 2 passed | 1 skipped (4)\n", (2, 1)),
+                ("vitest, цвет", "\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m1 passed\x1b[39m\x1b[22m\x1b[90m (1)\x1b[39m\n", (1, 0)),
+                ("mocha", "  ✔ ok\n\n  2 passing (2ms)\n  1 pending\n  1 failing\n\n  1) bad:\n", (2, 1)),
+                ("mocha, имя теста как у pytest", "  ✔ is not failed in 3s\n\n  1 passing (2ms)\n", (1, 0)),
+                ("node tap", "# tests 5\n# pass 2\n# fail 1\n# cancelled 1\n# skipped 1\n", (2, 2)),
+                ("node spec", "ℹ tests 1\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\n", (1, 0)),
+                ("go -v", "--- PASS: TestA (0.00s)\n    --- PASS: TestA/sub (0.00s)\n--- FAIL: TestB (0.00s)\n"
+                          "--- SKIP: TestS (0.00s)\nFAIL\tx/a\t0.002s\n", (1, 1)),
+                ("go без -v", "ok  \tx/b\t0.002s\n", None)):
+            with self.subTest(name):
+                self.assertEqual(ap.count_tests(text), want)
 
 
 class Bootstrap(Project):

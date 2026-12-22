@@ -43,7 +43,7 @@ Once, before Phase 1, together with the dashboard and the memory file. **A hint,
 
 ```
 Режим: полуавтомат · глубина: обычная — спрошу только то, что в задаче не определено, дальше соберу сам.
-Дашборд открыл — обновляется сам: http://localhost:PORT/dashboard.html
+Дашборд открыл — обновляется сам. Открыть в браузере: адрес печатает `python3 .autopilot/ap.py url`
 Память проекта — AGENTS.md (+ CLAUDE.md со ссылкой).
 ↑ Доступна новая стабильная версия Autopilot: npx skills update shopfloor -g   ← показывать только для установки через npx; для 2.3-dev через Junction обновлять Git checkout, не npx
 

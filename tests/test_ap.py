@@ -2606,6 +2606,12 @@ class Run(unittest.TestCase):
             self.assertNotEqual(code, 0, args)
             self.assertIn("упал — дальше решает пользователь", out)
             self.assertEqual(self.state()["tickets"][0]["status"], "failed")
+        for args in (["start"], ["retry"], ["review"], ["repair", "--note", "x"],
+                     ["done", "--tests", "3/0", "--commit", self.commit("T01")]):
+            code, out = self.ap("ticket", "01", *args)
+            self.assertNotEqual(code, 0, args)
+            self.assertIn("упал — дальше решает пользователь", out)
+            self.assertEqual(self.state()["tickets"][0]["status"], "failed")
         code, out = self.ap("ticket", "01", "reset", "--by-user", "да, попробуй ещё раз")
         self.assertEqual(code, 0, out)
         tk = self.state()["tickets"][0]
@@ -3012,7 +3018,8 @@ class Run(unittest.TestCase):
         steps = [("tickets",), ("stage", "spec"), ("coverage", "found=0", "fixed=0", "deferred=0"),
                  ("check-plan",), ("ticket", "01", "start"), ("ticket", "01", "retry"),
                  ("ticket", "01", "repair", "--note", tag), ("ticket", "01", "review"),
-                 ("ticket", "01", "fail", "--note", tag), ("ticket", "01", "retry"),
+                 ("ticket", "01", "fail", "--note", tag),
+                 ("ticket", "01", "reset", "--by-user", "попробуй ещё раз"), ("ticket", "01", "start"),
                  ("tests", "5/0", "--seconds", "12"), ("blind", "checked=1", "matched=1"),
                  ("ask", "stop", "--note", tag), ("answered",)]
         codes = [self.ap(*step)[0] for step in steps]

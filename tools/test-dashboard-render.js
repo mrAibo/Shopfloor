@@ -62,7 +62,7 @@ function assertEscaped(name, state, expected) {
   const {html, title} = render(state);
   assert.ok(html.includes('class="cockpit-rail"'), name + ': dashboard render did not complete');
   assert.ok(!html.includes(injection), name + ': raw hostile tag reached innerHTML');
-  assert.ok(title.includes('autopilot'), name + ': document title missing');
+  assert.ok(title.includes('shopfloor'), name + ': document title missing');
   assert.ok(html.includes('&lt;img'), name + ': hostile content absent as escaped text');
   assert.ok(!expected || html.includes(expected), name + ': expected element not shown');
 }

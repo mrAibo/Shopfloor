@@ -23,7 +23,7 @@ Er funktioniert für sich allein: Du musst nichts weiter installieren.
 1. **Installieren** und den Agenten neu starten (Skills werden beim Start geladen): `npx skills add mrAibo/Shopfloor`. Details und eine Variante ohne Terminal: [Installation](#installation).
 2. **Beschreiben**: `/shopfloor Ich möchte einen Telegram-Bot, der Reparaturanfragen annimmt`, bei einer großen Idee `/shopfloor brief.md`. Je mehr du erzählst, desto weniger wird geraten.
 3. **Bauen**: In Claude Code hält Shopfloor nach dem Plan an; öffne einen **neuen Chat** im selben Ordner und tippe `/shopfloor` (der Grund steht in [So benutzt du es](#so-benutzt-du-es)). Codex läuft in einem Durchgang.
-4. **Zuschauen**: Der Agent öffnet das Dashboard selbst und nennt seine Adresse; die Seite aktualisiert sich von allein, kein Internet nötig.
+4. **Zuschauen**: Der Agent öffnet das Dashboard selbst und sagt dir, wie du es im Browser öffnest; die Seite aktualisiert sich von allein, kein Internet nötig.
 
 **Günstiger bauen:** Starte den Bau mit Sonnet (`claude --model sonnet`), öffne für jeden neuen Bau einen neuen Chat und schalte unnötige MCP-Server in der Bausitzung ab: Jeder vergrößert den Kontext des Orchestrators bei jedem Schritt.
 
@@ -205,7 +205,7 @@ Die erste Antwort des Agenten sagt dir, in welchem Modus er arbeitet und welche 
 
 ```
 Modus: Halbautomatik · Tiefe: normal — ich frage nur, was die Aufgabe offenlässt, den Rest baue ich selbst.
-Dashboard ist offen und aktualisiert sich selbst: http://localhost:52814/dashboard.html
+Dashboard ist offen und aktualisiert sich selbst. Im Browser öffnen: `python3 .autopilot/ap.py url` gibt die Adresse aus
 Projektgedächtnis — AGENTS.md (+ CLAUDE.md, das darauf verweist).
 
 Du kannst jederzeit wechseln, sag einfach:
@@ -636,7 +636,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->1416<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->1422<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 
