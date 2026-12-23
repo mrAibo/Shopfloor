@@ -1716,7 +1716,7 @@ let booted = false;
 // panel — id таска в боковой панели; focus — куда вернуть фокус после перерисовки (кнопка закрытия панели или карточка таска).
 const UI = {filter: 'all', open: {}, sec: {}, rbOkAll: false, panel: null, focus: null, combo: {open: false, q: '', i: 0}, act: {key: ''}};
 
-// Кнопки подтверждения: только ожидания из ACT_KINDS (тот же список, что ALLOWED_ACTIONS в ap.py) и только по адресу с токеном.
+// Кнопки подтверждения: только ожидания из ACT_KINDS (тот же список, что ALLOWED_ACTIONS в run_core.py) и только по адресу с токеном.
 // Первый клик «взводит» кнопку, второй шлёт POST /.ap-act по контракту; ответ не 200 или тишина — кнопка возвращается со строкой причины.
 const ACT_KINDS = ["briefing", "spec", "plan", "accept"], ACT_ARM_MS = 600;
 const hasToken = () => SERVED && /[?&]t=[^&#]+/.test(location.search || '');

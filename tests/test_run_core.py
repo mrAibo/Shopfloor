@@ -1,6 +1,7 @@
 """run_core: ядро без печати, выхода и глобальных путей; `ap.py status` — тот же словарь в JSON."""
 import ast
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,36 @@ class Core(unittest.TestCase):
                 with self.subTest(state=state), tempfile.TemporaryDirectory() as other:
                     with self.assertRaises(run_core.RunError):
                         run_core.status(project(other, **state))
+
+    def test_answer_closes_the_wait_and_hides_secrets(self):
+        wait = {"kind": "briefing", "since": "t1", "note": None}
+        key = "sk-" + "a1" * 12
+        with tempfile.TemporaryDirectory() as root:
+            base = project(root, waiting=wait, updatedAt="t1")
+            run_core.answer(base, "briefing", "t1", "ключ " + key)
+            state = state_io.read_state_file(str(Path(base) / "state.js"))
+            saved = (Path(base) / run_core.ANSWER_FILE).read_text(encoding="utf-8")
+        self.assertEqual((state["waiting"], state["waits"][0]["kind"], state["rev"]), (None, "briefing", 1))
+        self.assertIn("REDACTED", saved)
+        self.assertNotIn(key, saved + json.dumps(state))
+
+    def test_answer_refuses_by_code_and_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = project(root, waiting={"kind": "plan", "since": "t1"})
+            before = (Path(base) / "state.js").read_bytes()
+
+            def code(*args, where=base, **kw):
+                with self.assertRaises(run_core.RunError) as got:
+                    run_core.answer(where, *args, **kw)
+                return got.exception.code
+            self.assertEqual([code("plan", None), code("stop", "t1"), code("briefing", "t1", " "),
+                              code("briefing", "t1", "а" * 2001), code("spec", "t1"), code("plan", "t0")],
+                             ["bad-request", "forbidden", "bad-request", "too-large", "other-kind", "stale"])
+            with run_core.locked(base):
+                self.assertEqual(code("plan", "t1", timeout=0), "busy")
+            self.assertEqual(code("plan", "t1", where=root), "no-wait")
+            self.assertEqual(os.listdir(root), [".autopilot"])        # в папке без прогона state.lock не появился
+            self.assertEqual((Path(base) / "state.js").read_bytes(), before)
 
 
 class StatusCommand(unittest.TestCase):

@@ -3680,7 +3680,7 @@ class Pure(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "state.js")
-            with mock.patch.object(self.m, "STATE", path), \
+            with mock.patch.object(self.m, "A", d), \
                     mock.patch.object(self.m.state_io, "WINDOWS", True), \
                     mock.patch.object(self.m.state_io.time, "sleep"), \
                     mock.patch.object(self.m.state_io.os, "replace", replace):

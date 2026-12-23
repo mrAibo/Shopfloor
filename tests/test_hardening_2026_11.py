@@ -47,12 +47,12 @@ class SchemaVersion(unittest.TestCase):
             path = os.path.join(tmp, "state.js")
             with open(path, "w", encoding="utf-8") as f:
                 f.write("window.STATE = {\n  \"version\": 2\n};\n")
-            old = self.ap.STATE
-            self.ap.STATE = path
+            old = self.ap.A
+            self.ap.A = tmp
             try:
                 got = self.ap.read_state()
             finally:
-                self.ap.STATE = old
+                self.ap.A = old
         self.assertEqual(got["schemaVersion"], state_io.SCHEMA_VERSION)
 
 

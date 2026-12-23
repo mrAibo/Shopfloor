@@ -102,7 +102,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # соседн�
 import run_core  # noqa: E402
 import state_io  # noqa: E402
 from run_core import (  # noqa: E402
-    ORDER, ticket_files, manifest_table, manifest_rows, plan_contract_digest, plan_validation_digest, recount,
+    BEGIN, END, now, beat, redact_secrets,
+    ORDER, ticket_files, manifest_rows, plan_contract_digest, plan_validation_digest, recount,
     manifest_update, parse_ticket, dep_id, machine_path_hits, stage, segment_open, segment_close,
     close_passed, audit)
 RUN_LOG_WARNING = None
@@ -146,23 +147,17 @@ def graphify_note():
         return "graphify есть, карты кода нет: `%s` (локально, без ключей и модели)" % GRAPHIFY_BUILD
     return None
 RUN_LOG_FAIL = os.path.join(A, "run-log.fail")
-LOCK = os.path.join(A, "state.lock")
-ANSWER_FILE = os.path.join(A, "serve.answer.json")   # ответ с кнопки дашборда; под `serve.*` в .gitignore, в state.js не попадает
-BEGIN, END = "/*STATE-BEGIN*/", "/*STATE-END*/"
+ANSWER_FILE = os.path.join(A, run_core.ANSWER_FILE)
 WIN = os.name == "nt"
 REPO = "mrAibo/Shopfloor"
 REMOTE_SKILL = "https://raw.githubusercontent.com/%s/main/skills/shopfloor/SKILL.md" % REPO
 STOP_DELAY = 12
-BEATS_KEPT = 2000
-LOG_KEPT = 300
 WAIT_KINDS = ("briefing", "spec", "plan", "accept", "action", "stop")
-# Что кнопка дашборда может закрыть через POST /.ap-act; список дублирует ACT_KINDS шаблона. Новое действие — запись здесь,
-# в шаблоне, в tests/test_dashboard_actions.py и в ADR 0015. У `action` и `stop` кнопок нет никогда.
-ALLOWED_ACTIONS = ("briefing", "spec", "plan", "accept")
 ACT_PATH = "/.ap-act"
 ACT_BODY_MAX = 8192            # байт тела POST; больше — 413 по Content-Length, до чтения
-ACT_ANSWER_MAX = 2000          # знаков ответа в serve.answer.json
 ACT_LOCK_TIMEOUT = 10          # секунд ждать state.lock; занято — 503 busy
+# Код отказа run_core.answer → HTTP; остальное (блокировка, чтение, запись) — 503 busy.
+ACT_STATUS = {"bad-request": 400, "forbidden": 403, "no-wait": 409, "other-kind": 409, "stale": 409, "too-large": 413}
 AWAIT_DEFAULT, AWAIT_MAX = 300, 3500
 # Команды, которые значат «работа пошла дальше»: ожидание пользователя ими закрывается,
 # даже если `answered` забыли.
@@ -174,38 +169,9 @@ LISTS = {"concerns", "additions", "report", "debt.placeholders", "debt.assumptio
 BLIND_ROUNDS = 2        # слепая приёмка: проверка и одна перепроверка после таска F2
 
 
-def now():
-    return dt.datetime.now().astimezone().replace(microsecond=0).isoformat()
-
-
 def die(msg):
     print("ошибка: " + msg)
     sys.exit(1)
-
-
-# Формы секретов — те же, что в редакторе брифа (phases/1-manifest.md §1); сначала узкие, общая — последней.
-_B64 = r"[A-Za-z0-9_-]"
-SECRET_SHAPES = [(name, re.compile(rx)) for name, rx in (
-    ("PRIVATE_KEY", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)"),
-    ("DATABASE_URL", r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:[^\s@]+@\S+"),
-    ("API_KEY", r"\b(?:sk|rk|pk)[-_]" + _B64 + r"{8,}"),
-    ("GITHUB_TOKEN", r"\b(?:gh[pous]_" + _B64 + r"{20,}|github_pat_" + _B64 + r"{20,})"),
-    ("AWS_ACCESS_KEY_ID", r"\b(?:AKIA|ASIA)[A-Z0-9]{12,}"),
-    ("GOOGLE_API_KEY", r"\b(?:AIza" + _B64 + r"{20,}|ya29\." + _B64 + r"{20,})"),
-    ("SLACK_TOKEN", r"\bxox[bpa]-[A-Za-z0-9-]{10,}"),
-    ("TELEGRAM_BOT_TOKEN", r"\b\d{8,10}:" + _B64 + r"{35}\b"),
-    ("JWT", r"\beyJ" + _B64 + r"{5,}\." + _B64 + r"{5,}(?:\." + _B64 + r"*)?"),
-    ("SECRET", r"(?i)(?:key|token|secret|password|ключ\w*|токен\w*|пароль|доступ\w*)\W{1,12}[A-Za-z0-9+/=_-]{32,}"),
-)]
-
-
-def redact_secrets(text):
-    """Текст без значений, похожих на секреты, и число вырезанных. Значение нигде не повторяется."""
-    hits = 0
-    for name, rx in SECRET_SHAPES:
-        text, n = rx.subn("[REDACTED:%s]" % name, text)
-        hits += n
-    return text, hits
 
 
 def clean_quote(raw):
@@ -222,71 +188,42 @@ def clean_quote(raw):
 
 # ── состояние ───────────────────────────────────────────────────────────────
 
-LOCK_HELD = None                                      # файл state.lock, пока блокировка у этого процесса
+LOCK_HELD = None                                      # run_core.Lock, пока блокировка у этого процесса
 
 
-def _lock(f, timeout):
-    global LOCK_HELD
-    f.seek(0)
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            if WIN:
-                import msvcrt
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except (OSError, BlockingIOError):
-            if time.monotonic() >= deadline:
-                die("state.lock занят другой сессией; повтори команду позднее")
-            time.sleep(.08)
-    LOCK_HELD = f
-
-
-def _unlock(f):
-    global LOCK_HELD
-    LOCK_HELD = None
-    if WIN:
-        import msvcrt
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+@contextlib.contextmanager
+def refusals():
+    """Отказ ядра (RunError) в команде — `die` теми же словами."""
+    try:
+        yield
+    except run_core.RunError as exc:
+        die(str(exc))
 
 
 @contextlib.contextmanager
 def locked_state(timeout=10):
-    """Cross-platform exclusive process lock. Never delete the lock file."""
-    with open(LOCK, "a+b") as f:
-        with contextlib.suppress(OSError):               # Windows: чужая блокировка байта 0 не даёт его и прочесть — байт уже есть
-            f.seek(0)
-            if not f.read(1):
-                f.seek(0)
-                f.write(b"1")
-                f.flush()
-        _lock(f, timeout)
+    global LOCK_HELD
+    with refusals(), run_core.locked(A, timeout) as lock:
+        LOCK_HELD = lock
         try:
             yield
         finally:
-            if LOCK_HELD is f:                        # unlocked() мог не вернуть блокировку
-                _unlock(f)
+            LOCK_HELD = None
 
 
 def unlocked(state, work):
     """Долгая проверка без state.lock: сохранить state, отпустить, `work()`, взять снова, перечитать state на месте.
     Прежние ссылки на таски устарели, условия могли измениться: вызывающий ищет таск и проверяет всё заново."""
-    f = LOCK_HELD
-    if f is None:
+    lock = LOCK_HELD
+    if lock is None:
         return work()
     save(state)
-    _unlock(f)
+    lock.release()
     try:
         result = work()
     finally:
-        _lock(f, 120)
+        with refusals():
+            lock.acquire(120)
     fresh = read_state()
     if not fresh or fresh.get("dir") != state.get("dir"):
         die("прогон сменился, пока шла проверка — повтори команду")
@@ -297,125 +234,42 @@ def unlocked(state, work):
     return result
 
 
+# Те же функции ядра для папки этого проекта (`A` читается при вызове: bootstrap и тесты её меняют).
 def read_state():
-    if not os.path.exists(STATE):
-        return None
     try:
-        state = state_io.read_state_file(STATE)
-        state_io.ensure_schema_version(state)
-        return state
-    except state_io.StateError as e:
-        die("%s — перезапиши его командой init или поправь строку" % e)
+        return run_core.read(A)
+    except run_core.RunError as exc:
+        die("%s — перезапиши его командой init или поправь строку" % exc)
 
 
+@refusals()
 def save(state):
-    refresh_g1(state)                                  # G1 идёт за манифестом при каждой записи
-    state["rev"] = (state.get("rev") or 0) + 1        # дашборд перерисовывается по нему
-    try:
-        state_io.ensure_schema_version(state)
-        state_io.write_state_file(STATE, state, prefix="window.STATE =\n")
-    except state_io.StateError as e:
-        die(str(e))
-
-
-def beat(state):
-    """Журнал пульса: каждое событие оставляет метку. updatedAt перезаписывается,
-    и без журнала дашборд знал о прошлых событиях, только если сам их видел, —
-    уснул экран или упал сервер, и рабочее время между редкими метками
-    обрезалось как простой."""
-    beats = state.setdefault("beats", [])
-    if state["updatedAt"] not in beats:
-        beats.append(state["updatedAt"])
-    del beats[:-BEATS_KEPT]
+    run_core.save(A, state)
 
 
 def log(state, event, **kw):
-    """Лента событий для дашборда: что случилось, словами страницы, а не агента.
-    Пишет скрипт сам, по команде, — от агента ничего сверх обычного вызова не нужно."""
-    journal = kw.pop("journal", None) or {}           # поля только для run-log.jsonl
-    entry = {"t": state["updatedAt"], "k": event}
-    entry.update({k: v for k, v in kw.items() if v not in (None, "", [])})
-    state.setdefault("log", []).append(entry)
-    del state["log"][:-LOG_KEPT]
-    try:
-        mirror_run_log(state, event, kw, journal)
-    except Exception:                                 # журнал только пишет и не блокирует
-        pass
-
-
-def mirror_run_log(state, event, kw, extra):
-    """Событие ленты → строки run-log.jsonl (схема в run_log.KINDS)."""
-    if run_log is None:
-        return
-    put = lambda row, **f: run_log.append(A, row, run=state.get("dir"), **f)
-    if event == "stage":
-        put("phase", id=kw.get("id"), act=kw.get("act"))
-    elif event == "ticket":
-        if kw.get("act") in ("start", "done", "retry", "fail", "repair", "review"):
-            for i in kw.get("ids") or []:
-                put("ticket", id=i, act=kw["act"], cause=extra.get("cause"), **(extra.get("routes") or {}).get(i, {}))
-        if isinstance(kw.get("tests"), dict):
-            put("tests", source="ticket", **kw["tests"])
-    elif event == "gate":
-        put("gate", g=kw.get("g"), ok=kw.get("ok"), reason=kw.get("reason"))
-        if kw.get("reason"):
-            put("reset", what="gate", id=kw.get("g"), reason=kw["reason"])
-    elif event == "tests":
-        put("tests", passed=kw.get("passed"), failed=kw.get("failed"),
-            seconds=extra.get("seconds"), source="manual")
-    elif event == "worktree" and kw.get("act") == "verify":
-        put("tests", passed=kw.get("tests"), failed=0, seconds=extra.get("seconds"), source="host")
-    elif event == "escalate":
-        put("ticket", id=kw.get("id"), act="escalate", cause="tests")
-    elif event == "ticket-reset":
-        put("reset", what="ticket", id=kw.get("id"), reason=kw.get("reason"))
-    elif event == "ask":
-        put("wait", kind=kw.get("kind"), act="start")
-    elif event == "answered":
-        put("wait", kind=kw.get("kind"), act="end")
+    run_core.log(A, state, event, **kw)
 
 
 def set_gate(state, g, ok, **kw):
-    """Гейт решается событием, которое его проверяет: G1 — открытием спецификации,
-    G2 — coverage, G3 — check-plan, G4 — blind. Повторная проверка перезаписывает."""
-    rec = {"ok": bool(ok), "at": state["updatedAt"]}
-    rec.update({k: v for k, v in kw.items() if v is not None})
-    state.setdefault("gates", {})[g] = rec
-    log(state, "gate", g=g, ok=bool(ok), **kw)
+    run_core.set_gate(A, state, g, ok, **kw)
 
 
+@refusals()
 def refresh_g1(state, create=False):
-    """G1 равен манифесту: открытых строк (кроме D) нет. Гейта нет и create=False — выход.
-    Гейт, сброшенный сменой плана (plan-changed), снимает только повторный `stage spec`."""
-    cur = (state.get("gates") or {}).get("G1")
-    if (cur is None and not create) or (cur or {}).get("reason") == "plan-changed":
-        return
-    rows = [r for r in manifest_table(run_dir(state)) or [] if not r["id"].startswith("D")]
-    if not rows:
-        return
-    n = sum(1 for r in rows if r["status"] == "open")
-    if cur and (cur.get("ok"), cur.get("open"), cur.get("total")) == (n == 0, n, len(rows)):
-        return
-    set_gate(state, "G1", n == 0, open=n, total=len(rows))
+    run_core.refresh_g1(A, state, create)
 
 
 def drop_answer():
-    """Ответ с кнопки дашборда прошлого ожидания не доживает до следующего."""
-    with contextlib.suppress(OSError):
-        os.unlink(ANSWER_FILE)
+    run_core.drop_answer(A)
 
 
-def close_wait(state, source=None):
-    """Ожидание пользователя кончилось: интервал уходит в waits — часы дашборда
-    его не считают, это не работа сборки. `source` пишется только для кнопки дашборда (`dashboard`)."""
-    w = state.get("waiting")
-    if not w:
-        return
-    drop_answer()
-    state.setdefault("waits", []).append({"kind": w.get("kind"), "from": w.get("since"),
-                                          "to": state["updatedAt"]})
-    state["waiting"] = None
-    log(state, "answered", kind=w.get("kind"), source=source)
+def close_wait(state):
+    run_core.close_wait(A, state)
+
+
+def write_snapshot(state):
+    return run_core.write_snapshot(A, state)
 
 
 def run_dir(state):
@@ -536,31 +390,6 @@ def check_plan(state):
 
 
 # ── страница и сервер ───────────────────────────────────────────────────────
-
-def write_snapshot(state):
-    try:
-        page = open(PAGE, encoding="utf-8").read()
-    except FileNotFoundError:
-        return "страницы нет — перекопируй dashboard.html из навыка"
-    i, j = page.find(BEGIN), page.rfind(END)      # END один в шаблоне; rfind лечит старые снимки с сырым END внутри
-    if i < 0 or j < 0:
-        return "страница без маркеров снимка — перекопируй dashboard.html из навыка"
-    # `*\/` в JSON — тот же `*/`, но маркер снимка не закрывает
-    payload = ("window.STATE=" + json.dumps(state, ensure_ascii=False).replace("</", "<\\/").replace("*/", "*\\/")
-               + ";")
-    new = page[: i + len(BEGIN)] + payload + page[j:]
-    if new != page:
-        tmp = PAGE + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(new)
-            state_io.replace_with_retry(tmp, PAGE)
-        except OSError as e:                          # страницу держит читатель: команда не падает
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            return "дашборд не обновлён (%s) — повтори команду" % e
-    return "дашборд обновлён"
-
 
 def _run(args):
     try:
@@ -746,44 +575,6 @@ def server_is_ours(port):
     return got is not None and hmac.compare_digest(got.encode(), ping_digest(serve_token(), port, nonce).encode())
 
 
-def put_answer(kind, since, answer, at):
-    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.autopilot/` коммитится)."""
-    tmp = ANSWER_FILE + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"kind": kind, "since": since, "answer": answer, "source": "dashboard", "at": at},
-                      f, ensure_ascii=False)
-        state_io.replace_with_retry(tmp, ANSWER_FILE)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-
-
-def apply_action(kind, since, answer):
-    """Нажатие кнопки дашборда -> (код HTTP, причина отказа или None). Звать под state.lock.
-    Ожидание закрывают те же `close_wait`, `save`, `write_snapshot`, что и `ap.py answered`; ответ ложится в файл до `save`,
-    чтобы `await`, увидев закрытое ожидание, уже нашёл его."""
-    state = read_state() or {}
-    w = state.get("waiting")
-    if not w:
-        return 409, "no-wait"
-    if w.get("kind") != kind:
-        return 409, "other-kind"
-    if w.get("since") != since:
-        return 409, "stale"
-    state["updatedAt"] = now()
-    beat(state)
-    try:
-        close_wait(state, source="dashboard")
-        put_answer(kind, since, answer, state["updatedAt"])
-        save(state)
-    except BaseException:
-        drop_answer()
-        raise
-    write_snapshot(state)
-    return 200, None
-
-
 def make_server(directory, port, token):
     """HTTP-сервер каталога `directory` на 127.0.0.1. 403, если чужой Host/Origin,
     `Sec-Fetch-Site: cross-site`, либо запрошено не страница и не статика, а токена `?t=` нет.
@@ -905,26 +696,12 @@ def make_server(directory, port, token):
                 kind = body["kind"]
             except (ValueError, KeyError, TypeError, RecursionError):                # `[[[…` глубже лимита стека — не ValueError
                 return self.reply(400, bad)
-            if not isinstance(kind, str):
-                return self.reply(400, bad)
-            if kind not in ALLOWED_ACTIONS:
-                return self.reply(403, {"ok": False, "error": "forbidden"})
-            since, answer = body.get("since"), body.get("answer")
-            if not isinstance(since, str):
-                return self.reply(400, bad)
-            if kind == "briefing":
-                if not isinstance(answer, str) or not answer.strip():
-                    return self.reply(400, bad)
-                answer = redact_secrets(answer.strip())[0]
-                if len(answer) > ACT_ANSWER_MAX:
-                    return self.reply(413, {"ok": False, "error": "too-large"})     # не режем молча: пользователь сократит
-            else:
-                answer = ""                                                          # ответ нужен только брифингу
+            status, error = 200, None
             try:
-                with locked_state(ACT_LOCK_TIMEOUT):
-                    status, error = apply_action(kind, since, answer)
-            except (SystemExit, OSError):                                            # die() из блокировки, чтения и записи
-                status, error = 503, "busy"
+                run_core.answer(A, kind, body.get("since"), body.get("answer"), ACT_LOCK_TIMEOUT)
+            except run_core.RunError as exc:
+                error = exc.code if exc.code in ACT_STATUS else "busy"
+                status = ACT_STATUS.get(error, 503)
             self.reply(status, {"ok": True, "kind": kind} if status == 200 else {"ok": False, "error": error})
 
         def do_HEAD(self):

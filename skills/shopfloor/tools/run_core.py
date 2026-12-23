@@ -1,24 +1,45 @@
 #!/usr/bin/env python3
-"""Ядро прогона: манифест, таски, этапы и правила плана — без печати, без выхода и без привязки к папке.
+"""Ядро прогона: правила манифеста, тасков, этапов и плана, запись state.js — без печати, без выхода и без привязки к папке.
 
 `ap.py` — команды поверх этих функций. Другая программа (редактор, IDE) берёт отсюда же:
 `run_core.status("<проект>/.autopilot")` — то, что печатает `ap.py status` (docs/autopilot/core-api.md).
-Папка прогона `run` приходит аргументом, отказ — исключение RunError.
+`run_core.answer(...)` закрывает ожидание пользователя. Папка приходит аргументом (`base` — `.autopilot`,
+`run` — папка прогона в ней), отказ — исключение RunError.
 """
 
+import contextlib
+import datetime as dt
 import glob
 import hashlib
 import json
 import os
 import re
+import time
 
 import state_io
+try:
+    import run_log
+except Exception:                                     # журнал не обязателен для работы
+    run_log = None
 
 API_VERSION = 1
+WIN = os.name == "nt"
+BEGIN, END = "/*STATE-BEGIN*/", "/*STATE-END*/"
+BEATS_KEPT = 2000
+LOG_KEPT = 300
+# Что закрывает кнопка дашборда (POST /.ap-act) и `answer`; список дублирует ACT_KINDS шаблона. Новое действие — запись здесь,
+# в шаблоне, в tests/test_dashboard_actions.py и в ADR 0015. У `action` и `stop` кнопок нет никогда.
+ALLOWED_ACTIONS = ("briefing", "spec", "plan", "accept")
+ANSWER_FILE = "serve.answer.json"   # ответ с кнопки; под `serve.*` в .gitignore, в state.js не попадает
+ANSWER_MAX = 2000              # знаков ответа в serve.answer.json
 
 
 class RunError(Exception):
-    pass
+    """Отказ словами; `code` — короткое имя причины для программы (есть у `answer` и блокировки)."""
+
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 def run_dir(base, name):
@@ -392,6 +413,300 @@ def audit(state):
     return out
 
 
+# ── запись: блокировка, state.js, журнал, ожидания ──────────────────────────
+
+def now():
+    return dt.datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+# Формы секретов — те же, что в редакторе брифа (phases/1-manifest.md §1); сначала узкие, общая — последней.
+_B64 = r"[A-Za-z0-9_-]"
+SECRET_SHAPES = [(name, re.compile(rx)) for name, rx in (
+    ("PRIVATE_KEY", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)"),
+    ("DATABASE_URL", r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:[^\s@]+@\S+"),
+    ("API_KEY", r"\b(?:sk|rk|pk)[-_]" + _B64 + r"{8,}"),
+    ("GITHUB_TOKEN", r"\b(?:gh[pous]_" + _B64 + r"{20,}|github_pat_" + _B64 + r"{20,})"),
+    ("AWS_ACCESS_KEY_ID", r"\b(?:AKIA|ASIA)[A-Z0-9]{12,}"),
+    ("GOOGLE_API_KEY", r"\b(?:AIza" + _B64 + r"{20,}|ya29\." + _B64 + r"{20,})"),
+    ("SLACK_TOKEN", r"\bxox[bpa]-[A-Za-z0-9-]{10,}"),
+    ("TELEGRAM_BOT_TOKEN", r"\b\d{8,10}:" + _B64 + r"{35}\b"),
+    ("JWT", r"\beyJ" + _B64 + r"{5,}\." + _B64 + r"{5,}(?:\." + _B64 + r"*)?"),
+    ("SECRET", r"(?i)(?:key|token|secret|password|ключ\w*|токен\w*|пароль|доступ\w*)\W{1,12}[A-Za-z0-9+/=_-]{32,}"),
+)]
+
+
+def redact_secrets(text):
+    """Текст без значений, похожих на секреты, и число вырезанных. Значение нигде не повторяется."""
+    hits = 0
+    for name, rx in SECRET_SHAPES:
+        text, n = rx.subn("[REDACTED:%s]" % name, text)
+        hits += n
+    return text, hits
+
+
+class Lock:
+    """Открытый state.lock: `release` и `acquire` — для долгой работы посреди `locked`."""
+
+    def __init__(self, f):
+        self.f, self.held = f, False
+
+    def acquire(self, timeout):
+        self.f.seek(0)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if WIN:
+                    import msvcrt
+                    msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (OSError, BlockingIOError):
+                if time.monotonic() >= deadline:
+                    raise RunError("state.lock занят другой сессией; повтори команду позднее", "busy") from None
+                time.sleep(.08)
+        self.held = True
+
+    def release(self):
+        self.held = False
+        if WIN:
+            import msvcrt
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def locked(base, timeout=10):
+    """Cross-platform exclusive process lock. Never delete the lock file."""
+    with open(os.path.join(base, "state.lock"), "a+b") as f:
+        with contextlib.suppress(OSError):               # Windows: чужая блокировка байта 0 не даёт его и прочесть — байт уже есть
+            f.seek(0)
+            if not f.read(1):
+                f.seek(0)
+                f.write(b"1")
+                f.flush()
+        lock = Lock(f)
+        lock.acquire(timeout)
+        try:
+            yield lock
+        finally:
+            if lock.held:                             # после release могли не вернуть
+                lock.release()
+
+
+def read(base):
+    """state.js как словарь; файла нет — None, порча или схема новее — RunError."""
+    path = os.path.join(base, "state.js")
+    if not os.path.exists(path):
+        return None
+    try:
+        state = state_io.read_state_file(path)
+        state_io.ensure_schema_version(state)
+        return state
+    except state_io.StateError as exc:
+        raise RunError(str(exc)) from exc
+
+
+def save(base, state):
+    """Запись state.js; звать под `locked`."""
+    refresh_g1(base, state)                            # G1 идёт за манифестом при каждой записи
+    state["rev"] = (state.get("rev") or 0) + 1        # дашборд перерисовывается по нему
+    try:
+        state_io.ensure_schema_version(state)
+        state_io.write_state_file(os.path.join(base, "state.js"), state, prefix="window.STATE =\n")
+    except state_io.StateError as exc:
+        raise RunError(str(exc)) from exc
+
+
+def beat(state):
+    """Журнал пульса: каждое событие оставляет метку. updatedAt перезаписывается,
+    и без журнала дашборд знал о прошлых событиях, только если сам их видел, —
+    уснул экран или упал сервер, и рабочее время между редкими метками
+    обрезалось как простой."""
+    beats = state.setdefault("beats", [])
+    if state["updatedAt"] not in beats:
+        beats.append(state["updatedAt"])
+    del beats[:-BEATS_KEPT]
+
+
+def log(base, state, event, **kw):
+    """Лента событий для дашборда: что случилось, словами страницы, а не агента.
+    Пишет скрипт сам, по команде, — от агента ничего сверх обычного вызова не нужно."""
+    journal = kw.pop("journal", None) or {}           # поля только для run-log.jsonl
+    entry = {"t": state["updatedAt"], "k": event}
+    entry.update({k: v for k, v in kw.items() if v not in (None, "", [])})
+    state.setdefault("log", []).append(entry)
+    del state["log"][:-LOG_KEPT]
+    try:
+        mirror_run_log(base, state, event, kw, journal)
+    except Exception:                                 # журнал только пишет и не блокирует
+        pass
+
+
+def mirror_run_log(base, state, event, kw, extra):
+    """Событие ленты → строки run-log.jsonl (схема в run_log.KINDS)."""
+    if run_log is None:
+        return
+    put = lambda row, **f: run_log.append(base, row, run=state.get("dir"), **f)
+    if event == "stage":
+        put("phase", id=kw.get("id"), act=kw.get("act"))
+    elif event == "ticket":
+        if kw.get("act") in ("start", "done", "retry", "fail", "repair", "review"):
+            for i in kw.get("ids") or []:
+                put("ticket", id=i, act=kw["act"], cause=extra.get("cause"), **(extra.get("routes") or {}).get(i, {}))
+        if isinstance(kw.get("tests"), dict):
+            put("tests", source="ticket", **kw["tests"])
+    elif event == "gate":
+        put("gate", g=kw.get("g"), ok=kw.get("ok"), reason=kw.get("reason"))
+        if kw.get("reason"):
+            put("reset", what="gate", id=kw.get("g"), reason=kw["reason"])
+    elif event == "tests":
+        put("tests", passed=kw.get("passed"), failed=kw.get("failed"),
+            seconds=extra.get("seconds"), source="manual")
+    elif event == "worktree" and kw.get("act") == "verify":
+        put("tests", passed=kw.get("tests"), failed=0, seconds=extra.get("seconds"), source="host")
+    elif event == "escalate":
+        put("ticket", id=kw.get("id"), act="escalate", cause="tests")
+    elif event == "ticket-reset":
+        put("reset", what="ticket", id=kw.get("id"), reason=kw.get("reason"))
+    elif event == "ask":
+        put("wait", kind=kw.get("kind"), act="start")
+    elif event == "answered":
+        put("wait", kind=kw.get("kind"), act="end")
+
+
+def set_gate(base, state, g, ok, **kw):
+    """Гейт решается событием, которое его проверяет: G1 — открытием спецификации,
+    G2 — coverage, G3 — check-plan, G4 — blind. Повторная проверка перезаписывает."""
+    rec = {"ok": bool(ok), "at": state["updatedAt"]}
+    rec.update({k: v for k, v in kw.items() if v is not None})
+    state.setdefault("gates", {})[g] = rec
+    log(base, state, "gate", g=g, ok=bool(ok), **kw)
+
+
+def refresh_g1(base, state, create=False):
+    """G1 равен манифесту: открытых строк (кроме D) нет. Гейта нет и create=False — выход.
+    Гейт, сброшенный сменой плана (plan-changed), снимает только повторный `stage spec`."""
+    cur = (state.get("gates") or {}).get("G1")
+    if (cur is None and not create) or (cur or {}).get("reason") == "plan-changed":
+        return
+    rows = [r for r in manifest_table(run_dir(base, state.get("dir"))) or [] if not r["id"].startswith("D")]
+    if not rows:
+        return
+    n = sum(1 for r in rows if r["status"] == "open")
+    if cur and (cur.get("ok"), cur.get("open"), cur.get("total")) == (n == 0, n, len(rows)):
+        return
+    set_gate(base, state, "G1", n == 0, open=n, total=len(rows))
+
+
+def drop_answer(base):
+    """Ответ с кнопки дашборда прошлого ожидания не доживает до следующего."""
+    with contextlib.suppress(OSError):
+        os.unlink(os.path.join(base, ANSWER_FILE))
+
+
+def close_wait(base, state, source=None):
+    """Ожидание пользователя кончилось: интервал уходит в waits — часы дашборда
+    его не считают, это не работа сборки. `source` пишется только для кнопки дашборда (`dashboard`)."""
+    w = state.get("waiting")
+    if not w:
+        return
+    drop_answer(base)
+    state.setdefault("waits", []).append({"kind": w.get("kind"), "from": w.get("since"),
+                                          "to": state["updatedAt"]})
+    state["waiting"] = None
+    log(base, state, "answered", kind=w.get("kind"), source=source)
+
+
+def write_snapshot(base, state):
+    """Снимок state внутри dashboard.html → строка об итоге."""
+    path = os.path.join(base, "dashboard.html")
+    try:
+        with open(path, encoding="utf-8") as f:
+            page = f.read()
+    except FileNotFoundError:
+        return "страницы нет — перекопируй dashboard.html из навыка"
+    i, j = page.find(BEGIN), page.rfind(END)      # END один в шаблоне; rfind лечит старые снимки с сырым END внутри
+    if i < 0 or j < 0:
+        return "страница без маркеров снимка — перекопируй dashboard.html из навыка"
+    # `*\/` в JSON — тот же `*/`, но маркер снимка не закрывает
+    payload = ("window.STATE=" + json.dumps(state, ensure_ascii=False).replace("</", "<\\/").replace("*/", "*\\/")
+               + ";")
+    new = page[: i + len(BEGIN)] + payload + page[j:]
+    if new != page:
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(new)
+            state_io.replace_with_retry(tmp, path)
+        except OSError as e:                          # страницу держит читатель: команда не падает
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            return "дашборд не обновлён (%s) — повтори команду" % e
+    return "дашборд обновлён"
+
+
+def put_answer(base, kind, since, answer, at):
+    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.autopilot/` коммитится)."""
+    path = os.path.join(base, ANSWER_FILE)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"kind": kind, "since": since, "answer": answer, "source": "dashboard", "at": at},
+                      f, ensure_ascii=False)
+        state_io.replace_with_retry(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def answer(base, kind, since, text=None, timeout=10):
+    """Ответ пользователя с кнопки (дашборд, IDE) закрывает ожидание; `kind` и `since` — из `status()["waiting"]`.
+    Отказ — RunError с `code`: bad-request | forbidden | too-large | no-wait | other-kind | stale | busy.
+    Делает то же, что `ap.py answered`; ответ ложится в файл до `save`, чтобы `await`, увидев закрытое ожидание, уже нашёл его."""
+    if isinstance(kind, str) and kind not in ALLOWED_ACTIONS:
+        raise RunError("ответ: ожидание «%s» кнопкой не закрывается" % kind, "forbidden")
+    if not isinstance(kind, str) or not isinstance(since, str):
+        raise RunError("ответ: нужны kind и since ожидания", "bad-request")
+    if kind != "briefing":
+        text = ""                                     # слова нужны только брифингу
+    elif not isinstance(text, str) or not text.strip():
+        raise RunError("ответ на брифинг пуст", "bad-request")
+    else:
+        text = redact_secrets(text.strip())[0]
+        if len(text) > ANSWER_MAX:                    # не режем молча: пользователь сократит
+            raise RunError("ответ длиннее %d знаков" % ANSWER_MAX, "too-large")
+    if not os.path.exists(os.path.join(base, "state.js")):
+        raise RunError("прогона нет", "no-wait")      # до блокировки: в чужой папке файла не оставляем
+    try:
+        with locked(base, timeout):
+            state = read(base) or {}
+            w = state.get("waiting")
+            if not w:
+                raise RunError("сборка ничего не ждёт", "no-wait")
+            if w.get("kind") != kind:
+                raise RunError("сборка ждёт другого: %s" % w.get("kind"), "other-kind")
+            if w.get("since") != since:
+                raise RunError("это ожидание уже закрыто, открыто новое", "stale")
+            state["updatedAt"] = now()
+            beat(state)
+            try:
+                close_wait(base, state, source="dashboard")
+                put_answer(base, kind, since, text, state["updatedAt"])
+                save(base, state)
+            except BaseException:
+                drop_answer(base)
+                raise
+            with contextlib.suppress(OSError):        # ответ уже записан: сбой снимка — не отказ
+                write_snapshot(base, state)
+    except OSError as exc:
+        raise RunError("ответ не записан: %s" % exc, "busy") from exc
+
+
 def _pick(row, keys):
     return {k: row.get(k) for k in keys.split()}
 
@@ -399,11 +714,9 @@ def _pick(row, keys):
 def status(base):
     """Состояние прогона как словарь для другой программы: только чтение, поля — docs/autopilot/core-api.md.
     Нет прогона, порча, схема новее — RunError."""
-    try:
-        state = state_io.read_state_file(os.path.join(base, "state.js"))
-        state_io.ensure_schema_version(state)
-    except state_io.StateError as exc:
-        raise RunError(str(exc)) from exc
+    state = read(base)
+    if state is None:
+        raise RunError("прогона нет: %s не найден" % os.path.join(base, "state.js"))
     recount(state, run_dir(base, state.get("dir")))        # счётчики — с диска, а не с последней команды
     return {
         "api": API_VERSION,
