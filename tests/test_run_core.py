@@ -196,6 +196,8 @@ class Harness(unittest.TestCase):
         for row in state["stages"]:
             for key in ("startedAt", "finishedAt", "segments"):
                 row[key] = bool(row.get(key))
+        for gate in state["gates"].values():
+            gate.pop("at", None)
         keep = ("slug dir title mode depth kind skillDir skillVersion strictRouting gateSigned startedAt finishedAt stages result "
                 "landedWith requirements gates blind tests").split()
         return ({k: state.get(k) for k in keep}, [x["k"] for x in state["log"]],
