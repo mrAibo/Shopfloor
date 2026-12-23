@@ -222,6 +222,41 @@ def clean_quote(raw):
 
 # ── состояние ───────────────────────────────────────────────────────────────
 
+LOCK_HELD = None                                      # файл state.lock, пока блокировка у этого процесса
+
+
+def _lock(f, timeout):
+    global LOCK_HELD
+    f.seek(0)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if WIN:
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except (OSError, BlockingIOError):
+            if time.monotonic() >= deadline:
+                die("state.lock занят другой сессией; повтори команду позднее")
+            time.sleep(.08)
+    LOCK_HELD = f
+
+
+def _unlock(f):
+    global LOCK_HELD
+    LOCK_HELD = None
+    if WIN:
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def locked_state(timeout=10):
     """Cross-platform exclusive process lock. Never delete the lock file."""
@@ -232,31 +267,34 @@ def locked_state(timeout=10):
                 f.seek(0)
                 f.write(b"1")
                 f.flush()
-        f.seek(0)
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                if WIN:
-                    import msvcrt
-                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except (OSError, BlockingIOError):
-                if time.monotonic() >= deadline:
-                    die("state.lock занят другой сессией; повтори команду позднее")
-                time.sleep(.08)
+        _lock(f, timeout)
         try:
             yield
         finally:
-            if WIN:
-                import msvcrt
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            if LOCK_HELD is f:                        # unlocked() мог не вернуть блокировку
+                _unlock(f)
+
+
+def unlocked(state, work):
+    """Долгая проверка без state.lock: сохранить state, отпустить, `work()`, взять снова, перечитать state на месте.
+    Прежние ссылки на таски устарели, условия могли измениться: вызывающий ищет таск и проверяет всё заново."""
+    f = LOCK_HELD
+    if f is None:
+        return work()
+    save(state)
+    _unlock(f)
+    try:
+        result = work()
+    finally:
+        _lock(f, 120)
+    fresh = read_state()
+    if not fresh or fresh.get("dir") != state.get("dir"):
+        die("прогон сменился, пока шла проверка — повтори команду")
+    state.clear()
+    state.update(fresh)
+    state["updatedAt"] = now()
+    beat(state)
+    return result
 
 
 def read_state():
@@ -1267,7 +1305,12 @@ def make_server(directory, port, token):
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
 
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            if not isinstance(sys.exc_info()[1], ConnectionError):   # браузер закрыл вкладку — не ошибка сервера
+                super().handle_error(request, client_address)
+
+    return Server(("127.0.0.1", port), Handler)
 
 
 def run_server(port):
@@ -2642,6 +2685,11 @@ def route_fields(tk):
     return {"class": m.group(1).strip() if m else None, "model": r.get("model"), "effort": r.get("effort")}
 
 
+def failed_ticket_refusal(i):
+    return ("таск %s упал — дальше решает пользователь: спроси его и, если он велел "
+            "продолжать, повтори `ticket %s reset --by-user \"<его слова>\"`" % (i, i))
+
+
 def cmd_ticket(state, pos, opt):
     if "accept-edit" in pos:
         return cmd_accept_edit(state, [p for p in pos if p != "accept-edit"], opt)
@@ -2669,9 +2717,10 @@ def cmd_ticket(state, pos, opt):
         if act == "reset" and tk.get("status") == "failed":
             quote = opt.get("by-user")
             if not isinstance(quote, str) or not quote.strip():
-                die("таск %s упал — дальше решает пользователь: спроси его и, если он велел "
-                    "продолжать, повтори `ticket %s reset --by-user \"<его слова>\"`" % (i, i))
+                die(failed_ticket_refusal(i))
             quote = clean_quote(quote)
+        elif tk.get("status") == "failed" and act not in ("fail", "route"):
+            die(failed_ticket_refusal(i))
         if state.get("sequentialHost") and act == "route":
             die("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
         if state.get("sequentialHost") and act in ("start", "retry") and sequential_occupied(state, i):
@@ -3005,7 +3054,7 @@ def print_red_check(head, out):
 
 def full_check_gate(state, who):
     """`stage review` и `finish`: пока в `state["targetedLands"]` есть посадки по целевой проверке, гоняет полную.
-    Красная, ноль тестов, таймаут — печать и код 2, state не сохраняется (список остаётся). Зелёная — `state["tests"]`
+    Красная, ноль тестов, таймаут — печать и код 2, список остаётся. Зелёная — `state["tests"]`
     = итог, список очищен. Нет строки «Полная проверка» — строка «!» вместо запуска. → список строк для notes."""
     lands = state.get("targetedLands") or []
     if not lands:
@@ -3014,10 +3063,13 @@ def full_check_gate(state, who):
     if not check:
         return ["! %s: в interfaces.md нет строки «Полная проверка: `команда`» — полная проверка после целевых посадок (%s) не запущена"
                 % (who, ", ".join(lands))]
-    code, out = run_shell(check, 1800)
+    code, out = unlocked(state, lambda: run_shell(check, 1800))
+    late = [x for x in state.get("targetedLands") or [] if x not in lands]
+    if late:
+        die("%s: пока шла полная проверка, посажены таски %s — повтори команду" % (who, ", ".join(late)))
     counts = None if code is None else count_tests(out)
     why = ("таймаут 1800 с" if code is None else "красная: код %d" % code if code
-           else "не смог посчитать тесты: вывод не unittest, pytest или cargo" if counts is None
+           else UNCOUNTED if counts is None
            else "ноль тестов" if counts[0] < 1 else "упало %d" % counts[1] if counts[1] else None)
     if why:
         print_red_check("%s: стоп — полная проверка после целевых посадок (%s) %s" % (who, ", ".join(lands), why), out)
@@ -3087,17 +3139,34 @@ def run_shell(command, timeout):
     return r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
 
 
+UNCOUNTED = ("не смог посчитать тесты: вывод не unittest, pytest, cargo, jest, vitest, mocha, "
+             "node --test или go test -v (для go флаг -v обязателен)")
+
+
 def count_tests(text):
-    """Вывод проверки (unittest, cargo, pytest) → (прошло, упало); формат не узнан — None."""
+    """Вывод проверки (форматы — в UNCOUNTED) → (прошло, упало); формат не узнан — None."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     ran = re.findall(r"^Ran (\d+) tests? in", text, re.M)
     if ran:
         tail = text[text.rfind("Ran " + ran[-1]):]
         n = lambda key: sum(int(x) for x in re.findall(key + r"=(\d+)", tail))
-        failed = n("failures") + n("errors")
+        failed = n("(?<!expected )failures") + n("errors")
         return int(ran[-1]) - failed - n("skipped"), failed
     cargo = re.findall(r"^test result: \w+\. (\d+) passed; (\d+) failed", text, re.M)
     if cargo:
         return sum(int(p) for p, _ in cargo), sum(int(f) for _, f in cargo)
+    total = lambda pattern: sum(int(x) for x in re.findall(pattern, text, re.M))
+    summary = "\n".join(re.findall(r"^(?:Tests: +.*\d+ total| +Tests +.*\(\d+\))\s*$", text, re.M))
+    if summary:                                       # jest, vitest
+        n = lambda word: sum(int(x) for x in re.findall(r"(\d+) " + word, summary))
+        return n("passed"), n("failed")
+    if re.search(r"^ +\d+ passing\b", text, re.M):    # mocha
+        return total(r"^ +(\d+) passing\b"), total(r"^ +(\d+) failing\s*$")
+    if re.search(r"^(?:#|ℹ) pass \d+\s*$", text, re.M):  # node --test
+        return total(r"^(?:#|ℹ) pass (\d+)\s*$"), total(r"^(?:#|ℹ) (?:fail|cancelled) (\d+)\s*$")
+    go = re.findall(r"^--- (PASS|FAIL): ", text, re.M)  # go test -v; подтесты входят в свой тест
+    if go:
+        return go.count("PASS"), go.count("FAIL")
     for line in reversed(text.splitlines()):
         if re.search(r"\b(?:passed|failed|errors?)\b", line) and re.search(r"\bin [\d.]+s", line):
             n = lambda word: sum(int(x) for x in re.findall(r"(\d+) " + word, line))
@@ -3208,7 +3277,10 @@ def cmd_proof(state, pos, opt):
     kind = kinds_of(state)
     if kind != ("bug" if act == "redproof" else "refactor"):
         die("%s работает только в сборке вида %s (сейчас %s)" % (act, "bug" if act == "redproof" else "refactor", kind))
-    code, out = run_shell(command, 1800)
+    code, out = unlocked(state, lambda: run_shell(command, 1800))
+    tk = next((x for x in state.get("tickets") or [] if x["id"] == ids[0]), None)
+    if tk is None:
+        die("таска %s больше нет — план изменился, пока шла проверка" % ids[0])
     if code is None:
         die("%s: таймаут 1800 с" % act)
     # shortcut: режем синтаксис, ImportError (нет функции/модуля), «команда не найдена», 126/127 и ноль тестов
@@ -3235,9 +3307,11 @@ def review_signals(files, status):
     return review_checks.bypass_lines(land_check.diff_text(ROOT, files, untracked))
 
 
-def cmd_land(state, pos, opt):
+def cmd_land(state, pos, opt, checked=None):
     """`ticket NN land --message "…" [--zone a,b] [--requirements R01,R02] [--allow пути]`: вне зоны → полная
-    проверка → коммит зоны с трейлерами → `ticket NN done`. Красный шаг — 1–3 строки, код 2, коммита нет."""
+    проверка → коммит зоны с трейлерами → `ticket NN done`. Красный шаг — 1–3 строки, код 2, коммита нет.
+    Проверка идёт без state.lock, поэтому после неё функция проходит условия второй раз: `checked` —
+    (команда, git status до проверки, её итог)."""
     if len(pos) != 1:
         die('ticket NN land --message "…" [--zone a,b] [--requirements R01,R02]')
     i = pos[0]
@@ -3257,6 +3331,8 @@ def cmd_land(state, pos, opt):
         red("режим", "изолированный прогон", "прежним путём: worktree %s verify → finalize → land, затем ticket %s done" % (i, i))
     if tk.get("status") == "done":
         red("таск", "уже сдан")
+    if tk.get("status") == "failed":
+        red("таск", failed_ticket_refusal(i))
     by_id = {x["id"]: x for x in state.get("tickets") or []}
     waiting = [d for d in tk.get("blockedBy", []) if by_id.get(d, {}).get("status") != "done"]
     if waiting or any(b["status"] == "open" and b.get("ticket") == i for b in blocker_ledger(state)):
@@ -3277,9 +3353,10 @@ def cmd_land(state, pos, opt):
     flying = [z for x in state.get("tickets") or [] if x["id"] != i and x.get("status") in ACTIVE_EXECUTOR
               for z in x.get("zone") or []]
     allowed = [".autopilot", ".env.example"] + flying + split_paths(opt.get("allow")) + include
-    status = porcelain()
-    if status is None:
+    current = porcelain()
+    if current is None:
         red("вне зоны", "git не отвечает")
+    status = checked[1] if checked else current                # файлы, созданные самой проверкой, в счёт не идут
     outside = [p for p in status if not covers(zone, p) and not covers(allowed, p)]
     if outside:
         red("вне зоны", "изменено %s%s" % (", ".join(outside[:3]), " и ещё %d" % (len(outside) - 3) if len(outside) > 3 else ""),
@@ -3287,7 +3364,7 @@ def cmd_land(state, pos, opt):
     files = sorted(p for p in status if covers(zone, p) or p == ".env.example" or covers(include, p))
     active = {x["id"]: x.get("zone") or [] for x in state.get("tickets") or [] if x["id"] != i and x.get("status") in ACTIVE_EXECUTOR}
     report = land_check.preflight(ROOT, tk.get("startHead"), state.get("baseCommit") or tk.get("startHead"), zone, i, active, files)
-    if report["unsupported"]:
+    if report["unsupported"] and not checked:
         print("land %s: предупреждение — %s" % (i, report["unsupported"]))
     bad = land_check.problems(report, i)
     if bad:
@@ -3297,10 +3374,13 @@ def cmd_land(state, pos, opt):
     quote = clean_quote(opt.get("by-user")) if kind == "bug" else None
     if kind_bad and (not quote or repro):                      # красный тест слово пользователя не снимает
         red("вид «%s»" % kind, kind_bad[0], kind_bad[1] if len(kind_bad) > 1 else None)
+    if not repro and not checked:
+        result = unlocked(state, lambda: run_shell(check, 1800))
+        return cmd_land(state, pos, opt, (check, status, result))
     if kind_bad:
         tk.setdefault("concerns", []).append("land по слову пользователя вопреки виду bug: " + quote)
         log(state, "land-by-user", id=i, quote=quote)
-    code, out = (0, "") if repro else run_shell(check, 1800)
+    code, out = (0, "") if repro else checked[2]
     if code is None:
         red("проверка", "таймаут 1800 с")
     counts = (0, 0) if repro else count_tests(out)
@@ -3311,10 +3391,12 @@ def cmd_land(state, pos, opt):
         sys.exit(2)
     tk.pop("lastCheck", None)
     if counts is None:
-        red("проверка", "не смог посчитать тесты: вывод не unittest, pytest или cargo", "отдельно: ticket %s done --tests N/0 --commit SHA" % i)
+        red("проверка", UNCOUNTED, "отдельно: ticket %s done --tests N/0 --commit SHA" % i)
     passed, failed = counts
     if not repro and (passed < 1 or failed):
         red("проверка", "ноль тестов" if passed < 1 else "упало %d" % failed)
+    if checked and (checked[0] != check or any(current.get(p) != status[p] for p in files)):
+        red("проверка", "файлы таска или команда проверки изменились, пока она шла", "повтори ту же команду land")
     if not files:
         red("коммит", "в зоне нечего коммитить")
     for line in review_signals(files, status)[:3]:
@@ -3634,9 +3716,15 @@ def cmd_worktree(state, pos, opt):
             import test_evidence
             require_key(state)
             started = time.monotonic()
-            result = test_evidence.verify(ROOT, ident, record["baseCommit"], suite,
-                                          int(timeout), sign=gate_signed(state))
+            signed = gate_signed(state)
+            result = unlocked(state, lambda: test_evidence.verify(
+                ROOT, ident, record["baseCommit"], suite, int(timeout), sign=signed))
             seconds = round(time.monotonic() - started, 1)
+            tk = next((x for x in state.get("tickets") or [] if x["id"] == ident), {})
+            if ((tk.get("worktree") or {}).get("status") != "prepared"
+                    or tk["worktree"].get("baseCommit") != record["baseCommit"]
+                    or tk.get("status") not in ("in-progress", "review", "repair")):
+                die("worktree: таск %s изменился, пока шли тесты — проверь status" % ident)
             tk["testEvidence"] = result
             check = {"passed": result["passed"], "failed": 0}
             tk["tests"] = check
@@ -4268,7 +4356,7 @@ def cmd_agents_prune(opt):
     return 1 if notes else 0
 
 
-def cmd_finish(state, opt):
+def cmd_finish(state, opt, gated=None):
     if state.get("gateMark") is not None:
         gate_signed(state)  # never re-sign the record over a forged state
     pending_blockers = [b["id"] for b in blocker_ledger(state)
@@ -4310,7 +4398,11 @@ def cmd_finish(state, opt):
             lines.append("Сдать как есть можно только словами пользователя: "
                          "finish --result \"…\" --by-user \"<его цитата>\"")
         die("\n".join(lines))
-    notes = full_check_gate(state, "finish")                  # посадки по целевой проверке: красная полная не пускает
+    notes = gated
+    if notes is None:                                         # посадки по целевой проверке: красная полная не пускает
+        notes = full_check_gate(state, "finish")
+        if notes:                                             # проверка шла без state.lock: условия сдачи — ещё раз
+            return cmd_finish(state, opt, notes)
     t = now()
     for s in state.get("stages") or []:
         if s.get("status") in ("active", "pending") and s.get("id") == "final":

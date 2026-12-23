@@ -47,9 +47,9 @@ A `·` line about **graphify** (a local code map that saves executors' searches)
 
 Immediately after `init`, before Phase 1 asks anything.
 
-**Path A — the pane beside the chat (preferred), over http.** In Claude Code: `preview_start({url: "http://localhost:PORT"})`, then `navigate` to `/dashboard.html`. A bare `navigate` to localhost without `preview_start` is refused, and so is `127.0.0.1`. Never hand the pane a `file://` path: it loads the page as `data:`, which cannot fetch `state.js` — the snapshot shows, the clocks never move. If `preview_start` is not in your tool list, search for it before concluding there is no pane.
+**Path A — the pane beside the chat (preferred), over http.** Take the address from `python3 .autopilot/ap.py url`: it carries `?t=<token>`, and without the token the page opens empty. In Claude Code: `preview_start({url: "http://localhost:PORT"})`, then `navigate` to `/dashboard.html?t=<token>`. A bare `navigate` to localhost without `preview_start` is refused, and so is `127.0.0.1`. Never hand the pane a `file://` path: it loads the page as `data:`, which cannot fetch `state.js` — the snapshot shows, the clocks never move. If `preview_start` is not in your tool list, search for it before concluding there is no pane.
 
-**Say the address in the chat too** — some clients show the pane only as a card with an «Open» button.
+**Say in the chat how to open it too** — some clients show the pane only as a card with an «Open» button. Name the command `python3 .autopilot/ap.py url`, never the address with the token; the address without it shows an empty page.
 
 **Path B — no pane:** `open`, `xdg-open` or `start` on `.autopilot/dashboard.html`; a real browser polls `state.js` from `file://` by itself.
 
@@ -76,7 +76,7 @@ Immediately after `init`, before Phase 1 asks anything.
 | a blocking finding goes back | `ticket 02 repair --note "условие одной строкой"` — opens an outstanding `B##` blocker |
 | an independent re-review confirms a fix | `blocker resolve --id B01 --commit <newSHA> --tests 34/0 --note "конкретный результат ревью"` |
 | whole-branch BLOCKING not tied to a repair | `blocker open --note "условие"` (optional `--ticket 02`) |
-| a failed ticket restarts | `ticket 02 retry` |
+| an agent went silent or its checks are red, the ticket restarts (not a `failed` one) | `ticket 02 retry` |
 | committed | `ticket 02 done --tests 34/0 --commit <sha>` (+ `--placeholder R05` for a stubbed row) — closes the manifest rows whose tickets are all done |
 | failed for good | `ticket 02 fail --note "что блокирует"` |
 | a deferred finding | `add concerns "файл:строка — что не так"` |

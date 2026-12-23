@@ -23,7 +23,7 @@ It works on its own: nothing else to install.
 1. **Install**, then restart your agent (skills load at startup): `npx skills add mrAibo/Shopfloor`. Details and a no-terminal option: [Installation](#installation).
 2. **Describe it**: `/shopfloor I want a Telegram bot that takes repair requests`, or `/shopfloor brief.md` for a big idea. The more you tell, the less is guessed.
 3. **Build**: in Claude Code, Shopfloor stops after the plan; open a **new chat** in the same folder and type `/shopfloor` (the reason is in [How to use it](#how-to-use-it)). Codex works in one pass.
-4. **See it**: the agent opens the dashboard itself and prints its address; the page refreshes on its own, no internet needed.
+4. **See it**: the agent opens the dashboard itself and tells you how to open it in a browser; the page refreshes on its own, no internet needed.
 
 **Building cheaper:** run the build on Sonnet (`claude --model sonnet`), start a new chat for each new build, and turn off unused MCP servers in the build session: each one adds to the orchestrator's context on every step.
 
@@ -206,7 +206,7 @@ The agent's first reply tells you which mode it's in and what other modes there 
 
 ```
 Mode: semi-auto · depth: normal — I'll only ask what the task leaves undecided, then build the rest myself.
-Dashboard is open and refreshes itself: http://localhost:52814/dashboard.html
+Dashboard is open and refreshes itself. To open it in a browser: `python3 .autopilot/ap.py url` prints the address
 Project memory — AGENTS.md (+ CLAUDE.md pointing to it).
 
 You can switch at any time, just say:
@@ -637,7 +637,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->1416<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->1422<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 
