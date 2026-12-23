@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h1 align="center">Shopfloor 2.7</h1>
+<h1 align="center">Shopfloor 2.8</h1>
 
 <p align="center"><a href="https://github.com/mrAibo/Shopfloor">GitHub: mrAibo/Shopfloor</a></p>
 
@@ -83,8 +83,7 @@ GUI session and benchmarked savings. (Claude Code is qualified in the desktop
 app and the terminal CLI; see the 2.4.0 note above.)
 The optional Codex CLI path does **not** currently launch paid models.
 
-Research-only API pilots and extra supervisors are **not required** to
-use `/shopfloor`. See [scope and experimental components](docs/autopilot/scope-and-labs.md), [test details](docs/history/STATUS.md) and
+See [scope and optional components](docs/autopilot/scope-and-labs.md), [test details](docs/history/STATUS.md) and
 [host-side tools](docs/autopilot/controller.md).
 
 For measured 2.2 vs 2.3 results, see the [reproducible offline R06 benchmark](docs/autopilot/r06-offline-benchmark.md). It measures host-only Git/CLI checks with no model calls. **2.2 vs 2.3 AI token savings have not been established**; what the main-session model and ticket routing save is measured in [measuring-cost.md](docs/autopilot/measuring-cost.md).
@@ -637,7 +636,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->1422<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->1400<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

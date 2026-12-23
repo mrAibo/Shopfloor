@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h1 align="center">Shopfloor 2.7</h1>
+<h1 align="center">Shopfloor 2.8</h1>
 
 <p align="center"><a href="https://github.com/mrAibo/Shopfloor">GitHub: mrAibo/Shopfloor</a></p>
 
@@ -83,8 +83,7 @@ Shopfloor — фреймворк разработки, skill, который б�
 и в терминальном CLI; см. заметку о 2.4.0 выше.)
 Необязательный CLI-мост пока не выполняет платные запросы.
 
-Экспериментальные API-пилоты и отдельные супервизоры **не нужны**
-для обычного `/shopfloor`. Подробности: [область проекта и исследования](docs/autopilot/scope-and-labs.md), [тесты](docs/history/STATUS.md),
+Подробности: [область проекта и необязательные части](docs/autopilot/scope-and-labs.md), [тесты](docs/history/STATUS.md),
 [инструменты хоста](docs/autopilot/controller.md).
 
 Ключевые результаты измерений 2.2 и 2.3: [воспроизводимый офлайн-бенчмарк R06](docs/autopilot/r06-offline-benchmark.md). Он проверяет корректность приёмки и локальные CLI/Git-операции без вызовов моделей; экономия токенов между 2.2 и 2.3 пока **не подтверждена**; сколько экономят модель главной сессии и маршрутизация тикетов — замерено в [measuring-cost.md](docs/autopilot/measuring-cost.md).
@@ -639,7 +638,7 @@ CHANGELOG.md                     ← что нового по версиям
 
 Всё это обычный markdown. Можно открыть и прочитать: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-В наборе <!-- tests:count -->1422<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
+В наборе <!-- tests:count -->1400<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

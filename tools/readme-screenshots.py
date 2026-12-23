@@ -100,7 +100,7 @@ def shoot(browser, langs, out):
                 mark = ("setTimeout(()=>{const e=document.getElementById(%s),p=document.createElement('pre');p.id='sf-y';"
                         "p.textContent=String(Math.round(e.getBoundingClientRect().top+scrollY));document.body.appendChild(p);},300);"
                         % json.dumps(section)) if section else ""
-                probe = ("<script>['mission','reqs','tasks','quality','models','gates','feed'].forEach(id=>{UI.sec[id]=true;});"
+                probe = ("<script>['quality','models','gates','feed'].forEach(id=>{UI.sec[id]=true;});"
                          "render(%s);applyTheme(%s);%s</script>" % (json.dumps(lang), json.dumps(theme), mark))
                 page = Path(temp) / ("d-%s-%s.html" % (lang, name))
                 page.write_text(template.replace(ANCHOR, embedded).replace("</body>", probe + "</body>"), encoding="utf-8")

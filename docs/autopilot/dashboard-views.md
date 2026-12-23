@@ -26,7 +26,7 @@ The old `autopilot-view` and `autopilot-boardmode` keys are not read and do not 
 
 ## Theme scheme
 
-The light/dark theme buttons (`autopilot-theme`) act only for a design with `scheme: 'both'` (Aurora). Other designs have one fixed scheme and set `data-theme` to it. Design tokens live only in `html[data-design="<id>"]` blocks (a light and a dark half for `both`); shared structure rules do not name designs. The old base `:root` palette stays underneath as a fallback for an unknown `data-design`. Text is at least 4.5:1 in every design and theme; state is a word or an icon as well as a colour.
+The light/dark theme buttons (`autopilot-theme`) act only for a design with `scheme: 'both'` (Aurora). Until a button is pressed Aurora follows the system theme (`prefers-color-scheme`), also when the system switches while the page is open. Other designs have one fixed scheme and set `data-theme` to it. Design tokens live only in `html[data-design="<id>"]` blocks (a light and a dark half for `both`); shared structure rules do not name designs. The old base `:root` palette stays underneath as a fallback for an unknown `data-design`. Text is at least 4.5:1 in every design and theme; state is a word or an icon as well as a colour.
 
 ## Slots
 
@@ -34,7 +34,7 @@ Special elements are pure functions of the state that return `''` when there is 
 
 ## Single page
 
-`page(c)` is the only layout function: it returns the pinned bar, the hero and the sections `<details class="sec" id="mission|reqs|tasks|quality|models|gates|feed">` (summary at least 44 px; open state in `UI.sec`). The rail links `#mission #tasks #models #quality` by the ids really present on the page. The nine earlier layouts and the tabs are gone. Summaries, chips and buttons are at least 44 px in all six designs (one rule, `html:not([hidden]) :is(summary,.vopt,button)`); the rail takes the design's `--hero` (Aurora keeps its own gradient). In `@media print` the rail, pinned bar, ticker and buttons are hidden and every section is shown open on a light ground. The page loads no fonts and makes no requests (system font stacks), honours `prefers-reduced-motion`, and the template stays under 450 KB (a test holds the ceiling). A block is drawn only when `state.js` has its data; an old state without `blind`, `debt`, `usageEvents` or `startedAt` still draws the full page in every design.
+`page(c)` is the only layout function: it returns the pinned bar, the hero and the sections `<details class="sec" id="mission|reqs|tasks|quality|models|gates|feed">` (summary at least 44 px; open state in `UI.sec`). Inside `reqs` and `tasks` one view is open (the board) and the other views of the same data are folded `<details class="sec fold" id="reqs-path|reqs-words|tasks-time">`. The rail links `#mission #tasks #models #quality` by the ids really present on the page. The nine earlier layouts and the tabs are gone. Summaries, chips and buttons are at least 44 px in all six designs (one rule, `html:not([hidden]) :is(summary,.vopt,button)`); the rail takes the design's `--hero` (Aurora keeps its own gradient). In `@media print` the rail, pinned bar, ticker and buttons are hidden and every section is shown open on a light ground. The page loads no fonts and makes no requests (system font stacks), honours `prefers-reduced-motion`, and the template stays under 450 KB (a test holds the ceiling). A block is drawn only when `state.js` has its data; an old state without `blind`, `debt`, `usageEvents` or `startedAt` still draws the full page in every design.
 
 ## Add a seventh design
 

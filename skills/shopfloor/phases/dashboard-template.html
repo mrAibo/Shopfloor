@@ -1164,6 +1164,11 @@
   .sec>summary:focus-visible{outline:3px solid var(--tx);outline-offset:2px}
   .sec-body{padding:2px 20px 20px;display:flex;flex-direction:column;gap:14px;min-width:0}
   .sec-body>.card{box-shadow:none;border-color:var(--line)}
+  .fold{box-shadow:none;border-radius:14px}
+  .fold>summary{font-size:15px}
+  .fold>.sec-body{padding:0}
+  .sec-body>.fold>.sec-body>.card{border:0;box-shadow:none;background:none}
+  .fold .whead .wt{display:none}
   .askbar{position:sticky;top:0;z-index:15;display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:14px 18px;
     border-radius:16px;background:var(--warn-bg);border:2px solid var(--warn-bd);color:var(--warn-tx)}
   .askbar .ak{font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:800}
@@ -1344,10 +1349,11 @@ let DESIGN = storedDesign();
 const storedTheme = () => {
   try { return localStorage.getItem('autopilot-theme'); } catch(e) { return null; }
 };
-// Тема: у дизайна с одной схемой она задана им; у «Авроры» страница открывается тёмной, светлую включает кнопка (выбор запоминается).
+// Тема: у дизайна с одной схемой она задана им; у «Авроры» до первого нажатия кнопки — как в системе, дальше выбор запоминается.
+const lightSystem = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
 function effectiveTheme(){
   const sc = designOf(DESIGN).scheme;
-  return sc === 'both' ? storedTheme() || 'dark' : sc;
+  return sc === 'both' ? storedTheme() || (lightSystem && lightSystem.matches ? 'light' : 'dark') : sc;
 }
 function applyTheme(t){
   if (t) document.documentElement.setAttribute('data-theme', t);
@@ -1356,7 +1362,7 @@ function applyTheme(t){
 function applyDesign(id){
   DESIGN = designOf(id).id;
   document.documentElement.setAttribute('data-design', DESIGN);
-  applyTheme(designOf(DESIGN).scheme === 'both' ? storedTheme() : designOf(DESIGN).scheme);
+  applyTheme(effectiveTheme());
 }
 
 // Вида дашборда больше нет: раскладка одна. Старые `autopilot-view` и `autopilot-boardmode` в хранилище не читаются.
@@ -2140,12 +2146,14 @@ const REQ_RANK = {placeholder:0, deferred:1, dropped:2};
 const page = c => {
   const sec = (id, note, body, dflt) => `<details class="sec" id="${id}" tabindex="-1"${(c.secOpen[id] ?? dflt) ? ' open' : ''}>`
     + `<summary>${c.L.sec[id]}${note ? `<span class="sn">${note}</span>` : ''}</summary><div class="sec-body">${body}</div></details>`;
+  // Второй взгляд на те же данные — свёрнут внутри секции: на виду одна доска.
+  const fold = (id, title, body) => body && `<details class="sec fold" id="${id}"${c.secOpen[id] ? ' open' : ''}><summary>${title}</summary><div class="sec-body">${body}</div></details>`;
   // «Нужно от вас» — над секциями, под героем; пустого блока (нет ключей, заглушек, допущений) нет вовсе.
   const need = c.fin ? c.needSum : c.hasNeed ? `<div class="ask-card">${c.needCard}</div>` : '';
   return c.askBar + c.ovHero + c.tiles + c.logBadge + need
     + sec('mission', c.stageNote, c.route, true)
-    + sec('reqs', c.reqNote, (c.hasReqs ? c.reqBoard + c.matrixCard : '') + c.wordsView, true)
-    + sec('tasks', c.taskNote, c.ganttFull ? c.ganttFull + c.board : c.emptyGantt, true)
+    + sec('reqs', c.reqNote, c.hasReqs ? c.reqBoard + fold('reqs-path', c.W.mTitle, c.matrixCard) + fold('reqs-words', c.L.words, c.wordsView) : c.wordsView, true)
+    + sec('tasks', c.taskNote, c.ganttFull ? c.board + fold('tasks-time', c.W.tGantt, c.ganttFull) : c.emptyGantt, true)
     + sec('quality', c.testsNote, c.nextCard + c.planCard + c.mismatchCard + c.verdictCard + c.blindView + c.reviewView + c.asmCard + c.addCard, false)
     + sec('models', c.tokenNote, c.kpiRow + `<div class="det-slot" data-slot="models">${c.routesCard}</div>`
       + `<div class="det-slot" data-slot="spend">${c.spendCard}</div><div class="det-slot" data-slot="history">${c.historyCard}</div>`
@@ -3009,7 +3017,7 @@ function render(lang){
     gatesNote: L.gatesOf(okGates),
     feedNote: feedItems.length ? String(feedItems.length) : ''
   };
-  const pageHtml = page(Object.assign({L, fin, secOpen: UI.sec, hasReqs: reqRows.length > 0, hasNeed: !!(keysBlock + phBlock + asmBlock), askBar: askBar + actBlock, ovHero, tiles, logBadge, route, reqBoard,
+  const pageHtml = page(Object.assign({L, W, fin, secOpen: UI.sec, hasReqs: reqRows.length > 0, hasNeed: !!(keysBlock + phBlock + asmBlock), askBar: askBar + actBlock, ovHero, tiles, logBadge, route, reqBoard,
     matrixCard, wordsView, ganttFull, emptyGantt, board, needSum, nextCard, planCard, mismatchCard, needCard, verdictCard, blindView, reviewView,
     asmCard, addCard, kpiRow, routesCard, spendCard, historyCard, isolationView, gatesCard, feedAll}, secNote));
   // Ссылка рейки показывается, только если на странице есть её якорь.
@@ -3203,10 +3211,17 @@ document.addEventListener('click', e => {
   if (UI.combo.open) comboOpen(false);
 });
 
+// Система сменила тему при открытой странице: сохранённый выбор кнопкой важнее.
+if (lightSystem && lightSystem.addEventListener) lightSystem.addEventListener('change', () => {
+  applyTheme(effectiveTheme());
+  document.querySelectorAll('button[data-theme]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.theme === effectiveTheme())));
+});
+
 // Секции <details>: toggle не всплывает, поэтому слушаем в фазе перехвата. Что раскрыто, переживает перерисовку (UI.sec).
 document.getElementById('app').addEventListener('toggle', e => {
   const d = e.target;
   if (d && d.classList && d.classList.contains('sec') && d.id) UI.sec[d.id] = !!d.open;
+  if (d && d.id === 'tasks-time' && d.open) gxFit(d);      // в свёрнутой секции ширины полос нет
 }, true);
 
 // Esc закрывает панель таска; фокус возвращается на карточку.

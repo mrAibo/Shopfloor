@@ -174,10 +174,15 @@ class Boards(unittest.TestCase):
         self.assertIn("Таски появятся после спецификации", self.page("empty", "ru"))
         self.assertNotIn("bd-col", self.page("empty"))
 
-    def test_finished_build_has_the_board_after_the_gantt_and_every_card_done(self):
+    def test_finished_build_has_the_board_then_the_folded_gantt_and_every_card_done(self):
         page = self.page("finished")
         self.assertIn('class="gx"', page)
-        self.assertLess(page.index('class="gx"'), page.index('class="bd-cols"'))
+        # one view of the same data is open, the others wait folded in the same section
+        self.assertLess(page.index('data-col="done"'), page.index('<details class="sec fold" id="tasks-time">'))
+        self.assertLess(page.index('<details class="sec fold" id="tasks-time">'), page.index('class="gx"'))
+        self.assertLess(page.index('data-rcol="ok"'), page.index('<details class="sec fold" id="reqs-path">'))
+        self.assertLess(page.index('<details class="sec fold" id="reqs-path">'), page.index('class="mx-row"'))
+        self.assertIn('<details class="sec fold" id="reqs-words">', page)
         self.assertEqual(len(ids(col(page, "done"))), 7)
         for c in ("wait", "write", "check"):
             self.assertEqual(ids(col(page, c)), [])
