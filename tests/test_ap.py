@@ -84,7 +84,7 @@ class Run(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True, encoding="utf-8")
 
     def ap(self, *args):
         env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
