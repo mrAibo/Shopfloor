@@ -35,10 +35,10 @@ class GraphifyHint(unittest.TestCase):
     def test_gitignore_gets_graphify_out_only_when_installed(self):
         gi = os.path.join(self.root, ".gitignore")
         with self.which(False):
-            self.ap.ensure_gitignore()
+            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".autopilot"))
         self.assertNotIn("graphify-out/", open(gi, encoding="utf-8").read())
         with self.which(True):
-            self.ap.ensure_gitignore()
+            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".autopilot"))
         self.assertIn("graphify-out/", open(gi, encoding="utf-8").read().splitlines())
 
     def test_init_prints_the_hint_once(self):

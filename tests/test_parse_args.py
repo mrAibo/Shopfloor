@@ -31,7 +31,8 @@ class ParseArgs(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 1)
 
     def test_every_option_the_code_reads_is_known(self):
-        source = (TOOLS / "ap.py").read_text(encoding="utf-8")
+        life = (TOOLS / "run_life.py").read_text(encoding="utf-8")
+        source = (TOOLS / "ap.py").read_text(encoding="utf-8") + life
         init = source[source.index("def fresh_state("):]
         init = init[:init.index("\ndef ", 1)]
         read = set(re.findall(r'\b(?:opt|multi)(?:\.get\(|\[)\s*"([a-z-]+)"', source)) | set(re.findall(r'\ba\.get\("([a-z-]+)"', init))

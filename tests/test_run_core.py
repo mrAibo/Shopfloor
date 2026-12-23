@@ -8,12 +8,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1] / "skills" / "shopfloor" / "tools"
-sys.path.insert(0, str(TOOLS))
+sys.path[:0] = [str(TOOLS), str(Path(__file__).resolve().parent)]
 import run_core  # noqa: E402
+import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import state_io  # noqa: E402
+import test_ap  # noqa: E402
 
 RUN = "2026-12-23-demo--wip"
 MANIFEST = "| ID | Q | S | W | T |\n|---|---|---|---|---|\n| R01 | «один» | done | — | T01 |\n| R02 | «два» | %s | — | — |\n"
@@ -29,7 +32,7 @@ def project(root, status="open", **state):
 
 class Core(unittest.TestCase):
     def test_core_neither_prints_nor_exits_nor_knows_its_folder(self):
-        for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set())):    # run_moves спрашивает git
+        for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set()), ("run_life.py", set())):    # два последних зовут git
             tree = ast.parse((TOOLS / name).read_text(encoding="utf-8"))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
             self.assertFalse(names & ({"print", "sys", "input", "__file__", "ap"} | extra), name)
@@ -166,6 +169,81 @@ class Moves(unittest.TestCase):
             self.assertEqual(self.refused(run_moves.move_stage, base, "build", timeout=0).code, "busy")
         self.assertEqual(self.refused(run_moves.move_stage, self.tmp.name, "build").code, "no-run")
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "state.lock")))
+
+
+class Life(unittest.TestCase):
+    """Начало, сдача и второй бриф: `run_life` и команды `ap.py` дают один и тот же прогон."""
+
+    def harness(self):
+        h = test_ap.Run("test_skip_needs_a_reason")
+        h.setUp()
+        self.addCleanup(h.tearDown)
+        return h
+
+    def refused(self, call, *args, **kw):
+        with self.assertRaises(run_core.RunError) as got:
+            call(*args, **kw)
+        return got.exception
+
+    @staticmethod
+    def shape(base):
+        """state.js без времени и счётчиков дашборда, плюс строка реестра."""
+        state = state_io.read_state_file(os.path.join(base, "state.js"))
+        for key in ("startedAt", "updatedAt", "finishedAt"):
+            state[key] = bool(state[key])
+        for row in state["stages"]:
+            for key in ("startedAt", "finishedAt", "segments"):
+                row[key] = bool(row.get(key))
+        keep = ("slug dir title mode depth kind skillDir skillVersion strictRouting gateSigned startedAt finishedAt stages result "
+                "landedWith requirements gates blind tests").split()
+        return ({k: state.get(k) for k in keep}, [x["k"] for x in state["log"]],
+                (Path(base) / "README.md").read_text(encoding="utf-8"))
+
+    def test_start_by_command_and_by_core(self):
+        cli, core = self.harness(), self.harness()
+        cli.init()
+        run_life.start_run(core.a, "repair-bot", title="Бот", skill_dir=test_ap.SKILL)
+        self.assertEqual(self.shape(core.a), self.shape(cli.a))
+        self.assertIn(".autopilot/state.lock", (Path(core.root) / ".gitignore").read_text(encoding="utf-8"))
+        before = (Path(core.a) / "state.js").read_bytes()
+        self.refused(run_life.start_run, core.a, "second")                        # идёт прогон
+        self.refused(run_life.start_run, core.a, "../x", force=True)
+        self.refused(run_life.start_run, core.a, "second", force=True, by="кто-то")
+        self.assertEqual(self.refused(run_life.start_run, core.root + "-нет", "x").code, "no-folder")
+        self.assertEqual((Path(core.a) / "state.js").read_bytes(), before)
+
+    def test_finish_and_reopen_by_command_and_by_core(self):
+        h = self.harness()
+        h.ready_to_finish()
+        other = tempfile.mkdtemp(prefix="ap-core-")
+        self.addCleanup(shutil.rmtree, other, True)
+        shutil.copytree(h.root, other, dirs_exist_ok=True)
+        core = os.path.join(other, ".autopilot")
+        code, out = h.ap("finish", "--result", "готово")
+        self.assertEqual(code, 0, out)
+        run_life.finish_run(core, "готово")
+        self.assertEqual(self.shape(core), self.shape(h.a))
+        self.assertFalse(run_core.status(core)["run"]["dir"].endswith("--wip"))
+        self.assertEqual(h.ap("reopen")[0], 0)
+        run_life.reopen_run(core)
+        self.assertEqual(self.shape(core), self.shape(h.a))
+
+    def test_finish_needs_the_words_of_the_user_and_the_full_check(self):
+        h = self.harness()
+        h.ready_to_finish()
+        with run_core.change(h.a) as state:
+            state["targetedLands"] = ["01"]
+        self.assertEqual(self.refused(run_life.finish_run, h.a, "итог").code, "needs-check")
+        with run_core.change(h.a) as state:
+            state.update(targetedLands=[], tests=None)
+        before = (Path(h.a) / "state.js").read_bytes()
+        for words in (None, "  "):
+            self.assertIn("нет успешного полного прогона", str(self.refused(run_life.finish_run, h.a, "итог", words)))
+        with mock.patch.object(run_life, "check_plan", return_value=["план разошёлся"]):       # это слова не снимают
+            self.refused(run_life.finish_run, h.a, "итог", "сдавай как есть")
+        self.assertEqual((Path(h.a) / "state.js").read_bytes(), before)
+        run_life.finish_run(h.a, "итог", "сдавай как есть")
+        self.assertEqual(state_io.read_state_file(os.path.join(h.a, "state.js"))["landedWith"]["byUser"], "сдавай как есть")
 
 
 class StatusCommand(unittest.TestCase):

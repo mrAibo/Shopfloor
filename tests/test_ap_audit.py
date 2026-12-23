@@ -264,7 +264,7 @@ class StageSegments(unittest.TestCase):
     def setUp(self):
         self.h = harness(self)
         self.m = load_ap(self.h)
-        self.state = self.m.fresh_state({"slug": "demo"})
+        self.state = self.m.run_life.fresh_state({"slug": "demo"})
 
     def stage(self, action, at):
         self.state["updatedAt"] = at

@@ -664,6 +664,16 @@ def put_answer(base, kind, since, answer, at):
             os.unlink(tmp)
 
 
+def settle(base, state):
+    """Конец любого изменения: счётчики с диска, пройденные этапы, запись, снимок страницы."""
+    run = run_dir(base, state.get("dir"))
+    recount(state, run)
+    close_passed(state, run)
+    save(base, state)
+    with contextlib.suppress(OSError):                # запись уже есть: сбой снимка — не отказ
+        write_snapshot(base, state)
+
+
 @contextlib.contextmanager
 def change(base, timeout=10):
     """Одно изменение прогона: блокировка, свежий state в теле `with`, запись. Исключение в теле — ничего не записано."""
@@ -676,11 +686,7 @@ def change(base, timeout=10):
             beat(state)
             close_wait(base, state)                   # работа пошла дальше — ожидание кончилось
             yield state
-            recount(state, run_dir(base, state.get("dir")))
-            close_passed(state, run_dir(base, state.get("dir")))
-            save(base, state)
-            with contextlib.suppress(OSError):        # запись уже есть: сбой снимка — не отказ
-                write_snapshot(base, state)
+            settle(base, state)
     except OSError as exc:
         raise RunError("не записано: %s" % exc, "busy") from exc
 

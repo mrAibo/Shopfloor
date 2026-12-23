@@ -82,14 +82,34 @@ A refusal is `RunError` with a message for a person, and nothing is written. `co
 | `needs-check` | before review a full test run is due: call `ap.py stage review`, it runs the tests |
 | `attestation` | a strict run has no proof of the model that did the ticket |
 
+## Starting and finishing a run
+
+`run_life.py` lies next to the other two. The project first needs `ap.py bootstrap` (tools and page in `.autopilot/`).
+
+```python
+import run_life
+run_life.start_run(base, "repair-bot", title="Repair bot", mode="semi", skill_dir="/path/to/skill")
+run_life.finish_run(base, "The bot takes orders")            # by_user="..." lands with open points, only the user's real words
+run_life.reopen_run(base)                                    # a second brief in a finished run
+```
+
+`start_run` also takes `depth`, `kind`, `strict_routing`, `sequential_host`, `isolated_tickets`, `brief_file`, `memory_file`,
+`memory_owner` and `force`, as the options of `ap.py init`. An unfinished run is not replaced without `force`; the old
+`state.js` goes to the archive. All three return a list of notes (`reopen_run` returns nothing).
+
+`finish_run` has the same conditions as `ap.py finish`. `by_user` never lifts an open blocker, a broken signature or a plan
+that no longer matches the requirements. More codes: `no-folder` (there is no `.autopilot`), `needs-check` (a full test run is
+due: call `ap.py finish`). Agent profiles, spend and lessons are left to `ap.py` (`agents prune`, `spend-orchestrator`, `lessons`).
+
 The spend and history numbers of the dashboard are not recounted here; the next `ap.py` command does it.
 
 ## Where the line is
 
 `run_core.py` holds the rules (manifest, tickets, stages, plan checks) and the writing of a run (lock, `state.js`, feed, waits, page).
-`run_moves.py` holds the moves of stages and tickets; unlike the core it asks git and checks signatures. Both do not print, exit or know their own
-folder, so one process can serve several projects (`tests/test_run_core.py` keeps this). `ap.py` holds the commands.
+`run_moves.py` holds the moves of stages and tickets; unlike the core it asks git and checks signatures.
+`run_life.py` starts, finishes and reopens a run. None of them prints, exits or knows its own folder,
+so one process can serve several projects (`tests/test_run_core.py` keeps this). `ap.py` holds the commands.
 
-**Not here yet:** starting and finishing a run, publishing and checking the plan, `land`, `route`, worktrees. These go through `ap.py <command>`, whose output
-is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage` and `move_ticket`; the rest of both
-modules may change.
+**Not here yet:** publishing and checking the plan, `land`, `route`, worktrees. These go through `ap.py <command>`, whose output
+is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage`, `move_ticket`,
+`start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.
