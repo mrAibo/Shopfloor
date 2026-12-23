@@ -61,6 +61,7 @@
     python3 .autopilot/ap.py finish --result "…" --by-user "<цитата>"   # сдать с оговорками — только словами пользователя
     python3 .autopilot/ap.py reopen                     # второй бриф в сданном прогоне
     python3 .autopilot/ap.py commits                    # коммиты сданных тасков ещё в истории?
+    python3 .autopilot/ap.py status                     # состояние прогона одним JSON для другой программы (только чтение)
     python3 .autopilot/ap.py report-run [--share]       # свод журнала прогона (run-log.jsonl)
     python3 .autopilot/ap.py spend-orchestrator [--transcript PATH]   # расход главной сессии в run-log.jsonl (finish делает сам)
     python3 .autopilot/ap.py spend-subagents [--transcript PATH]      # расход субагентов из журналов Claude Code (finish делает сам)
@@ -98,7 +99,19 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # соседние модули инструментов
+import run_core  # noqa: E402
+import run_moves  # noqa: E402
 import state_io  # noqa: E402
+from run_core import (  # noqa: E402
+    BEGIN, END, now, beat, redact_secrets,
+    ORDER, ticket_files, manifest_rows, plan_contract_digest, plan_validation_digest, recount,
+    stage, segment_close,
+    close_passed, audit)
+from run_moves import (  # noqa: E402
+    tests_pair, blocker_ledger, open_blocker, verified_commit, commit_descends_from, profile_ok, _gs,
+    gate_signed, require_key, sign_routing, evidence_signature_ok, verified_host_required,
+    sequential_occupied, route_fields, failed_ticket_refusal, reconcile_requirements, publish_tickets,
+    TICKET_STATUSES, ACTIVE_EXECUTOR, accept_edit, stage_to, ticket_to)
 RUN_LOG_WARNING = None
 try:
     import run_log  # noqa: E402
@@ -124,7 +137,6 @@ README = os.path.join(A, "README.md")
 PIDF = os.path.join(A, "serve.pid")
 LOG = os.path.join(A, "serve.log")
 TOKEN_FILE = "serve.token"
-# Стенды разработки (docs/autopilot/scope-and-labs.md): bootstrap и upgrade-tools их в проект не ставят.
 # Карта кода graphify (по желанию): исполнитель спрашивает её до Read/Grep (prompts/executor.md); без неё — как раньше.
 GRAPHIFY_GRAPH = os.path.join("graphify-out", "graph.json")
 # Без .autopilot/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
@@ -141,70 +153,28 @@ def graphify_note():
         return "graphify есть, карты кода нет: `%s` (локально, без ключей и модели)" % GRAPHIFY_BUILD
     return None
 RUN_LOG_FAIL = os.path.join(A, "run-log.fail")
-LOCK = os.path.join(A, "state.lock")
-ANSWER_FILE = os.path.join(A, "serve.answer.json")   # ответ с кнопки дашборда; под `serve.*` в .gitignore, в state.js не попадает
-BEGIN, END = "/*STATE-BEGIN*/", "/*STATE-END*/"
+ANSWER_FILE = os.path.join(A, run_core.ANSWER_FILE)
 WIN = os.name == "nt"
 REPO = "mrAibo/Shopfloor"
 REMOTE_SKILL = "https://raw.githubusercontent.com/%s/main/skills/shopfloor/SKILL.md" % REPO
 STOP_DELAY = 12
-BEATS_KEPT = 2000
-LOG_KEPT = 300
-QUOTE_MAX = 240
 WAIT_KINDS = ("briefing", "spec", "plan", "accept", "action", "stop")
-# Что кнопка дашборда может закрыть через POST /.ap-act; список дублирует ACT_KINDS шаблона. Новое действие — запись здесь,
-# в шаблоне, в tests/test_dashboard_actions.py и в ADR 0015. У `action` и `stop` кнопок нет никогда.
-ALLOWED_ACTIONS = ("briefing", "spec", "plan", "accept")
 ACT_PATH = "/.ap-act"
 ACT_BODY_MAX = 8192            # байт тела POST; больше — 413 по Content-Length, до чтения
-ACT_ANSWER_MAX = 2000          # знаков ответа в serve.answer.json
 ACT_LOCK_TIMEOUT = 10          # секунд ждать state.lock; занято — 503 busy
+# Код отказа run_core.answer → HTTP; остальное (блокировка, чтение, запись) — 503 busy.
+ACT_STATUS = {"bad-request": 400, "forbidden": 403, "no-wait": 409, "other-kind": 409, "stale": 409, "too-large": 413}
 AWAIT_DEFAULT, AWAIT_MAX = 300, 3500
 # Команды, которые значат «работа пошла дальше»: ожидание пользователя ими закрывается,
 # даже если `answered` забыли.
 MOVES_ON = {"stage", "ticket", "tickets", "check-plan", "coverage", "blind", "tests", "finish", "reopen"}
-ORDER = ["preflight", "manifest", "briefing", "spec", "plan", "build", "review", "final"]
-# Этап, чей результат лежит на диске, пройден — даже если его забыли отметить.
-ARTIFACT = {"manifest": "manifest.md", "spec": "spec.md", "plan": "tickets/*.md"}
-TICKET_STATUSES = {"start": "in-progress", "review": "review", "repair": "repair",
-                   "done": "done", "fail": "failed", "retry": "in-progress", "reset": "pending",
-                   "route": "pending"}
 LISTS = {"concerns", "additions", "report", "debt.placeholders", "debt.assumptions", "debt.emptyEnv"}
 BLIND_ROUNDS = 2        # слепая приёмка: проверка и одна перепроверка после таска F2
 
 
-def now():
-    return dt.datetime.now().astimezone().replace(microsecond=0).isoformat()
-
-
-def die(msg):
+def die(msg, code=1):
     print("ошибка: " + msg)
-    sys.exit(1)
-
-
-# Формы секретов — те же, что в редакторе брифа (phases/1-manifest.md §1); сначала узкие, общая — последней.
-_B64 = r"[A-Za-z0-9_-]"
-SECRET_SHAPES = [(name, re.compile(rx)) for name, rx in (
-    ("PRIVATE_KEY", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)"),
-    ("DATABASE_URL", r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:[^\s@]+@\S+"),
-    ("API_KEY", r"\b(?:sk|rk|pk)[-_]" + _B64 + r"{8,}"),
-    ("GITHUB_TOKEN", r"\b(?:gh[pous]_" + _B64 + r"{20,}|github_pat_" + _B64 + r"{20,})"),
-    ("AWS_ACCESS_KEY_ID", r"\b(?:AKIA|ASIA)[A-Z0-9]{12,}"),
-    ("GOOGLE_API_KEY", r"\b(?:AIza" + _B64 + r"{20,}|ya29\." + _B64 + r"{20,})"),
-    ("SLACK_TOKEN", r"\bxox[bpa]-[A-Za-z0-9-]{10,}"),
-    ("TELEGRAM_BOT_TOKEN", r"\b\d{8,10}:" + _B64 + r"{35}\b"),
-    ("JWT", r"\beyJ" + _B64 + r"{5,}\." + _B64 + r"{5,}(?:\." + _B64 + r"*)?"),
-    ("SECRET", r"(?i)(?:key|token|secret|password|ключ\w*|токен\w*|пароль|доступ\w*)\W{1,12}[A-Za-z0-9+/=_-]{32,}"),
-)]
-
-
-def redact_secrets(text):
-    """Текст без значений, похожих на секреты, и число вырезанных. Значение нигде не повторяется."""
-    hits = 0
-    for name, rx in SECRET_SHAPES:
-        text, n = rx.subn("[REDACTED:%s]" % name, text)
-        hits += n
-    return text, hits
+    sys.exit(code)
 
 
 def clean_quote(raw):
@@ -214,78 +184,48 @@ def clean_quote(raw):
         return None
     text, hits = redact_secrets(text)
     if hits:
-        print("! в словах пользователя был ключ — я его не сохранил. Впиши его сам в `.env`, "
-              "а этот лучше отзови и выпусти новый")
+        print(run_moves.SECRET_IN_QUOTE)
     return text
 
 
 # ── состояние ───────────────────────────────────────────────────────────────
 
-LOCK_HELD = None                                      # файл state.lock, пока блокировка у этого процесса
+LOCK_HELD = None                                      # run_core.Lock, пока блокировка у этого процесса
 
 
-def _lock(f, timeout):
-    global LOCK_HELD
-    f.seek(0)
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            if WIN:
-                import msvcrt
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except (OSError, BlockingIOError):
-            if time.monotonic() >= deadline:
-                die("state.lock занят другой сессией; повтори команду позднее")
-            time.sleep(.08)
-    LOCK_HELD = f
-
-
-def _unlock(f):
-    global LOCK_HELD
-    LOCK_HELD = None
-    if WIN:
-        import msvcrt
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+@contextlib.contextmanager
+def refusals():
+    """Отказ ядра (RunError) в команде — `die` теми же словами."""
+    try:
+        yield
+    except run_core.RunError as exc:
+        die(str(exc), 2 if exc.code == "attestation" else 1)
 
 
 @contextlib.contextmanager
 def locked_state(timeout=10):
-    """Cross-platform exclusive process lock. Never delete the lock file."""
-    with open(LOCK, "a+b") as f:
-        with contextlib.suppress(OSError):               # Windows: чужая блокировка байта 0 не даёт его и прочесть — байт уже есть
-            f.seek(0)
-            if not f.read(1):
-                f.seek(0)
-                f.write(b"1")
-                f.flush()
-        _lock(f, timeout)
+    global LOCK_HELD
+    with refusals(), run_core.locked(A, timeout) as lock:
+        LOCK_HELD = lock
         try:
             yield
         finally:
-            if LOCK_HELD is f:                        # unlocked() мог не вернуть блокировку
-                _unlock(f)
+            LOCK_HELD = None
 
 
 def unlocked(state, work):
     """Долгая проверка без state.lock: сохранить state, отпустить, `work()`, взять снова, перечитать state на месте.
     Прежние ссылки на таски устарели, условия могли измениться: вызывающий ищет таск и проверяет всё заново."""
-    f = LOCK_HELD
-    if f is None:
+    lock = LOCK_HELD
+    if lock is None:
         return work()
     save(state)
-    _unlock(f)
+    lock.release()
     try:
         result = work()
     finally:
-        _lock(f, 120)
+        with refusals():
+            lock.acquire(120)
     fresh = read_state()
     if not fresh or fresh.get("dir") != state.get("dir"):
         die("прогон сменился, пока шла проверка — повтори команду")
@@ -296,145 +236,49 @@ def unlocked(state, work):
     return result
 
 
+# Те же функции ядра для папки этого проекта (`A` читается при вызове: bootstrap и тесты её меняют).
 def read_state():
-    if not os.path.exists(STATE):
-        return None
     try:
-        state = state_io.read_state_file(STATE)
-        state_io.ensure_schema_version(state)
-        return state
-    except state_io.StateError as e:
-        die("%s — перезапиши его командой init или поправь строку" % e)
+        return run_core.read(A)
+    except run_core.RunError as exc:
+        die("%s — перезапиши его командой init или поправь строку" % exc)
 
 
+@refusals()
 def save(state):
-    refresh_g1(state)                                  # G1 идёт за манифестом при каждой записи
-    state["rev"] = (state.get("rev") or 0) + 1        # дашборд перерисовывается по нему
-    try:
-        state_io.ensure_schema_version(state)
-        state_io.write_state_file(STATE, state, prefix="window.STATE =\n")
-    except state_io.StateError as e:
-        die(str(e))
-
-
-def beat(state):
-    """Журнал пульса: каждое событие оставляет метку. updatedAt перезаписывается,
-    и без журнала дашборд знал о прошлых событиях, только если сам их видел, —
-    уснул экран или упал сервер, и рабочее время между редкими метками
-    обрезалось как простой."""
-    beats = state.setdefault("beats", [])
-    if state["updatedAt"] not in beats:
-        beats.append(state["updatedAt"])
-    del beats[:-BEATS_KEPT]
+    run_core.save(A, state)
 
 
 def log(state, event, **kw):
-    """Лента событий для дашборда: что случилось, словами страницы, а не агента.
-    Пишет скрипт сам, по команде, — от агента ничего сверх обычного вызова не нужно."""
-    journal = kw.pop("journal", None) or {}           # поля только для run-log.jsonl
-    entry = {"t": state["updatedAt"], "k": event}
-    entry.update({k: v for k, v in kw.items() if v not in (None, "", [])})
-    state.setdefault("log", []).append(entry)
-    del state["log"][:-LOG_KEPT]
-    try:
-        mirror_run_log(state, event, kw, journal)
-    except Exception:                                 # журнал только пишет и не блокирует
-        pass
-
-
-def mirror_run_log(state, event, kw, extra):
-    """Событие ленты → строки run-log.jsonl (схема в run_log.KINDS)."""
-    if run_log is None:
-        return
-    put = lambda row, **f: run_log.append(A, row, run=state.get("dir"), **f)
-    if event == "stage":
-        put("phase", id=kw.get("id"), act=kw.get("act"))
-    elif event == "ticket":
-        if kw.get("act") in ("start", "done", "retry", "fail", "repair", "review"):
-            for i in kw.get("ids") or []:
-                put("ticket", id=i, act=kw["act"], cause=extra.get("cause"), **(extra.get("routes") or {}).get(i, {}))
-        if isinstance(kw.get("tests"), dict):
-            put("tests", source="ticket", **kw["tests"])
-    elif event == "gate":
-        put("gate", g=kw.get("g"), ok=kw.get("ok"), reason=kw.get("reason"))
-        if kw.get("reason"):
-            put("reset", what="gate", id=kw.get("g"), reason=kw["reason"])
-    elif event == "tests":
-        put("tests", passed=kw.get("passed"), failed=kw.get("failed"),
-            seconds=extra.get("seconds"), source="manual")
-    elif event == "worktree" and kw.get("act") == "verify":
-        put("tests", passed=kw.get("tests"), failed=0, seconds=extra.get("seconds"), source="host")
-    elif event == "escalate":
-        put("ticket", id=kw.get("id"), act="escalate", cause="tests")
-    elif event == "ticket-reset":
-        put("reset", what="ticket", id=kw.get("id"), reason=kw.get("reason"))
-    elif event == "ask":
-        put("wait", kind=kw.get("kind"), act="start")
-    elif event == "answered":
-        put("wait", kind=kw.get("kind"), act="end")
+    run_core.log(A, state, event, **kw)
 
 
 def set_gate(state, g, ok, **kw):
-    """Гейт решается событием, которое его проверяет: G1 — открытием спецификации,
-    G2 — coverage, G3 — check-plan, G4 — blind. Повторная проверка перезаписывает."""
-    rec = {"ok": bool(ok), "at": state["updatedAt"]}
-    rec.update({k: v for k, v in kw.items() if v is not None})
-    state.setdefault("gates", {})[g] = rec
-    log(state, "gate", g=g, ok=bool(ok), **kw)
+    run_core.set_gate(A, state, g, ok, **kw)
 
 
+@refusals()
 def refresh_g1(state, create=False):
-    """G1 равен манифесту: открытых строк (кроме D) нет. Гейта нет и create=False — выход.
-    Гейт, сброшенный сменой плана (plan-changed), снимает только повторный `stage spec`."""
-    cur = (state.get("gates") or {}).get("G1")
-    if (cur is None and not create) or (cur or {}).get("reason") == "plan-changed":
-        return
-    rows = [r for r in manifest_table(state) or [] if not r["id"].startswith("D")]
-    if not rows:
-        return
-    n = sum(1 for r in rows if r["status"] == "open")
-    if cur and (cur.get("ok"), cur.get("open"), cur.get("total")) == (n == 0, n, len(rows)):
-        return
-    set_gate(state, "G1", n == 0, open=n, total=len(rows))
+    run_core.refresh_g1(A, state, create)
 
 
 def drop_answer():
-    """Ответ с кнопки дашборда прошлого ожидания не доживает до следующего."""
-    with contextlib.suppress(OSError):
-        os.unlink(ANSWER_FILE)
+    run_core.drop_answer(A)
 
 
-def close_wait(state, source=None):
-    """Ожидание пользователя кончилось: интервал уходит в waits — часы дашборда
-    его не считают, это не работа сборки. `source` пишется только для кнопки дашборда (`dashboard`)."""
-    w = state.get("waiting")
-    if not w:
-        return
-    drop_answer()
-    state.setdefault("waits", []).append({"kind": w.get("kind"), "from": w.get("since"),
-                                          "to": state["updatedAt"]})
-    state["waiting"] = None
-    log(state, "answered", kind=w.get("kind"), source=source)
+def close_wait(state):
+    run_core.close_wait(A, state)
+
+
+def write_snapshot(state):
+    return run_core.write_snapshot(A, state)
 
 
 def run_dir(state):
-    name = state.get("dir") or ""
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:--wip)?", name):
-        die("недопустимое имя папки прогона: %r" % name)
-    return os.path.join(A, name)
-
-
-def ticket_files(state, pattern):
-    """Файлы тасков прогона по шаблону имени — единственный glob по `tickets/`.
-    Путь экранирован: `[`, `]` и `*` в папке проекта не читаются как шаблон."""
-    return glob.glob(os.path.join(glob.escape(run_dir(state)), "tickets", pattern))
-
-
-def artifact_present(state, art):
-    """Файл-след этапа (`manifest.md`, `tickets/*.md`) лежит в папке прогона?"""
-    if art.startswith("tickets/"):
-        return bool(ticket_files(state, art[len("tickets/"):]))
-    return os.path.exists(os.path.join(run_dir(state), art))
+    try:
+        return run_core.run_dir(A, state.get("dir"))
+    except run_core.RunError as exc:
+        die(str(exc))
 
 
 def fresh_state(a):
@@ -470,452 +314,17 @@ def fresh_state(a):
 
 # ── манифест и таски ────────────────────────────────────────────────────────
 
-ROW_ID = re.compile(r"^[RGD]\d+[a-z]?$")
-PIPE = re.compile(r"(?<!\\)\|")          # «\|» внутри цитаты — не граница колонки
-
-
-def cells_of(line):
-    return PIPE.split(line.strip().strip("|"))
-STATUS_KEY = {"done": "done", "in-ticket": "inTicket", "in-spec": "inSpec",
-              "placeholder": "placeholder", "deferred": "deferred", "dropped": "dropped"}
-
-
-def plain(cell):
-    """Ячейка манифеста как текст для страницы: без разметки, «\\|» — обратно в «|»."""
-    t = re.sub(r"\*+|`", "", cell.replace("\\|", "|")).strip()
-    return t if len(t) <= QUOTE_MAX else t[:QUOTE_MAX - 1].rstrip() + "…"
-
-
-def manifest_table(state):
-    """Строки manifest.md: ID в первой колонке, цитата во второй, статус в третьей,
-    основание в четвёртой."""
-    try:
-        text = open(os.path.join(run_dir(state), "manifest.md"), encoding="utf-8").read()
-    except OSError:
-        return None
-    rows = []
-    for line in text.splitlines():
-        raw = cells_of(line)
-        cells = [c.strip().strip("`*") for c in raw]
-        if len(cells) >= 3 and ROW_ID.match(cells[0]):
-            rows.append({"id": cells[0], "text": plain(raw[1]) if len(raw) > 1 else "",
-                         "status": cells[2].split()[0].lower() if cells[2] else "open",
-                         "why": plain(raw[3]) if len(raw) > 3 else ""})
-    return rows
-
-
-def manifest_rows(state):
-    """[(id, status)] из таблицы manifest.md."""
-    rows = manifest_table(state)
-    return None if rows is None else [(r["id"], r["status"]) for r in rows]
-
-
-FIX_TICKET_FILE = re.compile(r"F\d+-.*\.md$")
-
-
-def plan_contract_digest(state):
-    """Bind G3 to requirement wording and the exact planned ticket files.
-
-    Ticket acceptance legitimately changes manifest progress columns, but
-    must not change requirement ID/text/rationale or silently remove/replace
-    a planned ticket. Include D constraints and ticket file names and bytes.
-    """
-    rows = manifest_table(state)
-    if not rows:
-        return None
-    contract = [[r["id"], r["text"], r["why"]] for r in rows]
-    tickets = []
-    for path in sorted(ticket_files(state, "*.md")):
-        if FIX_TICKET_FILE.match(os.path.basename(path)):
-            continue                      # fix-таски (F<n>-*.md) создаёт ревью ветки: контракт плана их не включает
-        try:
-            with open(path, "rb") as source:
-                digest = hashlib.sha256(source.read()).hexdigest()
-        except OSError:
-            return None
-        tickets.append([os.path.basename(path), digest])
-    payload = json.dumps([contract, tickets], ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def plan_validation_digest(state):
-    """G3 input snapshot: include manifest statuses, unlike the finish contract.
-
-    Status changes can affect whether an unassigned requirement needs a ticket.
-    Accepting completed tickets may change statuses later, so this checksum is
-    only a pre-dispatch check for the pending-ticket batch apply operation.
-    """
-    contract = plan_contract_digest(state)
-    rows = manifest_rows(state)
-    if contract is None or rows is None:
-        return None
-    payload = json.dumps([contract, rows], ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def recount(state):
-    table = manifest_table(state)
-    if table is None:
-        return
-    # Список для страницы — слова пользователя и что с ними стало. Основание нужно
-    # только там, где требование не сделано как написано.
-    state["reqList"] = [dict({"id": r["id"], "text": r["text"], "status": r["status"]},
-                             **({"why": r["why"]} if r["status"] in ("placeholder", "deferred", "dropped")
-                                and r["why"] not in ("", "—", "-") else {}))
-                        for r in table if not r["id"].startswith("D")]
-    rows = [(r["id"], r["status"]) for r in table]
-    rows = [(i, st) for i, st in rows if not i.startswith("D")]   # D## — ограничение, не требование
-    r = {"total": len(rows), "done": 0, "inTicket": 0, "inSpec": 0,
-         "placeholder": 0, "deferred": 0, "dropped": 0}
-    for _, st in rows:
-        if st in STATUS_KEY:
-            r[STATUS_KEY[st]] += 1
-    state["requirements"] = r
-
-
-def manifest_update(state, changes):
-    """Переписывает статус (третья колонка) и «Где» (пятая) у строк манифеста.
-    changes: {id: (статус, добавка к «Где»)}. Возвращает список изменённых id."""
-    path = os.path.join(run_dir(state), "manifest.md")
-    try:
-        lines = open(path, encoding="utf-8").read().split("\n")
-    except OSError:
-        return []
-    touched = []
-    for n, line in enumerate(lines):
-        if not line.lstrip().startswith("|"):
-            continue
-        cells = cells_of(line)
-        rid = cells[0].strip().strip("`*") if cells else ""
-        if rid not in changes or len(cells) < 3:
-            continue
-        status, where = changes[rid]
-        cells[2] = " %s " % status
-        if where and len(cells) >= 5:
-            cur = cells[4].strip()
-            cells[4] = " %s " % (where if cur in ("", "—", "-") else
-                                 cur if where in cur else "%s → %s" % (cur, where))
-        lines[n] = "|" + "|".join(cells) + "|"
-        touched.append(rid)
-    if touched:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
-    return touched
-
-
-FIELD = re.compile(r"^\*\*([^*:]+):?\*\*:?\s*(.*)$")
-
-
-def parse_ticket(path):
-    text = open(path, encoding="utf-8").read()
-    base = os.path.basename(path)
-    tid = re.match(r"(\w+?)[-_.]", base)
-    tid = tid.group(1) if tid else base[:2]
-    title = ""
-    f = {}
-    for line in text.splitlines():
-        s = line.strip()
-        if not title and s.startswith("# "):
-            title = re.sub(r"^#\s*\w+\s*[—–-]\s*", "", s).strip() or s[2:]
-        m = FIELD.match(s)
-        if m:
-            f[m.group(1).strip().lower()] = m.group(2).strip()
-
-    def ids(v):
-        return [x for x in re.findall(r"[A-Za-z]*\d+[a-z]?(?:\.\d+)?", v or "")]
-
-    def get(*names):
-        for n in names:
-            if n in f:
-                return f[n]
-        return ""
-    wave = re.search(r"\d+", get("волна", "wave"))
-    return {
-        "id": tid, "title": title,
-        "requirements": ids(get("требования", "requirements")),
-        "blockedBy": re.findall(r"[A-Za-z]*\d+[a-z]?", get("зависит от", "blocked by")),
-        "wave": int(wave.group()) if wave else None,
-        "zone": re.findall(r"`([^`]+)`", get("зона", "zone")),
-        "review": get("ревью", "review") or None,
-        "model": get("модель", "model") or None,
-        "repro": get("вид", "kind").strip().lower() == "воспроизведение",
-        "testsEdit": get("правка тестов", "tests edit") or None,
-    }
-
-
-def dep_id(ref, ids):
-    """Ссылка из «Зависит от» → id таска. `2`, `02`, `T2` — это таск 02; ссылка, которая
-    сама есть id таска (`F1`, `E34`), остаётся как есть; любая другая — тоже как есть,
-    и check-plan назовёт её несуществующей. Цифры из чужой ссылки не вынимаются никогда."""
-    if ref in ids:
-        return ref
-    m = re.match(r"^[Tt]?(\d+)$", ref)
-    return m.group(1).zfill(2) if m else ref
-
-
-# Те же шаблоны, что в tests/test_no_machine_data.py (не расширять сверх них).
-MACHINE_PATH_PATTERNS = [
-    re.compile(r"[A-Za-z]:\\Users\\(?!<|demo\\|user\\|example\\)[A-Za-z0-9_.-]+\\"),
-    re.compile(r"/(?:home|Users)/(?!<|demo/|user/|example/)[a-z0-9_.-]+/", re.I),
-]
-
-
-def machine_path_hits(text):
-    """Пути машины в тексте → [(номер строки, совпадение)]."""
-    return [(n, m.group(0)) for n, line in enumerate(text.splitlines(), 1)
-            for p in MACHINE_PATH_PATTERNS for m in p.finditer(line)]
-
-
-def check_machine_paths(state, files):
-    for p in files + [os.path.join(run_dir(state), "spec.md")]:
-        try:
-            with open(p, "rb") as f:
-                text = f.read().decode("utf-8", errors="replace")
-        except OSError:
-            continue
-        hits = machine_path_hits(text)
-        if hits:
-            die("путь машины в %s, строка %d: %s — замени на <repo> или <scratchpad>"
-                % (os.path.relpath(p, A).replace(os.sep, "/"), hits[0][0], hits[0][1]))
-
-
-def publish_tickets(state):
-    files = sorted(ticket_files(state, "*.md"))
-    if not files:
-        return "в %s/tickets/ нет файлов" % state.get("dir")
-    check_machine_paths(state, files)
-    old = {t["id"]: t for t in state.get("tickets") or []}
-    out = []
-    for p in files:
-        t = parse_ticket(p)
-        with open(p, "rb") as stream:
-            raw = stream.read()
-        t["fingerprint"] = state_io.ticket_fingerprint(raw)
-        prev = old.get(t["id"], {})
-        if prev.get("fingerprint") and not state_io.fingerprint_matches(prev["fingerprint"], raw):
-            if prev.get("status") == "done":
-                if prev.get("acceptedFingerprint") != t["fingerprint"]:
-                    die("сданный таск %s изменён; если правка осознанная: "
-                        "`ap.py ticket %s accept-edit --note \"что и почему\"`" % (t["id"], t["id"]))
-                if prev.get("worktree") and prev["worktree"].get("status") != "released":
-                    die("таск %s изменён при существующем worktree: посадите его "
-                        "(`ap.py worktree %s land`) или снимите (`ap.py worktree %s release`)"
-                        % (t["id"], t["id"], t["id"]))
-                prev = {k: v for k, v in prev.items() if k != "acceptedFingerprint"}
-            elif prev.get("worktree") and prev["worktree"].get("status") not in ("released",):
-                die("таск %s изменён при существующем worktree; завершите и освободите его вручную" % t["id"])
-            else:
-                if prev.get("status") not in (None, "pending"):
-                    log(state, "ticket-reset", id=t["id"], reason="ticket-edited")
-                prev = {}
-        elif "acceptedFingerprint" in prev:
-            prev = {k: v for k, v in prev.items() if k != "acceptedFingerprint"}
-        for k in ("status", "startedAt", "finishedAt", "retries", "repairs", "repairFindings",
-                  "tests", "commit", "concerns", "placeholders", "routing", "plannedRouting",
-                  "worktree", "retryAdvice", "attestation", "attestFrom", "startHead", "redproof", "baseline"):
-            if k in prev:
-                t[k] = prev[k]
-        t.setdefault("status", "pending")
-        t.setdefault("retries", 0)
-        t.setdefault("repairs", 0)
-        out.append(t)
-    known = {t["id"] for t in out}
-    for t in out:
-        t["blockedBy"] = [dep_id(b, known) for b in t["blockedBy"]]
-    state["tickets"] = out
-    rows = dict(manifest_rows(state) or [])
-    where = {}
-    for t in out:
-        for r in {x.split(".")[0] for x in t["requirements"]}:
-            where.setdefault(r, []).append("T" + t["id"])
-    moved = manifest_update(state, {r: ("in-ticket", ", ".join(w)) for r, w in where.items()
-                                    if rows.get(r) == "in-spec"})
-    return "тасков опубликовано: %d%s" % (len(out), (" · в манифесте in-ticket: %d" % len(moved)) if moved else "")
-
 
 def check_plan(state):
-    """G3 механически: каждое живое требование — в таске, каждый таск — от требования,
-    у каждого таска зона и волна, в одной волне зоны не пересекаются."""
-    problems = []
-    rows = manifest_rows(state)
-    if not rows:
-        problems.append("манифест отсутствует или пуст")
-    publish_tickets(state)
-    tickets = state.get("tickets") or []
-    if not tickets:
-        problems.append("план пуст: нет ни одного таска")
-    rows = rows or []
-    if len({t["id"] for t in tickets}) != len(tickets):
-        problems.append("повторяются номера тасков")
-    if len({rid for rid, _ in rows}) != len(rows):
-        problems.append("повторяются ID требований в манифесте")
-    named = {r for t in tickets for r in t["requirements"]}
-    base = {r.split(".")[0] for r in named}
-    for rid, st in rows:
-        if st not in STATUS_KEY and st != "open":  # a typo would hide the row from every gate count
-            problems.append("неизвестный статус «%s» у %s" % (st, rid))
-        if st in ("in-spec", "in-ticket", "placeholder", "done") and not rid.startswith("D") and rid not in base:
-            problems.append("требование %s (%s) не попало ни в один таск" % (rid, st))
-    known = {rid for rid, _ in rows}
-    ids = {t["id"] for t in tickets}
-    for t in tickets:
-        own = [r for r in t["requirements"] if r.split(".")[0][:1] in "RGD"]
-        if not t["requirements"]:
-            problems.append("таск %s ни к чему не привязан — работа, которую никто не заказывал" % t["id"])
-        for r in own:
-            if r.split(".")[0] not in known:
-                problems.append("таск %s ссылается на %s, которого нет в манифесте" % (t["id"], r))
-        if not t["zone"]:
-            problems.append("у таска %s нет зоны" % t["id"])
-        if t["wave"] is None or t["wave"] < 1:
-            problems.append("у таска %s нет допустимой волны" % t["id"])
-        for b in t["blockedBy"]:
-            if b not in ids:
-                problems.append("таск %s зависит от несуществующего %s" % (t["id"], b))
-    try:
-        import model_router as router
-    except ImportError:
-        router = None
-    for t in tickets if router else []:
-        if t["id"].startswith("F"):               # fix-таск ветки идёт сильным по фазе 6, оценки планировщика у него нет
-            continue
-        files = ticket_files(state, "%s-*.md" % t["id"])
-        if len(files) != 1:
-            continue
-        with open(files[0], encoding="utf-8") as stream:
-            for why in router.plan_problems(stream.read()):
-                problems.append("таск %s: %s" % (t["id"], why))
-    try:
-        import kinds
-    except ImportError:
-        kinds = None
-    if kinds:
-        problems += kinds.plan_problems(kinds.of_state(state), [t for t in tickets if not t["id"].startswith("F")],
-                                        len(rows))
-    wave_of = {t["id"]: t["wave"] for t in tickets}
-    for t in tickets:
-        need = 1 + max([wave_of.get(b) or 0 for b in t["blockedBy"]] or [0])
-        if t["wave"] is not None and t["wave"] < need:
-            problems.append("таск %s в волне %s, но его зависимости позволяют не раньше %d"
-                            % (t["id"], t["wave"], need))
-    for i, a in enumerate(tickets):
-        for b in tickets[i + 1:]:
-            if a["wave"] is None or a["wave"] != b["wave"]:
-                continue
-            for za in a["zone"]:
-                for zb in b["zone"]:
-                    x, y = za.rstrip("/") + "/", zb.rstrip("/") + "/"
-                    if x.startswith(y) or y.startswith(x):
-                        problems.append("таски %s и %s в одной волне пишут в %s"
-                                        % (a["id"], b["id"], za if len(za) >= len(zb) else zb))
-    return problems
+    """G3 механически: свежие таски с диска и правила плана (`run_core.plan_problems`)."""
+    publish_tickets(A, state)
+    return run_core.plan_problems(state, run_dir(state))
 
 
 # ── этапы ───────────────────────────────────────────────────────────────────
 
-def stage(state, sid):
-    for s in state.get("stages") or []:
-        if s.get("id") == sid:
-            return s
-    s = {"id": sid, "status": "pending"}
-    state.setdefault("stages", []).append(s)
-    return s
-
-
-def stage_segments(s):
-    """Отрезки работы этапа. Старый state.js без них: один отрезок из startedAt/finishedAt."""
-    if "segments" not in s:
-        s["segments"] = ([{"startedAt": s["startedAt"], "finishedAt": s.get("finishedAt")}]
-                         if s.get("startedAt") else [])
-    return s["segments"]
-
-
-def segment_open(s, t):
-    """Этап открыт (или возвращён): новый отрезок, если прежний уже закрыт."""
-    segs = stage_segments(s)
-    if not segs or segs[-1].get("finishedAt"):
-        segs.append({"startedAt": t, "finishedAt": None})
-
-
-def segment_close(s, t):
-    segs = stage_segments(s)
-    if not segs:
-        segs.append({"startedAt": t, "finishedAt": t})     # этап закрыт, не открывшись
-    elif not segs[-1].get("finishedAt"):
-        segs[-1]["finishedAt"] = t
-
-
-def close_passed(state):
-    """Инвариант: раньше открытого этапа не бывает другого открытого. Прошлый
-    закрывается временем открытия ближайшего следующего. Этап, который прогон
-    проскочил, не отметив, закрывается, если его файл лежит на диске.
-    skipped и failed — осознанные состояния, их не трогаем."""
-    rank = {v: i for i, v in enumerate(ORDER)}
-    stages = [s for s in state.get("stages") or [] if s.get("id") in rank]
-    live = [s for s in stages if s.get("status") == "active"]
-    closed = []
-    for s in live:
-        later = sorted(o["startedAt"] for o in live
-                       if rank[o["id"]] > rank[s["id"]] and o.get("startedAt"))
-        if later:
-            segment_close(s, later[0])
-            s["status"], s["finishedAt"] = "done", later[0]
-            closed.append("%s закрыт (%s)" % (s["id"], later[0][11:19]))
-    reached = [rank[s["id"]] for s in stages if s.get("status") in ("active", "done")]
-    if not reached:
-        return closed
-    edge = max(reached)
-    for s in stages:
-        art = ARTIFACT.get(s["id"])
-        if s.get("status") != "pending" or rank[s["id"]] >= edge or not art or not state.get("dir"):
-            continue
-        if artifact_present(state, art):
-            nxt = [o["startedAt"] for o in stages if rank[o["id"]] > rank[s["id"]] and o.get("startedAt")]
-            when = min(nxt) if nxt else state.get("updatedAt")
-            s["status"], s["startedAt"], s["finishedAt"] = "done", s.get("startedAt") or when, when
-            closed.append("%s отмечен пройденным по файлу %s" % (s["id"], art))
-    return closed
-
-
-def audit(state):
-    out = []
-    rank = {v: i for i, v in enumerate(ORDER)}
-    stages = state.get("stages") or []
-    live = [rank[s["id"]] for s in stages if s.get("status") == "active" and s.get("id") in rank]
-    if live:
-        for s in stages:
-            if s.get("status") == "pending" and rank.get(s.get("id"), 99) < max(live):
-                out.append("этап %s пропущен в учёте: был — `stage %s done`, не было — `stage %s skip "
-                           "--note причина`. Это бухгалтерия, не расследуй" % ((s["id"],) * 3))
-    return out
-
 
 # ── страница и сервер ───────────────────────────────────────────────────────
-
-def write_snapshot(state):
-    try:
-        page = open(PAGE, encoding="utf-8").read()
-    except FileNotFoundError:
-        return "страницы нет — перекопируй dashboard.html из навыка"
-    i, j = page.find(BEGIN), page.rfind(END)      # END один в шаблоне; rfind лечит старые снимки с сырым END внутри
-    if i < 0 or j < 0:
-        return "страница без маркеров снимка — перекопируй dashboard.html из навыка"
-    # `*\/` в JSON — тот же `*/`, но маркер снимка не закрывает
-    payload = ("window.STATE=" + json.dumps(state, ensure_ascii=False).replace("</", "<\\/").replace("*/", "*\\/")
-               + ";")
-    new = page[: i + len(BEGIN)] + payload + page[j:]
-    if new != page:
-        tmp = PAGE + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(new)
-            state_io.replace_with_retry(tmp, PAGE)
-        except OSError as e:                          # страницу держит читатель: команда не падает
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            return "дашборд не обновлён (%s) — повтори команду" % e
-    return "дашборд обновлён"
-
 
 def _run(args):
     try:
@@ -1101,44 +510,6 @@ def server_is_ours(port):
     return got is not None and hmac.compare_digest(got.encode(), ping_digest(serve_token(), port, nonce).encode())
 
 
-def put_answer(kind, since, answer, at):
-    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.autopilot/` коммитится)."""
-    tmp = ANSWER_FILE + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"kind": kind, "since": since, "answer": answer, "source": "dashboard", "at": at},
-                      f, ensure_ascii=False)
-        state_io.replace_with_retry(tmp, ANSWER_FILE)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-
-
-def apply_action(kind, since, answer):
-    """Нажатие кнопки дашборда -> (код HTTP, причина отказа или None). Звать под state.lock.
-    Ожидание закрывают те же `close_wait`, `save`, `write_snapshot`, что и `ap.py answered`; ответ ложится в файл до `save`,
-    чтобы `await`, увидев закрытое ожидание, уже нашёл его."""
-    state = read_state() or {}
-    w = state.get("waiting")
-    if not w:
-        return 409, "no-wait"
-    if w.get("kind") != kind:
-        return 409, "other-kind"
-    if w.get("since") != since:
-        return 409, "stale"
-    state["updatedAt"] = now()
-    beat(state)
-    try:
-        close_wait(state, source="dashboard")
-        put_answer(kind, since, answer, state["updatedAt"])
-        save(state)
-    except BaseException:
-        drop_answer()
-        raise
-    write_snapshot(state)
-    return 200, None
-
-
 def make_server(directory, port, token):
     """HTTP-сервер каталога `directory` на 127.0.0.1. 403, если чужой Host/Origin,
     `Sec-Fetch-Site: cross-site`, либо запрошено не страница и не статика, а токена `?t=` нет.
@@ -1260,26 +631,12 @@ def make_server(directory, port, token):
                 kind = body["kind"]
             except (ValueError, KeyError, TypeError, RecursionError):                # `[[[…` глубже лимита стека — не ValueError
                 return self.reply(400, bad)
-            if not isinstance(kind, str):
-                return self.reply(400, bad)
-            if kind not in ALLOWED_ACTIONS:
-                return self.reply(403, {"ok": False, "error": "forbidden"})
-            since, answer = body.get("since"), body.get("answer")
-            if not isinstance(since, str):
-                return self.reply(400, bad)
-            if kind == "briefing":
-                if not isinstance(answer, str) or not answer.strip():
-                    return self.reply(400, bad)
-                answer = redact_secrets(answer.strip())[0]
-                if len(answer) > ACT_ANSWER_MAX:
-                    return self.reply(413, {"ok": False, "error": "too-large"})     # не режем молча: пользователь сократит
-            else:
-                answer = ""                                                          # ответ нужен только брифингу
+            status, error = 200, None
             try:
-                with locked_state(ACT_LOCK_TIMEOUT):
-                    status, error = apply_action(kind, since, answer)
-            except (SystemExit, OSError):                                            # die() из блокировки, чтения и записи
-                status, error = 503, "busy"
+                run_core.answer(A, kind, body.get("since"), body.get("answer"), ACT_LOCK_TIMEOUT)
+            except run_core.RunError as exc:
+                error = exc.code if exc.code in ACT_STATUS else "busy"
+                status = ACT_STATUS.get(error, 503)
             self.reply(status, {"ok": True, "kind": kind} if status == 200 else {"ok": False, "error": error})
 
         def do_HEAD(self):
@@ -1531,13 +888,6 @@ def parse_args(argv):
             pos.append(a)
         i += 1
     return pos, opt, multi
-
-
-def tests_pair(v):
-    m = re.match(r"^\s*(\d+)\s*(?:/\s*(\d+))?\s*$", str(v))
-    if not m:
-        die("тесты пишутся как ПРОШЛО/УПАЛО, например 34/0")
-    return {"passed": int(m.group(1)), "failed": int(m.group(2) or 0)}
 
 
 def archive_old_state(old):
@@ -1874,140 +1224,9 @@ def cmd_stage(state, pos, opt):
     if not pos:
         die("stage <id> [done|skip|fail] [--note …]")
     sid, action = pos[0], (pos[1] if len(pos) > 1 else "start")
-    if sid not in ORDER:
-        die("этапы: " + ", ".join(ORDER))
     notes = full_check_gate(state, "stage review") if sid == "review" and action in ("start", "done") else []
-    s = stage(state, sid)
-    t = now()
-    if action == "start":
-        segment_open(s, t)                            # до pop: у старого state.js отрезок берётся из finishedAt
-        s["status"] = "active"
-        s.setdefault("startedAt", t)
-        s.pop("finishedAt", None)
-    elif action == "done":
-        segment_close(s, t)
-        s["status"] = "done"
-        s.setdefault("startedAt", t)
-        s["finishedAt"] = t
-    elif action in ("skip", "fail"):
-        if not opt.get("note"):
-            die("%s требует --note с причиной" % action)
-        segment_close(s, t)
-        s["status"] = "skipped" if action == "skip" else "failed"
-        s.setdefault("startedAt", t)
-        s["finishedAt"] = t
-    else:
-        die("действие этапа: start | done | skip | fail")
-    if isinstance(opt.get("note"), str):
-        s["note"] = opt["note"]
-    if sid == "spec" and action in ("start", "done"):
-        g1 = (state.get("gates") or {}).get("G1")
-        if g1:
-            g1.pop("reason", None)                    # спецификацию открыли заново — plan-changed снят
-        refresh_g1(state, create=True)
-    log(state, "stage", id=sid, act=action,
-        note=opt["note"] if action in ("skip", "fail") and isinstance(opt.get("note"), str) else None)
+    stage_to(A, state, sid, action, opt.get("note"))
     return notes
-
-
-def close_requirements(state, tk, opt, t):
-    """Требование закрыто, когда закрыты все таски, где оно названо. --placeholder R05
-    помечает его заглушкой вместо done: там стоит видимая метка вместо данных пользователя."""
-    ph = set(re.findall(r"[RGD]\d+[a-z]?", str(opt.get("placeholder") or "")))
-    ph |= set(tk.get("placeholders") or [])
-    tk["placeholders"] = sorted(ph)
-    rows = dict(manifest_rows(state) or [])
-    tickets = state.get("tickets") or []
-    changes = {}
-    for r in {x.split(".")[0] for x in tk.get("requirements", [])}:
-        if rows.get(r) not in ("in-ticket", "in-spec", "open"):
-            continue
-        holders = [x for x in tickets if r in {y.split(".")[0] for y in x.get("requirements", [])}]
-        if all(x is tk or x.get("status") == "done" for x in holders):
-            changes[r] = ("placeholder" if r in ph else "done",
-                          (opt.get("commit")[:7] if isinstance(opt.get("commit"), str) else None))
-    manifest_update(state, changes)
-
-
-def reconcile_requirements(state):
-    """Требование не может быть done, когда хотя бы один его таск снова открыт."""
-    rows = dict(manifest_rows(state) or [])
-    groups = {}
-    for ticket in state.get("tickets") or []:
-        for req in ticket.get("requirements", []):
-            groups.setdefault(req.split(".")[0], []).append(ticket)
-    changes = {}
-    for req, holders in groups.items():
-        if rows.get(req) in ("done", "placeholder") and any(
-                t.get("status") != "done" for t in holders):
-            changes[req] = ("in-ticket", "")
-    if changes:
-        manifest_update(state, changes)
-
-
-def verified_commit(rev):
-    if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-fA-F]{7,40}", rev):
-        return False
-    try:
-        result = subprocess.run(
-            ["git", "-C", ROOT, "merge-base", "--is-ancestor", rev, "HEAD"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def commit_descends_from(child_rev, ancestor_rev):
-    if not verified_commit(child_rev) or not verified_commit(ancestor_rev):
-        return False
-    try:
-        return subprocess.run(
-            ["git", "-C", ROOT, "merge-base", "--is-ancestor",
-             ancestor_rev, child_rev], capture_output=True, timeout=10
-        ).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def profile_ok(tk):
-    """Refuse stale/edited native agent definitions before strict dispatch."""
-    route = tk.get("routing") or {}
-    if not route.get("verified") or not route.get("agentFile") or not route.get("profileSha"):
-        return False
-    relative = route["agentFile"]
-    if not isinstance(relative, str) or os.path.isabs(relative):
-        return False
-    expected_prefix = (".claude/agents/" if route.get("provider") == "anthropic"
-                       else ".codex/agents/")
-    if not relative.replace("\\", "/").startswith(expected_prefix):
-        return False
-    path = os.path.realpath(os.path.join(ROOT, relative))
-    root = os.path.realpath(ROOT)
-    try:
-        if os.path.commonpath((path, root)) != root:
-            return False
-        policy_file = route.get("policyFile")
-        if policy_file is not None:
-            if (not isinstance(policy_file, str) or
-                    not isinstance(route.get("policySha"), str) or
-                    os.path.isabs(policy_file)):
-                return False
-            policy_path = os.path.realpath(os.path.join(ROOT, policy_file))
-            if os.path.commonpath((policy_path, root)) != root:
-                return False
-            with open(policy_path, "rb") as policy_stream:
-                if hashlib.sha256(policy_stream.read()).hexdigest() != route["policySha"]:
-                    return False
-        with open(path, "rb") as stream:
-            return hashlib.sha256(stream.read()).hexdigest() == route["profileSha"]
-    except (OSError, ValueError):
-        return False
-
-
-def _gs():
-    """gate_sign is needed only by strict runs; plain harnesses may not ship it."""
-    import gate_sign
-    return gate_sign
 
 
 def write_run_record(state):
@@ -2032,130 +1251,6 @@ def sync_run_record(state):
     """finish/reopen of a signed run update its record; no record (old or moved run) means nothing to do."""
     if state.get("gateMark") is not None and os.path.exists(_gs().record_path(ROOT)):
         write_run_record(state)
-
-
-def gate_signed(state):
-    """True for a run started signed; a forged state (vs the record outside the project) stops, never warns."""
-    if state.get("gateMark") is not None and _gs().load_key() is None:
-        die(_gs().MISSING_KEY_MESSAGE)
-    status = _gs().run_status(state, ROOT)
-    if status == "forged":
-        die("маркер подписи прогона отсутствует или неверен (state.js правили без ключа); "
-            "запусти init заново или восстанови ~/.autopilot/gate.key")
-    return status == "signed"
-
-
-def require_key(state):
-    """A signed run never continues without its key and never recreates it silently."""
-    if gate_signed(state) and _gs().load_key() is None:
-        die(_gs().MISSING_KEY_MESSAGE)
-
-
-def sign_routing(state, ticket_id, routing):
-    if gate_signed(state):
-        require_key(state)
-        routing["sig"] = _gs().sign(_gs().routing_payload(ticket_id, routing))
-
-
-def routing_signature_ok(state, tk):
-    if not gate_signed(state):
-        return True
-    require_key(state)
-    route = tk.get("routing") or {}
-    return _gs().verify(_gs().routing_payload(tk.get("id"), route), route.get("sig"))
-
-
-def evidence_signature_ok(state, ident, evidence):
-    if not gate_signed(state):
-        return True
-    require_key(state)
-    return isinstance(evidence, dict) and _gs().verify(
-        _gs().evidence_payload(ident, evidence), evidence.get("sig"))
-
-
-def verified_host_required(state):
-    """Host-side test evidence even without native named-agent routing."""
-    return bool(state.get("isolateTickets") and (
-        state.get("strictRouting") or state.get("sequentialHost")))
-
-
-def check_claude_attestation(state, ticket, root):
-    """Strict Claude run: hook evidence (claude_attest.py) must show the routed model/effort.
-
-    Returns (ok, message). Not gated (ok) unless strictRouting and an anthropic route.
-    On success stores ticket["attestation"] = {"model", "effort", "lines"}.
-    """
-    route = ticket.get("routing") or {}
-    if state.get("strictRouting") is not True or route.get("provider") != "anthropic":
-        return True, ""
-    agent, model, effort = route.get("agentType"), route.get("model"), route.get("effort")
-    if not all(isinstance(x, str) and x for x in (agent, model, effort)):
-        return False, "в маршруте нет agentType/model/effort"
-    signed = gate_signed(state)
-    if signed and _gs().load_key() is None:
-        return False, _gs().MISSING_KEY_MESSAGE
-    path = os.path.join(root, ".autopilot", "attestations.jsonl")
-    if os.path.islink(path) or os.path.islink(os.path.dirname(path)):
-        return False, "attestations.jsonl не может быть ссылкой"
-    try:
-        with open(path, encoding="utf-8") as stream:
-            raw = stream.read().splitlines()
-    except (OSError, UnicodeDecodeError) as exc:
-        return False, "нет читаемого .autopilot/attestations.jsonl (%s)" % type(exc).__name__
-    if agent in repair_agent_types(state):
-        # Shared repair executor: count only lines appended since this ticket's start.
-        start = ticket.get("attestFrom")
-        if type(start) is not int or start < 0 or start > len(raw):
-            return False, "нет отметки начала таска в attestations.jsonl (attestFrom)"
-        raw = raw[start:]
-    lines = []
-    for text in raw:
-        try:
-            item = json.loads(text)
-        except ValueError:
-            continue  # a malformed line is not evidence
-        if signed and not (isinstance(item, dict) and _gs().verify(item, item.get("sig"))):
-            continue  # an unsigned or forged line is not evidence
-        if isinstance(item, dict) and item.get("agent_type") == agent:
-            lines.append(item)
-    if not lines:
-        return False, "в attestations.jsonl нет строк агента " + agent
-
-    def fits(name):  # alias ("haiku") matches as substring, a full ID exactly
-        return isinstance(name, str) and (name == model if "-" in model else model in name)
-
-    seen = []
-    for item in lines:
-        used = item.get("models_used")
-        if used is not None and not isinstance(used, list):
-            return False, "повреждённое поле models_used"
-        seen += [item.get("resolved_model")] if item.get("resolved_model") is not None else []
-        seen += used or []
-    resolved = [x["resolved_model"] for x in lines if fits(x.get("resolved_model"))]
-    if not resolved:
-        return False, "нет resolved_model, совпадающего с моделью маршрута " + model
-    wrong = sorted(set(str(m) for m in seen if not fits(m)))
-    if wrong:
-        return False, "аттестована чужая модель: " + ", ".join(wrong)
-    efforts = [x["effort"] for x in lines if x.get("effort") is not None]
-    if route.get("effortEnforced") is not False:  # legacy routes without the flag enforced effort
-        if effort not in efforts:
-            return False, "нет строки с effort=" + effort
-        other = sorted(set(str(e) for e in efforts) - {effort})
-        if other:
-            return False, "аттестован другой effort: " + ", ".join(other)
-    ticket["attestation"] = {"model": resolved[-1],
-                             "effort": efforts[-1] if efforts else None,
-                             "lines": len(lines)}
-    return True, ""
-
-
-def sequential_occupied(state, ticket_id):
-    """Block second prepared/running task in sequential fallback."""
-    return any(t.get("id") != ticket_id and (
-        t.get("status") in ("in-progress", "review", "repair")
-        or (t.get("worktree") or {}).get("status") == "prepared")
-        for t in state.get("tickets") or [])
 
 
 # Fixed router inputs for the run-level Claude roles: reviewer strong (whole-branch
@@ -2187,18 +1282,6 @@ read it and build exactly that ticket, inside its zone, with its checks.
 """
 # Fix tickets are built strong (phases/6-review.md: `Модель: сильная`), like the branch review.
 REPAIR_SCORES = ROLE_SCORES["reviewer"]
-ACTIVE_EXECUTOR = ("in-progress", "review", "repair")
-
-
-def repair_agent_type(state):
-    entry = state.get("repairAgent")
-    return entry.get("agentType") if isinstance(entry, dict) else None
-
-
-def repair_agent_types(state):
-    """Обычный и Opus-ремонтник — один пул: одновременно работает один fix-таск, общий attestations.jsonl."""
-    agents = state.get("opusAgents")
-    return {a for a in (repair_agent_type(state), agents.get("repair") if isinstance(agents, dict) else None) if a}
 
 
 OPUS_ROLES = ("repair", "reviewer")
@@ -2220,7 +1303,7 @@ def opus_propose(state):
         mark = (tk.get("model") or "").strip()
         if re.match(r"opus\b", mark, re.I):
             why.append("пометка в файле таска: «%s»" % mark)
-        files = ticket_files(state, "%s-*.md" % tk["id"])
+        files = ticket_files(run_dir(state), "%s-*.md" % tk["id"])
         text = ""
         if len(files) == 1:
             try:
@@ -2337,7 +1420,7 @@ def opus_sig(state, tickets, roles):
     strict = state.get("strictRouting") is True or state.get("gateMark") is not None
     try:
         if strict:
-            gate_signed(state)               # поддельный state.js и пропавший ключ останавливают
+            gate_signed(A, state)               # поддельный state.js и пропавший ключ останавливают
         if _gs().load_key() is not None:
             return _gs().sign({"tickets": tickets, "roles": roles, "run": run_id(state)})
     except ImportError:                      # харнесс без gate_sign: подписывать нечем
@@ -2421,9 +1504,9 @@ def cmd_plan_models(state, opt):
         die("plan-models: --apply требует --capabilities из проверенного хоста")
     if apply and (state.get("gates", {}).get("G3", {}).get("ok") is not True
                   or not state.get("planContractDigest")
-                  or state["planContractDigest"] != plan_contract_digest(state)
+                  or state["planContractDigest"] != plan_contract_digest(run_dir(state))
                   or not state.get("planValidationDigest")
-                  or state["planValidationDigest"] != plan_validation_digest(state)):
+                  or state["planValidationDigest"] != plan_validation_digest(run_dir(state))):
         die("plan-models: --apply требует актуальный успешный ap.py check-plan (G3)")
     policy_arg = opt.get("policy")
     policy_path = None
@@ -2455,7 +1538,7 @@ def cmd_plan_models(state, opt):
         plans = []
         for tk in state["tickets"]:
             tid = tk["id"]
-            candidates = ticket_files(state, "%s-*.md" % tid)
+            candidates = ticket_files(run_dir(state), "%s-*.md" % tid)
             if len(candidates) != 1:
                 die("plan-models: tickets отличаются от опубликованного плана: %s" % tid)
             with open(candidates[0], "rb") as stream:
@@ -2599,7 +1682,7 @@ def cmd_plan_models(state, opt):
                 }
                 if policy_relative is not None:
                     tk["routing"].update(policyFile=policy_relative, policySha=policy_sha)
-                sign_routing(state, tk["id"], tk["routing"])
+                sign_routing(A, state, tk["id"], tk["routing"])
         result = {"status": "applied" if apply else "advisory", "provider": provider,
                   "modelCalls": 0, "hostExecutionVerified": False,
                   "tickets": [p["proposal"] for p in plans]}
@@ -2620,403 +1703,145 @@ def cmd_plan_models(state, opt):
         die("plan-models: " + str(exc))
 
 
-def cmd_accept_edit(state, ids, opt):
-    """Запомнить текущий отпечаток сданного таска как осознанную правку."""
-    note = opt.get("note")
-    if not isinstance(note, str) or not note.strip():
-        die("accept-edit требует --note \"что и почему изменено\"")
-    if len(ids) != 1:
-        die("ticket NN accept-edit --note \"…\" — один таск")
-    tk = next((x for x in state.get("tickets") or [] if x["id"] == ids[0]), None)
-    if tk is None:
-        die("таска %s нет — сначала `ap.py tickets`" % ids[0])
-    if tk.get("status") != "done":
-        die("таск %s не сдан: accept-edit только для done" % ids[0])
-    files = ticket_files(state, "%s-*.md" % ids[0])
-    if len(files) != 1:
-        die("файл таска %s не найден или не один" % ids[0])
-    with open(files[0], "rb") as stream:
-        tk["acceptedFingerprint"] = state_io.ticket_fingerprint(stream.read())
-    log(state, "ticket-edit-accepted", id=ids[0], note=note)
-
-
-def attest_mark():
-    """Строк в attestations.jsonl сейчас: общий агент пишет в один файл, доказательства таска — после этой отметки."""
-    try:
-        with open(os.path.join(ROOT, ".autopilot", "attestations.jsonl"), encoding="utf-8") as stream:
-            return len(stream.read().splitlines())
-    except FileNotFoundError:
-        return 0
-    except (OSError, UnicodeDecodeError) as exc:
-        die("attestations.jsonl не читается (%s)" % type(exc).__name__)
-
-
-def escalate_ticket(state, tk, i, cause, attempts, t):
-    """Единственная эскалация Haiku -> Sonnet: красные тесты, после первого дозапроса, один раз.
-
-    Новый маршрут — зарегистрированный в фазе 4 Sonnet-исполнитель (`repairAgent`): профиль,
-    созданный сейчас, Claude Code в этой сессии не увидел бы. Всё, что не подходит, — отказ."""
-    route = tk.get("routing") or {}
-    if "haiku" not in str(route.get("model") or "").casefold():
-        die("таск %s: --escalate только для таска на Haiku (сейчас: %s)" % (i, route.get("model") or "модель не назначена"))
-    import retry_policy
-    if not retry_policy.escalation_allowed(route.get("model"), attempts, cause):
-        die("таск %s: эскалация возможна только после первого дозапроса красной проверки "
-            "(--cause tests, повторов ровно 1; сейчас: причина %s, повторов %s)" % (i, cause, attempts))
-    repair = state.get("repairAgent")
-    import model_router  # без premium_ok: Opus и Fable сюда не проходят
-    if (not isinstance(repair, dict) or "sonnet" not in str(repair.get("model") or "").casefold()
-            or not model_router.is_allowed_subagent_model(repair.get("model"))):
-        die("таск %s: нет зарегистрированного Sonnet-исполнителя (repairAgent) — нечем эскалировать" % i)
-    busy = [x["id"] for x in state.get("tickets") or [] if x.get("id") != i
-            and x.get("status") in ACTIVE_EXECUTOR
-            and (x.get("routing") or {}).get("agentType") == repair.get("agentType")]
-    if busy:
-        die("таск %s: Sonnet-исполнитель занят таском %s" % (i, ", ".join(busy)))
-    new = dict({k: repair[k] for k in ("agentType", "agentFile", "model", "effort", "effortEnforced",
-                                       "profileSha", "policyFile", "policySha") if k in repair},
-               provider="anthropic", verified=True,
-               reason="эскалация Haiku -> Sonnet: красные тесты после первого дозапроса")
-    probe = dict(tk, routing=new)
-    if not profile_ok(probe):
-        die("таск %s: профиль Sonnet-исполнителя отсутствует или изменён" % i)
-    tk["escalatedFrom"] = {"model": route.get("model"), "effort": route.get("effort"),
-                           "agentType": route.get("agentType"), "at": t}
-    tk["routing"] = new
-    sign_routing(state, i, new)
-    tk.pop("plannedRouting", None)
-    tk["attestFrom"] = attest_mark()
-    log(state, "escalate", id=i, **{"from": route.get("model"), "to": new.get("model")})
-
-
-def route_fields(tk):
-    """Класс, модель и усилие таска для строки журнала: из `routing`, иначе из `plannedRouting`."""
-    r = tk.get("routing") or tk.get("plannedRouting") or {}
-    m = re.search(r"class=([^;]+)", str(r.get("reason") or ""))
-    return {"class": m.group(1).strip() if m else None, "model": r.get("model"), "effort": r.get("effort")}
-
-
-def failed_ticket_refusal(i):
-    return ("таск %s упал — дальше решает пользователь: спроси его и, если он велел "
-            "продолжать, повтори `ticket %s reset --by-user \"<его слова>\"`" % (i, i))
-
-
 def cmd_ticket(state, pos, opt):
     if "accept-edit" in pos:
-        return cmd_accept_edit(state, [p for p in pos if p != "accept-edit"], opt)
+        return accept_edit(A, state, [p for p in pos if p != "accept-edit"], opt.get("note"))
     if "land" in pos:
         return cmd_land(state, [p for p in pos if p != "land"], opt)
     if "redproof" in pos or "baseline" in pos:
         return cmd_proof(state, pos, opt)
-    acts =[p for p in pos if p in TICKET_STATUSES]
+    acts = [p for p in pos if p in TICKET_STATUSES]
     ids = [p for p in pos if p not in TICKET_STATUSES]
     if len(acts) != 1 or not ids:
         die("ticket <id…> start|review|repair|done|fail|retry|reset")
-    act = acts[0]
-    if opt.get("escalate") and act != "retry":
+    if acts[0] == "route":
+        return cmd_route(state, ids, opt)
+    for line in ticket_to(A, state, ids, acts[0], escalate=bool(opt.get("escalate")), by_user=opt.get("by-user"),
+                          **{k: opt.get(k) for k in ("tests", "commit", "note", "cause", "placeholder")}):
+        print(line)
+
+
+def cmd_route(state, ids, opt):
+    """`ticket NN route` — модель, усилие и профиль агента для таска."""
+    if opt.get("escalate"):
         die("--escalate работает только с `ticket NN retry --cause tests`")
     known = {t["id"]: t for t in state.get("tickets") or []}
-    t = now()
     for i in ids:
         tk = known.get(i)
         if tk is None:
             die("таска %s нет — сначала `ap.py tickets`" % i)
-        if opt.get("escalate") and tk.get("escalatedFrom"):
-            die("таск %s: уже эскалирован с Haiku на Sonnet — вторая эскалация не допускается; "
-                "`ticket %s fail --note \"что блокирует\"` и вопрос пользователю" % (i, i))
-        quote = None
-        if act == "reset" and tk.get("status") == "failed":
-            quote = opt.get("by-user")
-            if not isinstance(quote, str) or not quote.strip():
-                die(failed_ticket_refusal(i))
-            quote = clean_quote(quote)
-        elif tk.get("status") == "failed" and act not in ("fail", "route"):
-            die(failed_ticket_refusal(i))
-        if state.get("sequentialHost") and act == "route":
+        if state.get("sequentialHost"):
             die("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
-        if state.get("sequentialHost") and act in ("start", "retry") and sequential_occupied(state, i):
-            die("таск %s: sequential-host допускает только один активный таск" % i)
-        if act == "start" and tk.get("status") != "pending":
-            die("таск %s: start разрешён только из pending (уже запущен или завершён)" % i)
-        if act == "start" and (state.get("isolateTickets") or tk.get("worktree")):
-            wt = tk.get("worktree") or {}
-            if wt.get("status") != "prepared":
-                die("таск %s: подготовь worktree командой worktree %s prepare" % (i, i))
+        provider = opt.get("provider")
+        model = opt.get("model")
+        effort = opt.get("effort")
+        reason = opt.get("reason")
+        cap = opt.get("capabilities") or os.path.join(A, "model-capabilities.json")
+        policy_arg = opt.get("policy")
+        policy_path = None
+        policy_relative = None
+        policy_digest = None
+        if policy_arg is not None:
+            if not isinstance(policy_arg, str) or not policy_arg.strip():
+                die("route: --policy требует файл JSON внутри проекта")
+            policy_path = os.path.realpath(os.path.join(ROOT, policy_arg))
+            root_path = os.path.realpath(ROOT)
             try:
-                import worktrees
-                actual = worktrees.status(ROOT, i)
-                if (actual.get("status") != "present" or actual.get("dirty") or
-                        actual.get("commit") != wt.get("baseCommit")):
-                    die("таск %s: worktree изменён до старта или отсутствует" % i)
-            except (OSError, ValueError, ImportError, worktrees.WorktreeError) as exc:
-                die("таск %s: не удалось проверить worktree: %s" % (i, exc))
-        if act == "reset" and tk.get("worktree"):
-            if tk["worktree"].get("status") != "released":
-                die("таск %s: сначала закончи и освободи worktree; сброс не удаляет изменения" % i)
-            tk.pop("worktree", None)
-        if act == "done" and state.get("isolateTickets") and not tk.get("worktree"):
-            die("таск %s: изолированный режим требует интеграции worktree" % i)
-        if act == "done" and tk.get("worktree"):
-            wt = tk["worktree"]
-            if wt.get("status") != "landed" or not wt.get("landedCommit"):
-                die("таск %s: сначала интегрируй worktree командой worktree %s land" % (i, i))
-            candidate = opt.get("commit") or tk.get("commit")
-            if not isinstance(candidate, str) or not re.fullmatch(r"[0-9a-fA-F]{7,40}", candidate):
-                die("таск %s: укажи интегрированный коммит" % i)
-            if not wt["landedCommit"].lower().startswith(candidate.lower()):
-                die("таск %s: коммит не совпадает с интегрированным worktree" % i)
-        if act == "start" and state.get("budgetTokens") is not None:
-            consumed = sum(x["input"] + x["output"]
-                           for x in state.get("usageEvents") or [])
-            if consumed >= state["budgetTokens"]:
-                die("таск %s: лимит известных токенов достигнут (%d/%d)" %
-                    (i, consumed, state["budgetTokens"]))
-        if act in ("start", "done"):
-            # `review` means the parent's code is committed and only the review runs beside the build
-            ready = ("done", "review") if act == "start" else ("done",)
-            pending = [dep for dep in tk.get("blockedBy", [])
-                       if known.get(dep, {}).get("status") not in ready]
-            if pending:
-                die("таск %s: сначала заверши зависимости %s" % (i, ", ".join(pending)))
-        if act in ("start", "done", "retry") and state.get("strictRouting") and not profile_ok(tk):
-            die("таск %s: строгая маршрутизация требует подтверждённой модели" % i)
-        shared = repair_agent_types(state)
-        on_repair = (tk.get("routing") or {}).get("agentType") in shared
-        if act in ("start", "retry") and on_repair:
-            busy = [x["id"] for x in state.get("tickets") or [] if x.get("id") != i
-                    and x.get("status") in ACTIVE_EXECUTOR
-                    and (x.get("routing") or {}).get("agentType") in shared]
-            if busy:
-                die("таск %s: агент ремонта занят таском %s" % (i, ", ".join(busy)))
-        if act == "start" and on_repair:
-            # The agent is shared: only evidence appended after this start is this ticket's.
-            tk["attestFrom"] = attest_mark()
-        if act == "done" and (state.get("strictRouting") or state.get("gateMark")) and (
-                not gate_signed(state)):
-            print("предупреждение: прогон без подписи гейтов (начат до подписи); "
-                  "маршрут, аттестации и тесты не защищены ключом")
-        if act == "done" and (state.get("strictRouting") or state.get("gateMark")) and (
-                not routing_signature_ok(state, tk)):
-            die("таск %s: подпись маршрута отсутствует или неверна" % i)
-        if act == "done" and verified_host_required(state):
-            if not evidence_signature_ok(state, i, tk.get("testEvidence")):
-                die("таск %s: подпись результатов тестов отсутствует или неверна" % i)
-            recorded = tk.get("tests")
-            evidence = tk.get("testEvidence")
-            if (not isinstance(evidence, dict) or evidence.get("status") != "verified"
-                    or recorded != {"passed": evidence.get("passed"), "failed": 0}):
-                die("таск %s: строгий режим требует результатов тестов, проверенных на хосте" % i)
-            if opt.get("tests") and tests_pair(opt["tests"]) != recorded:
-                die("таск %s: переданные тесты не совпадают с проверенными" % i)
-        if act == "done":
-            pending_blockers = [b["id"] for b in blocker_ledger(state)
-                                if b["status"] == "open" and b.get("ticket") == i]
-            if pending_blockers:
-                die("таск %s: не закрыты блокирующие замечания %s" %
-                    (i, ", ".join(pending_blockers)))
-            validation = tests_pair(opt["tests"]) if opt.get("tests") else tk.get("tests")
-            repro_done = kinds_of(state) == "bug" and tk.get("repro") and tk.get("redproof")   # красный тест — цель
-            if not repro_done and (not validation or validation["passed"] < 1 or validation["failed"] != 0):
-                die("таск %s: нельзя принять без успешных тестов" % i)
-            rev = opt.get("commit") or tk.get("commit")
-            if not rev:
-                die("таск %s: нет --commit и записанного коммита. Если git отказал в коммите — "
-                    "это сбой машины, не ремонт: `ticket %s fail --note \"что отказал git\"` "
-                    "и вопрос пользователю" % (i, i))
-            if not verified_commit(rev):
-                die("таск %s: требуется существующий коммит в HEAD" % i)
-            resolved = [b for b in blocker_ledger(state)
-                        if b.get("ticket") == i and b["status"] == "resolved"]
-            if any(not commit_descends_from(rev, b.get("resolutionCommit"))
-                   for b in resolved):
-                die("таск %s: коммит сдачи не включает проверенное исправление блокера" % i)
-            ok, why = check_claude_attestation(state, tk, ROOT)
-            if not ok:
-                print("ошибка: таск %s: строгий Claude-прогон требует аттестации — %s" % (i, why))
-                sys.exit(2)
-        if act == "retry" and state.get("isolateTickets") and not tk.get("worktree"):
-            die("таск %s: сначала подготовь worktree для повтора" % i)
-        if act in ("retry", "repair"):
-            attempts = tk.get("retries", 0)
-            repairs = tk.get("repairs", 0)
-            if (act == "retry" and attempts >= 2) or (act == "repair" and repairs >= 2):
-                die("таск %s: предел повторов/ремонтов достигнут (2). Не ходи по кругу: "
-                    "`ticket %s fail --note \"что блокирует\"` и вопрос пользователю" % (i, i))
-            if act == "retry":
-                kind = opt.get("cause") or "unknown"
-                if state.get("strictRouting") and not opt.get("cause"):
-                    die("таск %s: --cause обязателен для безопасного повтора" % i)
-                try:
-                    from retry_policy import decide
-                    advice = decide(kind, attempts, repairs)
-                except (ValueError, ImportError) as exc:
-                    die("retry: %s" % exc)
-                if advice["action"] not in ("repair", "investigate"):
-                    die("таск %s: повтор не разрешён (%s): %s" %
-                        (i, advice["action"], advice["why"]))
-                if tk.get("worktree"):
-                    import worktrees
-                    actual = worktrees.status(ROOT, i)
-                    if actual.get("status") != "present" or tk["worktree"].get("status") != "prepared":
-                        die("таск %s: рабочая копия не готова к повтору" % i)
-                tk["retryAdvice"] = advice
-                if opt.get("escalate"):
-                    escalate_ticket(state, tk, i, kind, attempts, t)
-        if act == "route":
-            provider = opt.get("provider")
-            model = opt.get("model")
-            effort = opt.get("effort")
-            reason = opt.get("reason")
-            cap = opt.get("capabilities") or os.path.join(A, "model-capabilities.json")
-            policy_arg = opt.get("policy")
-            policy_path = None
-            policy_relative = None
-            policy_digest = None
-            if policy_arg is not None:
-                if not isinstance(policy_arg, str) or not policy_arg.strip():
-                    die("route: --policy требует файл JSON внутри проекта")
-                policy_path = os.path.realpath(os.path.join(ROOT, policy_arg))
-                root_path = os.path.realpath(ROOT)
-                try:
-                    if os.path.commonpath((policy_path, root_path)) != root_path:
-                        die("route: policy должна находиться внутри проекта")
-                except ValueError:
-                    die("route: недопустимый путь policy")
-                if not os.path.isfile(policy_path):
-                    die("route: policy файл отсутствует")
-                policy_relative = os.path.relpath(policy_path, root_path).replace("\\", "/")
-                with open(policy_path, "rb") as policy_stream:
-                    policy_digest = hashlib.sha256(policy_stream.read()).hexdigest()
-            repair = state.get("repairAgent")
-            if (provider == "anthropic" and state.get("strictRouting") is True
-                    and re.fullmatch(r"F\d+", i) and isinstance(repair, dict)):
-                # A profile created now is invisible to this Claude session (T17):
-                # fix tickets go to the repair executor registered in Phase 4
-                # (the opus one when the user approved role `repair`: signed, profile present).
-                repair = opus_repair_entry(opus_profile(state, "repair")) or repair
-                if not isinstance(reason, str) or not reason.strip():
-                    die("route требует --reason")
-                if model not in (None, repair.get("model")) or effort not in (None, repair.get("effort")):
-                    die("route: таск %s идёт на агента ремонта (%s/%s)" %
-                        (i, repair.get("model"), repair.get("effort")))
-                if len(ticket_files(state, "%s-*.md" % i)) != 1:
-                    die("route: не удалось однозначно найти файл таска %s" % i)
-                tk["routing"] = dict({k: repair[k] for k in (
-                    "agentType", "agentFile", "model", "effort", "effortEnforced",
-                    "profileSha", "policyFile", "policySha") if k in repair},
-                    provider="anthropic", reason=reason, verified=True)
-                sign_routing(state, i, tk["routing"])
-                if not profile_ok(tk):
-                    die("route: профиль агента ремонта отсутствует или изменён")
-                tk.pop("plannedRouting", None)
-                continue
-            if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
-                # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
-                # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
-                import model_router
-                if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
-                           for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
-                    die("route: fix-таск %s требует --model --effort --reason" % i)
-                if not model_router.is_allowed_subagent_model(
-                        model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
-                    die("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "
-                        "пользователя, Fable никогда" % model)
-                tk["routing"] = {"provider": "anthropic", "model": model.strip(), "effort": effort.strip(),
-                                 "reason": reason.strip()}
-                continue
-            if provider not in ("openai", "anthropic") or not all(
-                    isinstance(x, str) and x.strip() for x in (model, effort, reason)):
-                die("route требует --provider --model --effort --reason")
-            module_path = os.path.join(A, "model_router.py")
-            if not os.path.isfile(module_path) or not os.path.isfile(cap):
-                die("route: требуется model_router.py и проверенный файл возможностей harness")
-            try:
-                spec = importlib.util.spec_from_file_location("model_router", module_path)
-                router = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(router)
-                candidates = ticket_files(state, "%s-*.md" % i)
-                if len(candidates) != 1:
-                    die("route: не удалось однозначно найти файл таска %s" % i)
-                source = open(candidates[0], encoding="utf-8").read()
-                scores = json.loads(opt["scores"]) if opt.get("scores") else router.assess_ticket(source)
-                route = router.choose_route(
-                    provider, scores, policy=router.load_policy(policy_path),
-                    capabilities=router.load_json(cap), note=router.planner_note(source))
-            except (ValueError, OSError, TypeError) as err:
-                die("route: %s" % err)
-            if (route["status"] != "ready" or route["model"] != model
-                    or route["effort"] != effort):
-                die("route: заданная модель или effort не одобрены: %s" % route.get("error", "несовпадение"))
-            try:
-                import agent_profiles
-                profile = agent_profiles.prepare(
-                    ROOT, candidates[0], provider, cap, "executor",
-                    policy=policy_path, scores=scores, install=True)
-                if profile["model"] != model or profile["effort"] != effort:
-                    die("route: профиль агента не совпадает с одобренной моделью")
-                filename = profile["agent_file"]
-                with open(os.path.join(ROOT, filename), "rb") as stream:
-                    digest = hashlib.sha256(stream.read()).hexdigest()
-            except (ValueError, OSError, ImportError, TypeError) as err:
-                die("route: не удалось создать нативный профиль субагента: %s" % err)
-            tk["routing"] = {"provider": provider, "model": model,
-                             "effort": effort,
-                             "effortEnforced": route["effort_enforced"],
-                             "score": route["score"],
-                             "reason": reason, "verified": True,
-                             "agentType": profile["agent_type"],
-                             "agentFile": filename, "profileSha": digest}
-            # `routing` is authoritative; a Phase-4 advisory beside it only misleads (T16).
+                if os.path.commonpath((policy_path, root_path)) != root_path:
+                    die("route: policy должна находиться внутри проекта")
+            except ValueError:
+                die("route: недопустимый путь policy")
+            if not os.path.isfile(policy_path):
+                die("route: policy файл отсутствует")
+            policy_relative = os.path.relpath(policy_path, root_path).replace("\\", "/")
+            with open(policy_path, "rb") as policy_stream:
+                policy_digest = hashlib.sha256(policy_stream.read()).hexdigest()
+        repair = state.get("repairAgent")
+        if (provider == "anthropic" and state.get("strictRouting") is True
+                and re.fullmatch(r"F\d+", i) and isinstance(repair, dict)):
+            # A profile created now is invisible to this Claude session (T17):
+            # fix tickets go to the repair executor registered in Phase 4
+            # (the opus one when the user approved role `repair`: signed, profile present).
+            repair = opus_repair_entry(opus_profile(state, "repair")) or repair
+            if not isinstance(reason, str) or not reason.strip():
+                die("route требует --reason")
+            if model not in (None, repair.get("model")) or effort not in (None, repair.get("effort")):
+                die("route: таск %s идёт на агента ремонта (%s/%s)" %
+                    (i, repair.get("model"), repair.get("effort")))
+            if len(ticket_files(run_dir(state), "%s-*.md" % i)) != 1:
+                die("route: не удалось однозначно найти файл таска %s" % i)
+            tk["routing"] = dict({k: repair[k] for k in (
+                "agentType", "agentFile", "model", "effort", "effortEnforced",
+                "profileSha", "policyFile", "policySha") if k in repair},
+                provider="anthropic", reason=reason, verified=True)
+            sign_routing(A, state, i, tk["routing"])
+            if not profile_ok(A, tk):
+                die("route: профиль агента ремонта отсутствует или изменён")
             tk.pop("plannedRouting", None)
-            if policy_relative is not None:
-                tk["routing"].update(policyFile=policy_relative,
-                                     policySha=policy_digest)
-            sign_routing(state, i, tk["routing"])
             continue
-        tk["status"] = TICKET_STATUSES[act]
-        if act == "start":
-            tk.setdefault("startedAt", t)
-            tk.pop("finishedAt", None)
-            try:
-                import land_check
-                tk["startHead"] = land_check.head(ROOT)
-            except ImportError:
-                pass
-        elif act == "retry":
-            tk["retries"] = tk.get("retries", 0) + 1
-            tk["startedAt"] = tk.get("startedAt") or t
-        elif act == "repair":
-            note = opt.get("note")
-            if not isinstance(note, str) or not note.strip():
-                die("таск %s: repair требует текст блокирующего условия --note" % i)
-            tk["repairs"] = tk.get("repairs", 0) + 1
-            tk.setdefault("repairFindings", []).append(note)
-            open_blocker(state, note, tk)
-        elif act in ("done", "fail"):
-            tk.setdefault("startedAt", t)
-            tk["finishedAt"] = t
-            if act == "fail" and isinstance(opt.get("note"), str):
-                tk.setdefault("concerns", []).append(opt["note"])
-        elif act == "reset":
-            for k in ("startedAt", "finishedAt"):
-                tk.pop(k, None)
-            if quote:                                 # упавший таск вернул пользователь
-                tk.setdefault("reopenedByUser", []).append(quote)
-                tk["repairs"] = tk["retries"] = 0
-            log(state, "ticket-reset", id=i, reason="by-user" if quote else "manual", quote=quote)
-        if act == "done":
-            close_requirements(state, tk, opt, t)
-        if opt.get("tests"):
-            tk["tests"] = tests_pair(opt["tests"])
-            state["tests"] = tk["tests"]
-        if isinstance(opt.get("commit"), str):
-            tk["commit"] = opt["commit"][:12]
-    pair = tests_pair(opt["tests"]) if opt.get("tests") else None
-    cause = opt.get("cause") if isinstance(opt.get("cause"), str) and re.fullmatch(
-        r"[a-z0-9][a-z0-9-]{0,39}", opt["cause"]) else ("tests-failed" if pair and pair["failed"] else None)
-    routes = {i: route_fields(known[i]) for i in ids} if act == "start" else {}
-    log(state, "ticket", ids=ids, act=act, tests=pair, journal={"cause": cause, "routes": routes},
-        note=opt["note"] if act in ("repair", "fail") and isinstance(opt.get("note"), str) else None)
+        if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
+            # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
+            # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
+            import model_router
+            if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
+                       for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
+                die("route: fix-таск %s требует --model --effort --reason" % i)
+            if not model_router.is_allowed_subagent_model(
+                    model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
+                die("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "
+                    "пользователя, Fable никогда" % model)
+            tk["routing"] = {"provider": "anthropic", "model": model.strip(), "effort": effort.strip(),
+                             "reason": reason.strip()}
+            continue
+        if provider not in ("openai", "anthropic") or not all(
+                isinstance(x, str) and x.strip() for x in (model, effort, reason)):
+            die("route требует --provider --model --effort --reason")
+        module_path = os.path.join(A, "model_router.py")
+        if not os.path.isfile(module_path) or not os.path.isfile(cap):
+            die("route: требуется model_router.py и проверенный файл возможностей harness")
+        try:
+            spec = importlib.util.spec_from_file_location("model_router", module_path)
+            router = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(router)
+            candidates = ticket_files(run_dir(state), "%s-*.md" % i)
+            if len(candidates) != 1:
+                die("route: не удалось однозначно найти файл таска %s" % i)
+            source = open(candidates[0], encoding="utf-8").read()
+            scores = json.loads(opt["scores"]) if opt.get("scores") else router.assess_ticket(source)
+            route = router.choose_route(
+                provider, scores, policy=router.load_policy(policy_path),
+                capabilities=router.load_json(cap), note=router.planner_note(source))
+        except (ValueError, OSError, TypeError) as err:
+            die("route: %s" % err)
+        if (route["status"] != "ready" or route["model"] != model
+                or route["effort"] != effort):
+            die("route: заданная модель или effort не одобрены: %s" % route.get("error", "несовпадение"))
+        try:
+            import agent_profiles
+            profile = agent_profiles.prepare(
+                ROOT, candidates[0], provider, cap, "executor",
+                policy=policy_path, scores=scores, install=True)
+            if profile["model"] != model or profile["effort"] != effort:
+                die("route: профиль агента не совпадает с одобренной моделью")
+            filename = profile["agent_file"]
+            with open(os.path.join(ROOT, filename), "rb") as stream:
+                digest = hashlib.sha256(stream.read()).hexdigest()
+        except (ValueError, OSError, ImportError, TypeError) as err:
+            die("route: не удалось создать нативный профиль субагента: %s" % err)
+        tk["routing"] = {"provider": provider, "model": model,
+                         "effort": effort,
+                         "effortEnforced": route["effort_enforced"],
+                         "score": route["score"],
+                         "reason": reason, "verified": True,
+                         "agentType": profile["agent_type"],
+                         "agentFile": filename, "profileSha": digest}
+        # `routing` is authoritative; a Phase-4 advisory beside it only misleads (T16).
+        tk.pop("plannedRouting", None)
+        if policy_relative is not None:
+            tk["routing"].update(policyFile=policy_relative,
+                                 policySha=policy_digest)
+        sign_routing(A, state, i, tk["routing"])
+    log(state, "ticket", ids=ids, act="route")
 
 
 # ── chore и ticket land: команды из interfaces.md, коммит только названных путей ──
@@ -3038,7 +1863,7 @@ def full_check_command(state):
 def targeted_check_command(state, ticket_id):
     """Команда из строки «Целевая проверка: `…`» в файле таска (`tickets/NN-*.md`; префиксы `*`, `-`, `>`, `**…**`
     допустимы); нет файла или строки — None. `land` гоняет её вместо полной, полная идёт перед ревью и в finish."""
-    for path in sorted(ticket_files(state, "%s-*.md" % ticket_id)):
+    for path in sorted(ticket_files(run_dir(state), "%s-*.md" % ticket_id)):
         try:
             with open(path, encoding="utf-8-sig") as f:
                 text = f.read()
@@ -3429,7 +2254,7 @@ def cmd_land(state, pos, opt, checked=None):
         done["placeholder"] = opt["placeholder"]
     try:
         cmd_ticket(state, [i, "done"], done)
-    except SystemExit:
+    except (SystemExit, run_core.RunError):
         tests_arg = " --tests %s" % done["tests"] if "tests" in done else ""    # у воспроизводящего таска тестов нет
         print("land %s: коммит %s сделан, но `ticket done` отказал — после исправления: ticket %s done%s --commit %s"
               % (i, sha, i, tests_arg, sha))
@@ -3638,7 +2463,7 @@ def cmd_worktree(state, pos, opt):
                 log(state, "worktree", act="recover-prepare", ticket=ident)
                 return "worktree %s: восстановлено состояние prepared" % ident
             if record.get("status") == "landed":
-                if not verified_commit(record.get("landedCommit")):
+                if not verified_commit(A, record.get("landedCommit")):
                     die("worktree: сохранённый коммит недоступен в текущей истории")
                 if actual.get("status") == "missing" and tk.get("status") == "done":
                     # Crash after Git worktree remove but before the state write.
@@ -3665,12 +2490,12 @@ def cmd_worktree(state, pos, opt):
                 if record.get("sourceCommit") == recovered["sourceCommit"]:
                     if not evidence or evidence.get("status") != "verified":
                         die("worktree: отсутствует подтверждение тестов после финализации")
-                    if not evidence_signature_ok(state, ident, evidence):
+                    if not evidence_signature_ok(A, state, ident, evidence):
                         die("worktree: подпись результатов тестов отсутствует или неверна")
                     check = {"passed": evidence["passed"], "failed": evidence["failed"]}
                 else:
                     check = test_evidence.check(ROOT, ident, record["baseCommit"], evidence,
-                                                gate_signed(state))
+                                                gate_signed(A, state))
                 if opt.get("tests") and tests_pair(opt["tests"]) != check:
                     die("worktree: числа тестов не совпадают с результатом хоста")
             else:
@@ -3689,7 +2514,7 @@ def cmd_worktree(state, pos, opt):
             if record.get("status") == "released":
                 return "worktree %s: уже освобождён" % ident
             if (record.get("status") != "landed" or tk.get("status") != "done"
-                    or not verified_commit(record.get("landedCommit"))):
+                    or not verified_commit(A, record.get("landedCommit"))):
                 die("worktree: освобождение требует принятого таска и интегрированного коммита")
             result = worktrees.remove(ROOT, ident, acknowledge_loss=True)
             record["status"] = "released"
@@ -3700,7 +2525,7 @@ def cmd_worktree(state, pos, opt):
                 die("worktree: сначала переведи таск %s в pending" % ident)
             if any(known.get(dep, {}).get("status") != "done" for dep in tk.get("blockedBy", [])):
                 die("worktree: зависимости таска %s не закрыты" % ident)
-            if state.get("strictRouting") and not profile_ok(tk):
+            if state.get("strictRouting") and not profile_ok(A, tk):
                 die("worktree: сначала подтверди модель таска %s" % ident)
             if state.get("sequentialHost") and sequential_occupied(state, ident):
                 die("worktree: sequential-host допускает только один подготовленный/активный таск")
@@ -3725,9 +2550,9 @@ def cmd_worktree(state, pos, opt):
             if not isinstance(timeout, str) or not re.fullmatch(r"\d{1,3}", timeout):
                 die("worktree: --timeout должен быть целым числом секунд")
             import test_evidence
-            require_key(state)
+            require_key(A, state)
             started = time.monotonic()
-            signed = gate_signed(state)
+            signed = gate_signed(A, state)
             result = unlocked(state, lambda: test_evidence.verify(
                 ROOT, ident, record["baseCommit"], suite, int(timeout), sign=signed))
             seconds = round(time.monotonic() - started, 1)
@@ -3752,7 +2577,7 @@ def cmd_worktree(state, pos, opt):
             if verified_host_required(state):
                 import test_evidence
                 check = test_evidence.check(ROOT, ident, record["baseCommit"],
-                                            tk.get("testEvidence"), gate_signed(state))
+                                            tk.get("testEvidence"), gate_signed(A, state))
                 if opt.get("tests") and tests_pair(opt["tests"]) != check:
                     die("worktree: указанные тесты не совпадают с проверенными на хосте")
             else:
@@ -3777,14 +2602,14 @@ def cmd_worktree(state, pos, opt):
                 # Host finalize consumed and committed the exact verified edit.
                 if not evidence or evidence.get("status") != "verified":
                     die("worktree: нет подтверждения тестов на хосте")
-                if not evidence_signature_ok(state, ident, evidence):
+                if not evidence_signature_ok(A, state, ident, evidence):
                     die("worktree: подпись результатов тестов отсутствует или неверна")
                 if worktrees.source_commit(ROOT, ident, record["baseCommit"]) != record["sourceCommit"]:
                     die("worktree: коммит изменился после финализации")
                 check = {"passed": evidence["passed"], "failed": evidence["failed"]}
             else:
                 check = test_evidence.check(ROOT, ident, record["baseCommit"], evidence,
-                                            gate_signed(state))
+                                            gate_signed(A, state))
             if opt.get("tests") and tests_pair(opt["tests"]) != check:
                 die("worktree: указанные тесты не совпадают с проверенными на хосте")
             source = "host"
@@ -3890,56 +2715,6 @@ def cmd_set(state, pos):
         state[k] = None if v in ("", "null") else v
 
 
-def blocker_ledger(state):
-    """Fail closed for corrupted blocker records, including old manual edits."""
-    entries = state.get("blockingFindings", [])
-    if not isinstance(entries, list):
-        die("блокирующие замечания: повреждён журнал")
-    ids = set()
-    for entry in entries:
-        if (not isinstance(entry, dict)
-                or (entry.get("status") == "resolved"
-                    and (not isinstance(entry.get("resolutionCommit"), str)
-                         or not isinstance(entry.get("review"), str)
-                         or not entry["review"].strip()
-                         or not isinstance(entry.get("resolutionTests"), dict)
-                         or not isinstance(entry["resolutionTests"].get("passed"), int)
-                         or entry["resolutionTests"]["passed"] < 1
-                         or entry["resolutionTests"].get("failed") != 0))
-                or not isinstance(entry.get("id"), str)
-                or not re.fullmatch(r"B[0-9]{2,6}", entry["id"])
-                or entry["id"] in ids
-                or not isinstance(entry.get("text"), str)
-                or not entry["text"].strip()
-                or entry.get("status") not in ("open", "resolved", "downgraded")
-                or (entry.get("ticket") is not None
-                    and not isinstance(entry.get("ticket"), str))):
-            die("блокирующие замечания: повреждён журнал")
-        ids.add(entry["id"])
-    return entries
-
-
-def open_blocker(state, text, ticket=None):
-    if not isinstance(text, str) or not 3 <= len(text.strip()) <= 2000:
-        die("блокирующее замечание требует --note (3–2000 символов)")
-    entries = blocker_ledger(state)
-    if len(entries) >= 1000:
-        die("достигнут лимит блокирующих замечаний")
-    n = 1 + max([int(e["id"][1:]) for e in entries] or [0])
-    item = {"id": "B%02d" % n, "text": text.strip(),
-            "ticket": ticket["id"] if ticket else None,
-            "openedAt": state["updatedAt"], "status": "open"}
-    # Anchor every blocker (including a whole-branch blocker) to the
-    # commit at review time. A previously existing commit cannot close it.
-    origin = _run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"]).strip()
-    if not verified_commit(origin):
-        die("blocker open: нельзя определить исходный Git-коммит")
-    item["openedCommit"] = origin
-    entries.append(item)
-    log(state, "blocker", id=item["id"], act="open", ticket=item["ticket"])
-    return item
-
-
 def blocker_confirm(state, opt):
     """Второй проход по блокирующему: не подтверждено — блокер `downgraded`, условие уходит в concerns."""
     entry = next((b for b in blocker_ledger(state) if b["id"] == opt.get("id")), None)
@@ -3980,7 +2755,7 @@ def plan_items_by_ticket(state):
     import plan_items
     out = {}
     for tk in state.get("tickets") or []:
-        files = ticket_files(state, "%s-*.md" % tk["id"])
+        files = ticket_files(run_dir(state), "%s-*.md" % tk["id"])
         if len(files) != 1:
             continue
         with open(files[0], encoding="utf-8") as stream:
@@ -4071,7 +2846,7 @@ def cmd_blocker(state, pos, opt):
                            if t.get("id") == opt["ticket"]), None)
             if ticket is None:
                 die("blocker: неизвестный таск")
-        item = open_blocker(state, opt.get("note"), ticket)
+        item = open_blocker(A, state, opt.get("note"), ticket)
         print("блокирующее замечание %s зарегистрировано" % item["id"])
         return
     entries = blocker_ledger(state)
@@ -4082,13 +2857,13 @@ def cmd_blocker(state, pos, opt):
     if not isinstance(review, str) or len(review.strip()) < 12:
         die("blocker resolve: нужна конкретная запись результата повторного ревью --note")
     commit = opt.get("commit")
-    if not verified_commit(commit):
+    if not verified_commit(A, commit):
         die("blocker resolve: нужен существующий проверенный коммит в HEAD")
     baseline = entry.get("openedCommit")
     if (baseline and (
             commit.lower().startswith(baseline.lower())
             or baseline.lower().startswith(commit.lower())
-            or not commit_descends_from(commit, baseline))):
+            or not commit_descends_from(A, commit, baseline))):
         die("blocker resolve: коммит исправления должен отличаться от исходного"
             " и быть его потомком")
     if not opt.get("tests"):
@@ -4210,7 +2985,7 @@ def landing_problems(state):
     # Reject stale Git ancestry *at the final gate*, not just at ticket done;
     # 'commits' remains a separate read-only diagnostic for manual recovery.
     stale = [tk.get("id", "?") for tk in done
-             if tk.get("commit") and not verified_commit(tk["commit"])]
+             if tk.get("commit") and not verified_commit(A, tk["commit"])]
     if stale:
         refuse.append("коммиты сданных тасков отсутствуют в HEAD: " + ", ".join(stale))
     gates = state.get("gates") or {}
@@ -4231,7 +3006,7 @@ def landing_problems(state):
     test = state.get("tests") or {}
     if test.get("passed", 0) < 1 or test.get("failed") != 0:
         refuse.append("нет успешного полного прогона тестов")
-    open_rows = [rid for rid, st in manifest_rows(state) or []
+    open_rows = [rid for rid, st in manifest_rows(run_dir(state)) or []
                  if not rid.startswith("D") and st in ("open", "in-spec", "in-ticket")]
     if open_rows:
         refuse.append("требования не закрыты: " + ", ".join(open_rows))
@@ -4369,7 +3144,7 @@ def cmd_agents_prune(opt):
 
 def cmd_finish(state, opt, gated=None):
     if state.get("gateMark") is not None:
-        gate_signed(state)  # never re-sign the record over a forged state
+        gate_signed(A, state)  # never re-sign the record over a forged state
     pending_blockers = [b["id"] for b in blocker_ledger(state)
                         if b["status"] == "open"]
     if pending_blockers:
@@ -4388,7 +3163,7 @@ def cmd_finish(state, opt, gated=None):
             die("finish заблокирован: замечания старого ревью без записи закрытия; "
                 "добавь blocker open --ticket NN и подтверди исправление")
     stale_resolution = [b["id"] for b in ledger if b["status"] == "resolved"
-                        and not verified_commit(b.get("resolutionCommit"))]
+                        and not verified_commit(A, b.get("resolutionCommit"))]
     if stale_resolution:
         die("finish заблокирован: коммиты закрытия блокирующих замечаний отсутствуют в HEAD: "
             + ", ".join(stale_resolution))
@@ -4397,7 +3172,7 @@ def cmd_finish(state, opt, gated=None):
     hard = []                                         # неотменяемое: --by-user его не снимает
     saved_contract = state.get("planContractDigest")
     if (not isinstance(saved_contract, str)
-            or saved_contract != plan_contract_digest(state)):
+            or saved_contract != plan_contract_digest(run_dir(state))):
         hard.append("требования изменились после G3 или нет отпечатка старого прогона; "
                     "повтори check-plan и при необходимости G2/G4")
     else:
@@ -4471,7 +3246,7 @@ def cmd_finish(state, opt, gated=None):
 def cmd_reopen(state):
     """Второй бриф в сданном прогоне: фазы 1–8 идут заново, прежние таски остаются."""
     if state.get("gateMark") is not None:
-        gate_signed(state)
+        gate_signed(A, state)
     if any(t.get("worktree") and t["worktree"].get("status") != "released"
            for t in state.get("tickets") or []):
         die("reopen заблокирован: незавершённые или неосвобождённые worktrees")
@@ -5094,7 +3869,7 @@ def main():
                 budget = state.get("budgetTokens")
                 spent = sum(e.get("input", 0) + e.get("output", 0)
                             for e in state.get("usageEvents") or [])
-                checked = {t["id"]: profile_ok(t) for t in state.get("tickets") or []}
+                checked = {t["id"]: profile_ok(A, t) for t in state.get("tickets") or []}
                 payload = schedule(state.get("tickets") or [], int(raw_limit),
                                    strict=bool(state.get("strictRouting")),
                                    isolated=bool(state.get("isolateTickets")),
@@ -5179,14 +3954,14 @@ def main():
         elif cmd == "ticket":
             landed = cmd_ticket(state, rest, opt)
         elif cmd == "tickets":
-            notes.append(publish_tickets(state))
+            notes.append(publish_tickets(A, state))
             log(state, "tickets", n=len(state.get("tickets") or []))
         elif cmd == "check-plan":
             previous_contract = state.get("planContractDigest")
             was_g3_accepted = state.get("gates", {}).get("G3", {}).get("ok") is True
             problems = check_plan(state)
             notes += ["! " + p for p in problems] or ["G3: трасса сходится"]
-            current_contract = plan_contract_digest(state) if not problems else None
+            current_contract = plan_contract_digest(run_dir(state)) if not problems else None
             set_gate(state, "G3", not problems, problems=len(problems))
             if ((previous_contract is not None or was_g3_accepted)
                     and previous_contract != current_contract):
@@ -5198,7 +3973,7 @@ def main():
                 state["blind"] = None
             if not problems:
                 state["planContractDigest"] = current_contract
-                state["planValidationDigest"] = plan_validation_digest(state)
+                state["planValidationDigest"] = plan_validation_digest(run_dir(state))
             else:
                 state.pop("planContractDigest", None)
                 state.pop("planValidationDigest", None)
@@ -5244,9 +4019,9 @@ def main():
             notes = cmd_commits(state)
         elif cmd not in ("", "sync"):
             die("неизвестная команда %s — список в начале ap.py" % cmd)
-    reconcile_requirements(state)
-    recount(state)
-    notes = close_passed(state) + notes
+    reconcile_requirements(A, state)
+    recount(state, run_dir(state))
+    notes = close_passed(state, run_dir(state)) + notes
     refresh_audit(state)
     save(state)
     snap = write_snapshot(state)
@@ -5475,6 +4250,18 @@ def cmd_await(opt):
         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
 
 
+def cmd_status(argv):
+    """`status` — `run_core.status` одним JSON; отказ — тоже JSON (`error`) и код 1."""
+    try:
+        if argv:
+            raise run_core.RunError("status: лишние аргументы")
+        out = run_core.status(A)
+    except run_core.RunError as exc:
+        out = {"api": run_core.API_VERSION, "error": str(exc)}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 1 if "error" in out else 0
+
+
 def cmd_report_run(argv):
     """Свод журнала: читает только run-log.jsonl, без блокировки и без state.js."""
     if run_log is None:
@@ -5502,6 +4289,8 @@ if __name__ == "__main__":
         main()
     elif sys.argv[1:2] == ["report-run"]:
         sys.exit(cmd_report_run(sys.argv[2:]))
+    elif sys.argv[1:2] == ["status"] and "--help" not in sys.argv:
+        sys.exit(cmd_status(sys.argv[2:]))                        # без state.lock: только чтение
     elif sys.argv[1:2] == ["await"] and "--help" not in sys.argv:
         sys.exit(cmd_await(parse_args(sys.argv[2:])[1]))          # без state.lock: ждёт долго и state.js не пишет
     elif sys.argv[1:2] in (["bootstrap"], ["doctor"]) and "--help" not in sys.argv:

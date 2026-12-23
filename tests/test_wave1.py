@@ -169,8 +169,8 @@ class Wave1Run(unittest.TestCase):
         self.assertEqual(self.h.ap("tickets")[0], 0)
 
     def test_machine_path_hits_returns_line_and_match(self):
-        self.assertEqual(ap.machine_path_hits("ok\n<repo>/a\n" + USER_NIX)[0][0], 3)
-        self.assertEqual(ap.machine_path_hits("<repo>/a <scratchpad>/b"), [])
+        self.assertEqual(ap.run_core.machine_path_hits("ok\n<repo>/a\n" + USER_NIX)[0][0], 3)
+        self.assertEqual(ap.run_core.machine_path_hits("<repo>/a <scratchpad>/b"), [])
 
 
 class BashGuard(unittest.TestCase):

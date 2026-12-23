@@ -101,6 +101,7 @@ Immediately after `init`, before Phase 1 asks anything.
 | the user answers the `?` line from `init` (light profiles in the Claude Code settings folder) | `agents install-user --by-user "<цитата>"` writes the four profiles to `agents/` there · `agents install-user --decline` remembers a no; neither writes anything outside the project without the user's words |
 | old runs left `autopilot-*` profiles in `.claude/agents/` | `agents prune` lists them, `agents prune --apply` deletes those no unfinished run uses (never the four permanent ones) |
 | the installed skill got newer tools (no ticket in `in-progress`/`review`/`repair`) | `upgrade-tools` — copies the `.py` that differ from `skillDir/tools/`, and the skill's new ones, and prints their names; `init` and every `stage <id>` do it by themselves |
+| another program (an editor, an IDE) needs the state of the run | `status` — one JSON, read only (`docs/autopilot/core-api.md`) |
 | where the time and tokens went (reads `.autopilot/run-log.jsonl`, never blocks) | `report-run` — `report-run --share` for an issue attachment, no project data (`docs/autopilot/run-log.md`) |
 | a resume, before anything relaunches | `commits` — every `done` ticket's commit still in `HEAD`; a `!` line is a ticket to reset (`phases/0-resume.md`) |
 

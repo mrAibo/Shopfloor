@@ -87,13 +87,13 @@ class Door(unittest.TestCase):
 
 class ActionList(Door):
     def test_allowed_actions_are_exactly_the_four_and_wait_kinds_has_accept(self):
-        self.assertEqual(tuple(self.m.ALLOWED_ACTIONS), EXPECTED_ACTIONS)
+        self.assertEqual(tuple(self.m.run_core.ALLOWED_ACTIONS), EXPECTED_ACTIONS)
         kinds = list(self.m.WAIT_KINDS)
         self.assertEqual(kinds[kinds.index("plan") + 1], "accept")
         self.assertTrue(set(EXPECTED_ACTIONS) <= set(kinds))
         for kind in ("action", "stop"):
             self.assertIn(kind, kinds)
-            self.assertNotIn(kind, self.m.ALLOWED_ACTIONS)
+            self.assertNotIn(kind, self.m.run_core.ALLOWED_ACTIONS)
 
     def test_the_page_lists_the_same_actions(self):
         with open(test_ap.TEMPLATE, encoding="utf-8") as f:

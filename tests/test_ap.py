@@ -74,7 +74,7 @@ class Run(unittest.TestCase):
         shutil.copy(SCHEDULER, os.path.join(self.a, "scheduler.py"))
         shutil.copy(CONTROLLER, os.path.join(self.a, "controller.py"))
         shutil.copy(TEST_EVIDENCE, os.path.join(self.a, "test_evidence.py"))
-        for name in ("state_io.py", "process_containment.py", "gate_sign.py", "run_log.py", "dashboard_upgrade.py",
+        for name in ("run_core.py", "run_moves.py", "state_io.py", "process_containment.py", "gate_sign.py", "run_log.py", "dashboard_upgrade.py",
                      "plan_items.py", "review_checks.py", "kinds.py", "land_check.py", "silence.py", "lessons.py"):
             shutil.copy(os.path.join(SKILL, "tools", name), os.path.join(self.a, name))
 
@@ -2857,7 +2857,7 @@ class Run(unittest.TestCase):
         moved = os.path.join(self.a, self.state()["dir"], "attestations.jsonl")
         self.assertEqual(read(moved), first)                      # строки (и подписи) не изменены
         self.assertEqual(read(self.shared_attestations()), "")    # общий файл начался заново
-        self.assertEqual(self.ap_module().attest_mark(), 0)       # attestFrom нового таска — от нуля
+        self.assertEqual(self.ap_module().run_moves.attest_mark(self.a), 0)       # attestFrom нового таска — от нуля
         self.assertEqual(self.ap("reopen")[0], 0)
         second = '{"ts": "3", "sig": "cc"}\n'
         with open(self.shared_attestations(), "w", encoding="utf-8", newline="") as f:
@@ -3680,7 +3680,7 @@ class Pure(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "state.js")
-            with mock.patch.object(self.m, "STATE", path), \
+            with mock.patch.object(self.m, "A", d), \
                     mock.patch.object(self.m.state_io, "WINDOWS", True), \
                     mock.patch.object(self.m.state_io.time, "sleep"), \
                     mock.patch.object(self.m.state_io.os, "replace", replace):
