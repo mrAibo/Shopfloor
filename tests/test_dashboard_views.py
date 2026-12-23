@@ -50,7 +50,7 @@ function env(state, store, denied, width, opts) {
     setItem: (k, v) => { if (denied) throw new Error('denied'); store[k] = String(v); },
     removeItem: k => { delete store[k]; }};
   const ctx = {document: doc, localStorage: ls, navigator: {language: 'en'}, location: {protocol: 'file:', search: opts.search},
-    matchMedia: q => ({matches: String(q).includes('699') ? !!opts.narrow : false, addEventListener() {}}), setTimeout(f, ms) { timers.push({f, ms, off: false}); return timers.length; },
+    matchMedia: q => ({matches: String(q).includes('699') ? !!opts.narrow : String(q).includes('light') && !!opts.light, addEventListener() {}}), setTimeout(f, ms) { timers.push({f, ms, off: false}); return timers.length; },
     clearTimeout(id) { if (timers[id - 1]) timers[id - 1].off = true; }, setInterval() { return 0; }, addEventListener() {}, scrollTo() {}, scrollY: 0,
     STATE: state, Intl, Date: FixedDate, Math, JSON, console};
   if (width) ctx.innerWidth = width;

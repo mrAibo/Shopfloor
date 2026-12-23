@@ -39,7 +39,7 @@ a separate experimental runtime.
 
 ## Optional, not the product's default execution path
 
-- `controller.py`, `host_loop.py`: deterministic host-side
+- `controller.py`: deterministic host-side
   state/Git/test transitions used only when strict isolated execution is
   explicitly selected. They do not themselves execute an AI agent.
 - `gui_bridge.py`, `codex_dispatch.py`, `spend_guard.py`: optional
@@ -47,16 +47,15 @@ a separate experimental runtime.
   its provider-side hard-cap gap is resolved; the GUI named-subagent
   capability was unavailable in the user's tested session. Do not make this
   optional adapter a default prerequisite.
-- `offline_supervisor.py`, `offline_fixture_worker.py`,
-  `process_containment.py`, `process_gate.py`: test-only subprocess
-  lifecycle qualification. They are not production AI workers.
-- `bounded_api_pilot.py`: strictly synthetic, manually approved,
-  temp-project-only Responses API research harness. **No live API call was
-  performed** because no API credential was configured. It is not installed
-  by normal phase 0 and is not required for release.
+- `process_containment.py`: host checks run in it, so a timeout kills the
+  whole process tree.
 - `worker_outcome.py`: read-only scoped worktree examination when an
   optional executor cannot make a Git commit. Host tests and acceptance
   are still required.
+
+The research harnesses `offline_supervisor.py`, `offline_fixture_worker.py`,
+`process_gate.py`, `host_loop.py` and `bounded_api_pilot.py` were removed:
+nothing in the product used them. They remain in the Git history.
 
 Keep these implementations isolated, documented and regressively tested
 while they exist, but **do not expand or promote them to the user-facing

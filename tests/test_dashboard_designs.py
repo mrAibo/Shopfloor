@@ -27,6 +27,9 @@ out.stored = [[{}, false], [{'autopilot-design': 'editorial'}, false], [{'autopi
 // the first draw already puts data-design (and the scheme's theme) on <html>
 out.first = ['terminal', 'blueprint', 'aurora', 'junk'].map(id => { const x = env(F, {'autopilot-design': id}, false);
   return [x.ctx.document.documentElement.attrs['data-design'], x.ctx.document.documentElement.attrs['data-theme'] || null]; });
+// Aurora, no button pressed yet: the theme of the system; a stored choice wins, a one-scheme design ignores the system
+out.system = [[{}, true], [{}, false], [{'autopilot-theme': 'dark'}, true], [{'autopilot-design': 'terminal'}, true]]
+  .map(([store, light]) => env(F, store, false, 0, {light}).ctx.document.documentElement.attrs['data-theme']);
 // selectDesign: stores, sets the attribute, redraws; a denied storage does not break it
 e = env(F, {}, false); run(e, "render('en')");
 const before = e.app.innerHTML;
@@ -110,7 +113,7 @@ def registry():
 REG = registry()
 SCHEME = {d["id"]: d["scheme"] for d in REG}
 LIGHT = tuple(d["id"] for d in REG if d["scheme"] == "light")
-HALF = {"both": None, "light": "light", "dark": "dark"}   # what applyDesign puts in data-theme: both leaves the choice to the user
+HALF = {"both": "dark", "light": "light", "dark": "dark"}   # what applyDesign puts in data-theme: both follows the system (dark in the harness)
 GOLDEN = [  # id, no, accent, scheme, tags: the registry of mockups/dashboard-2026/designs.js plus the schemes of the spec; the template may only grow after these six
     ("aurora", "01", "#4df0be", "both", ["dark", "glass"]),
     ("editorial", "02", "#bf3a1e", "light", ["light", "serif"]),
@@ -207,7 +210,7 @@ class DesignRuns(_Slots, unittest.TestCase):
         self.assertEqual(self.out["stored"], ["aurora", "editorial", "aurora", "aurora"])
 
     def test_first_draw_puts_the_stored_design_and_its_scheme_on_html(self):
-        self.assertEqual(self.out["first"], [["terminal", HALF[SCHEME["terminal"]]], ["blueprint", HALF[SCHEME["blueprint"]]], ["aurora", None], ["aurora", None]])
+        self.assertEqual(self.out["first"], [["terminal", HALF[SCHEME["terminal"]]], ["blueprint", HALF[SCHEME["blueprint"]]], ["aurora", HALF["both"]], ["aurora", HALF["both"]]])
 
     def test_select_design_stores_applies_and_redraws(self):
         s = self.out["select"]
@@ -240,6 +243,9 @@ class DesignRuns(_Slots, unittest.TestCase):
         self.assertEqual(k["enter"], [False, "terminal", "terminal"])        # the filtered list "mono": Enter picks its first
         self.assertEqual(k["none"], [True, True])                            # junk query: the message in Russian
         self.assertTrue(k["noneEn"])
+
+    def test_first_visit_follows_the_system_theme_and_the_button_wins(self):
+        self.assertEqual(self.out["system"], ["light", "dark", "dark", "dark"])
 
     def test_theme_buttons_exist_only_for_the_design_with_both_schemes(self):
         for design, scheme in SCHEME.items():

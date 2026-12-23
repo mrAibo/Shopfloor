@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h1 align="center">Shopfloor 2.7</h1>
+<h1 align="center">Shopfloor 2.8</h1>
 
 <p align="center"><a href="https://github.com/mrAibo/Shopfloor">GitHub: mrAibo/Shopfloor</a></p>
 
@@ -82,8 +82,7 @@ Codex-GUI-Sitzung des Eigentümers und belegte Einsparungen. (Claude Code ist in
 und in der Terminal-CLI qualifiziert; siehe den Hinweis zu 2.4.0 oben.)
 Der optionale Codex-CLI-Pfad startet derzeit **keine** kostenpflichtigen Modelle.
 
-Reine Forschungs-API-Piloten und zusätzliche Supervisoren sind **nicht nötig**, um
-`/shopfloor` zu nutzen. Siehe [Umfang und experimentelle Komponenten](docs/autopilot/scope-and-labs.md), [Testdetails](docs/history/STATUS.md) und
+Siehe [Umfang und optionale Komponenten](docs/autopilot/scope-and-labs.md), [Testdetails](docs/history/STATUS.md) und
 [Host-Werkzeuge](docs/autopilot/controller.md).
 
 Gemessene Ergebnisse für 2.2 gegenüber 2.3 findest du im [reproduzierbaren Offline-Benchmark R06](docs/autopilot/r06-offline-benchmark.md). Er misst reine Host-Git-/CLI-Prüfungen ohne Modellaufrufe. **Einsparungen bei KI-Tokens zwischen 2.2 und 2.3 sind nicht belegt**; was das Modell der Hauptsitzung und das Ticket-Routing sparen, ist in [measuring-cost.md](docs/autopilot/measuring-cost.md) gemessen.
@@ -636,7 +635,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->1422<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->1400<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 

@@ -62,7 +62,7 @@ class Run(unittest.TestCase):
         self.a = os.path.join(self.root, ".autopilot")
         os.makedirs(self.a)
         self.home = tempfile.mkdtemp(prefix="ap-home-")
-        # Env (not just ap()) so controller/host-loop subprocesses find the same key.
+        # Env (not just ap()) so controller subprocesses find the same key.
         self._home_env = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": self.home})
         self._home_env.start()
         shutil.copy(TEMPLATE, os.path.join(self.a, "dashboard.html"))
@@ -223,8 +223,6 @@ class Run(unittest.TestCase):
         self.assertIn(".autopilot/serve.*", read(os.path.join(self.root, ".gitignore")))
         self.assertIn(".autopilot/worktrees/", read(os.path.join(self.root, ".gitignore")))
         self.assertIn(".autopilot/model-capabilities.json", read(os.path.join(self.root, ".gitignore")))
-        self.assertIn(".autopilot/offline-worker/", read(os.path.join(self.root, ".gitignore")))
-        self.assertIn(".autopilot/offline-test-consent", read(os.path.join(self.root, ".gitignore")))
         self.assertIn(".autopilot/history-cache.json", read(os.path.join(self.root, ".gitignore")))
         self.assertIn("window.STATE={", read(os.path.join(self.a, "dashboard.html")))
 

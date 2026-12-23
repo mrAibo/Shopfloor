@@ -125,7 +125,6 @@ PIDF = os.path.join(A, "serve.pid")
 LOG = os.path.join(A, "serve.log")
 TOKEN_FILE = "serve.token"
 # Стенды разработки (docs/autopilot/scope-and-labs.md): bootstrap и upgrade-tools их в проект не ставят.
-DEV_ONLY_TOOLS = frozenset(("bounded_api_pilot.py", "offline_supervisor.py", "offline_fixture_worker.py"))
 # Карта кода graphify (по желанию): исполнитель спрашивает её до Read/Grep (prompts/executor.md); без неё — как раньше.
 GRAPHIFY_GRAPH = os.path.join("graphify-out", "graph.json")
 # Без .autopilot/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
@@ -1485,8 +1484,6 @@ def ensure_gitignore():
                ".autopilot/run-log.fail",
                ".autopilot/dispatch-*.lock", ".autopilot/controller.lock",
                ".autopilot/gui-dispatch/",
-               ".autopilot/api-pilot/", ".autopilot/api-pilot-consent",
-               ".autopilot/offline-worker/", ".autopilot/offline-test-consent",
                ".autopilot/__pycache__/", ".autopilot/run-log*.jsonl",
                ".autopilot/worktrees/", ".autopilot/model-capabilities.json",
                ".autopilot/history-cache.json",
@@ -1503,14 +1500,28 @@ def ensure_gitignore():
 
 # ── команды ─────────────────────────────────────────────────────────────────
 
+FLAGS = frozenset("apply check-update decline escalate force isolated-tickets no-serve sequential-host stop "
+                  "strict-routing".split())            # без значения
+VALUED = frozenset("allow brief-file by-user cache-read cache-write call-id capabilities cause command commit depth diff-lines "
+                   "effort file git-text id include input item kind limit max max-parallel memory-file memory-owner "
+                   "message mismatch mode model note output placeholder policy project provider quote reason "
+                   "requirements result roles scores seconds skill-dir slug source suite tests text ticket tickets "
+                   "timeout title tokens transcript verdict zone".split())
+
+
 def parse_args(argv):
+    """→ (позиционные, опции, повторы опций). Значение может начинаться с `--`, если это не имя опции; без значения —
+    True. Новую опцию надо внести в FLAGS или VALUED: неизвестная — отказ, а не молчаливая потеря."""
+    option = lambda a: a.startswith("--") and a[2:] in FLAGS | VALUED
     pos, opt, multi = [], {}, {}
     i = 0
     while i < len(argv):
         a = argv[i]
         if a.startswith("--"):
             key = a[2:]
-            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+            if not option(a):
+                die("неизвестная опция %s — список в начале ap.py" % a)
+            if key in VALUED and i + 1 < len(argv) and not option(argv[i + 1]):
                 opt[key] = argv[i + 1]
                 multi.setdefault(key, []).append(argv[i + 1])
                 i += 2
@@ -1611,7 +1622,7 @@ def upgrade_tools(state, auto=False):
     try:
         for name in sorted(os.listdir(src)):
             old, new = os.path.join(A, name), os.path.join(src, name)
-            if not name.endswith(".py") or name in DEV_ONLY_TOOLS or not os.path.isfile(new):
+            if not name.endswith(".py") or not os.path.isfile(new):
                 continue
             with open(new, "rb") as f2:
                 data = f2.read()
@@ -4672,7 +4683,7 @@ def cmd_bootstrap(opt):
         os.makedirs(dest, exist_ok=True)
         for name in sorted(os.listdir(tools)):
             src, target = os.path.join(tools, name), os.path.join(dest, name)
-            if not name.endswith(".py") or name in DEV_ONLY_TOOLS or not os.path.isfile(src):
+            if not name.endswith(".py") or not os.path.isfile(src):
                 continue
             with open(src, "rb") as f:
                 data = f.read()

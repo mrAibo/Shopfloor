@@ -39,7 +39,7 @@ reports `ready-for-host-verification`, with `accepted:false`,
 `tests_verified:false` and **no worker commit**. This is NOT success.
 
 A trusted host must independently run the baseline-tracked test suite
-(`controller.py --suite test_core.py --advance` or the bounded host loop),
+(`controller.py --suite test_core.py --advance`),
 then the existing `worktrees.finalize` creates the commit from the verified
 exact files; `land`/ `accept` / `release` still use the existing
 strict lifecycle. Out-of-zone changes, no edits, unsafe paths, changed HEAD,

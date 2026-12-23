@@ -88,6 +88,29 @@ class RunContainedTests(unittest.TestCase):
 
 
 class OwnedJobPosixTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "kill-on-job-close is a Windows Job Object feature")
+    def test_killed_parent_takes_the_child_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ticks = Path(tmp) / "ticks"
+            child = ("import sys, time\nfor _ in range(300):\n"
+                     "    f = open(sys.argv[1], 'a'); f.write('.'); f.close(); time.sleep(0.1)\n")
+            parent = subprocess.Popen(
+                [sys.executable, "-c", "import sys, process_containment as p; "
+                 "p.run_contained([sys.executable, '-c', sys.argv[1], sys.argv[2]], timeout=60)", child, str(ticks)],
+                env=dict(os.environ, PYTHONPATH=str(Path(process_containment.__file__).parent)))
+            try:
+                limit = time.monotonic() + 20
+                while not ticks.exists() and time.monotonic() < limit:
+                    time.sleep(0.05)
+                self.assertTrue(ticks.exists(), "the child never started")
+            finally:
+                parent.kill()
+                parent.wait(timeout=10)
+            time.sleep(1)                       # the kernel closes the job
+            size = ticks.stat().st_size
+            time.sleep(1)
+            self.assertEqual(ticks.stat().st_size, size, "the child outlived its parent")
+
     @unittest.skipUnless(os.name == "posix", "killpg is POSIX only")
     def test_terminate_kills_the_process_group(self):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],

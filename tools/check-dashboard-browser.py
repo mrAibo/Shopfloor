@@ -111,7 +111,7 @@ def shoot_designs(browser, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="dashboard-designs-") as temp:
         for design in ids:
-            probe = ("<script>['mission','reqs','tasks','quality','models','gates','feed'].forEach(id => { UI.sec[id] = true; });"
+            probe = ("<script>['mission','reqs','reqs-path','reqs-words','tasks','tasks-time','quality','models','gates','feed'].forEach(id => { UI.sec[id] = true; });"
                      "applyDesign(%s); render('ru');</script>" % json.dumps(design))
             child = Path(temp) / ("dashboard-%s.html" % design)
             child.write_text(template.replace(anchor, embedded).replace("</body>", probe + "</body>"), encoding="utf-8")
@@ -294,7 +294,7 @@ try {
       status:'blocked', error:'No verified host capabilities'};
   }
   // Страница одна; секции, где лежат проверяемые блоки, свёрнуты по умолчанию — раскрываем их до отрисовки (innerText не видит свёрнутое).
-  ['quality', 'models', 'gates', 'feed'].forEach(id => { UI.sec[id] = true; });
+  ['reqs-path', 'reqs-words', 'tasks-time', 'quality', 'models', 'gates', 'feed'].forEach(id => { UI.sec[id] = true; });
   render(%(lang)s);
   applyTheme(%(theme)s);
   // Exercise the real delegated language-click rerender and a later refresh.
