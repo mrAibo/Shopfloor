@@ -76,14 +76,14 @@ class TargetedCommand(unittest.TestCase):
                      "- **Целевая проверка**: `cmd a --b`", "  Целевая проверка:   `cmd a --b`  "):
             with self.subTest(line=line):
                 self.ticket("01-a.md", "**Зона:** `x/`\n" + line + "\n")
-                self.assertEqual(self.ap.targeted_check_command(self.state, "01"), "cmd a --b")
+                self.assertEqual(self.ap.run_land.targeted_check_command(self.a, self.state, "01"), "cmd a --b")
 
     def test_no_line_a_foreign_ticket_or_a_missing_file_is_none(self):
         self.ticket("01-a.md", "**Зона:** `x/`\nПроверка: `cmd`\nЦелевая проверка без команды\n")
         self.ticket("02-b.md", "Целевая проверка: `other`\n")
-        self.assertIsNone(self.ap.targeted_check_command(self.state, "01"))
-        self.assertEqual(self.ap.targeted_check_command(self.state, "02"), "other")
-        self.assertIsNone(self.ap.targeted_check_command(self.state, "03"))
+        self.assertIsNone(self.ap.run_land.targeted_check_command(self.a, self.state, "01"))
+        self.assertEqual(self.ap.run_land.targeted_check_command(self.a, self.state, "02"), "other")
+        self.assertIsNone(self.ap.run_land.targeted_check_command(self.a, self.state, "03"))
 
 
 class LandTargeted(T.Project):

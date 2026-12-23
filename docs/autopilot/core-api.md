@@ -82,6 +82,25 @@ A refusal is `RunError` with a message for a person, and nothing is written. `co
 | `needs-check` | before review a full test run is due: call `ap.py stage review`, it runs the tests |
 | `attestation` | a strict run has no proof of the model that did the ticket |
 
+## The plan and landing
+
+```python
+run_moves.publish_plan(base)                                 # tickets/*.md of the run -> tickets, returns one line
+problems = run_moves.verify_plan(base)                       # [] means the plan holds; the result is written in both cases
+
+import run_land
+notes = run_land.land_ticket(base, "03", "T03: takes orders")     # the first line is the result, then warnings
+```
+
+`land_ticket` runs the check command of the run (from `interfaces.md` or the ticket file) in the project, commits only the
+files of the ticket and marks it `done`. It can take up to 30 minutes, so call it outside the UI thread; `state.lock` is free
+while the tests run. `zone`, `requirements`, `allow`, `include`, `by_user` and `placeholder` are the options of
+`ap.py ticket NN land`; lists are strings with commas. A run with isolated tickets is refused: it lands through worktrees.
+
+Codes: `refused` (a step stopped it, there is no commit; the message names the step and the failed tests) and `committed`
+(the commit exists but the ticket did not close: do not land again, fix the cause and call `move_ticket(..., "done")`).
+Unlike other refusals, `land_ticket` may already have written the time of the check and its red tail for the executor.
+
 ## Starting and finishing a run
 
 `run_life.py` lies next to the other two. The project first needs `ap.py bootstrap` (tools and page in `.autopilot/`).
@@ -107,9 +126,9 @@ The spend and history numbers of the dashboard are not recounted here; the next 
 
 `run_core.py` holds the rules (manifest, tickets, stages, plan checks) and the writing of a run (lock, `state.js`, feed, waits, page).
 `run_moves.py` holds the moves of stages and tickets; unlike the core it asks git and checks signatures.
-`run_life.py` starts, finishes and reopens a run. None of them prints, exits or knows its own folder,
+`run_life.py` starts, finishes and reopens a run. `run_land.py` lands a ticket: runs the check and commits. None of them prints, exits or knows its own folder,
 so one process can serve several projects (`tests/test_run_core.py` keeps this). `ap.py` holds the commands.
 
-**Not here yet:** publishing and checking the plan, `land`, `route`, worktrees. These go through `ap.py <command>`, whose output
+**Not here yet:** `route`, worktrees, the full check before review and finish. These go through `ap.py <command>`, whose output
 is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage`, `move_ticket`,
-`start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.
+`publish_plan`, `verify_plan`, `land_ticket`, `start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.

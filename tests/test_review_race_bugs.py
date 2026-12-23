@@ -90,7 +90,7 @@ class CommitPathsRename(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "init")
         self.ap = load_ap()
-        self.ap.ROOT = self.root
+        self.ap.A = os.path.join(self.root, ".autopilot")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True,
@@ -106,7 +106,7 @@ class CommitPathsRename(unittest.TestCase):
 
     def test_the_old_path_of_a_staged_rename_goes_in_the_same_commit(self):
         self.git("mv", "old.txt", "new.txt")
-        sha = self.ap.commit_paths(["new.txt"], "rename", [])
+        sha = self.ap.commit_paths(self.ap.A, ["new.txt"], "rename", [])
         self.assertTrue(sha)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.changed_by_head(), ["A\tnew.txt", "D\told.txt"])
@@ -114,14 +114,14 @@ class CommitPathsRename(unittest.TestCase):
     def test_a_rename_with_edited_content_is_found_too(self):
         self.git("mv", "old.txt", "new.txt")
         self.put("new.txt", self.BODY.replace("line 3\n", "line three\n"))
-        self.assertTrue(self.ap.commit_paths(["new.txt"], "rename and edit", []))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["new.txt"], "rename and edit", []))
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.changed_by_head(), ["A\tnew.txt", "D\told.txt"])
 
     def test_an_unrelated_staged_rename_is_left_alone(self):
         self.git("mv", "x.txt", "y.txt")
         self.put("a.txt", "changed\n")
-        self.assertTrue(self.ap.commit_paths(["a.txt"], "plain", []))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["a.txt"], "plain", []))
         self.assertEqual(self.changed_by_head(), ["M\ta.txt"])
         self.assertEqual(self.git("status", "--porcelain").strip(), "R  x.txt -> y.txt")
 
@@ -133,7 +133,7 @@ class CommitPathsRename(unittest.TestCase):
             self.git("add", folder + "/old.txt")
             self.git("commit", "-q", "-m", "add " + folder)
             self.git("mv", folder + "/old.txt", folder + "/new.txt")
-            self.assertTrue(self.ap.commit_paths([spec], "rename " + spec, []))
+            self.assertTrue(self.ap.commit_paths(self.ap.A, [spec], "rename " + spec, []))
             self.assertEqual(self.git("status", "--porcelain"), "")
             self.assertEqual(self.changed_by_head(), ["A\t%s/new.txt" % folder, "D\t%s/old.txt" % folder])
 
@@ -141,7 +141,7 @@ class CommitPathsRename(unittest.TestCase):
         self.git("mv", "old.txt", "dir_new.txt")
         os.makedirs(os.path.join(self.root, "dir"))
         self.git("mv", "dir_new.txt", "dir/new.txt")
-        self.assertTrue(self.ap.commit_paths(["dir/"], "move in", []))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["dir/"], "move in", []))
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.changed_by_head(), ["A\tdir/new.txt", "D\told.txt"])
 
@@ -149,7 +149,7 @@ class CommitPathsRename(unittest.TestCase):
         self.git("mv", "x.txt", "y.txt")
         os.makedirs(os.path.join(self.root, "dir"))
         self.put("dir/a.txt", "changed\n")
-        self.assertTrue(self.ap.commit_paths(["dir/"], "plain", []))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["dir/"], "plain", []))
         self.assertEqual(self.changed_by_head(), ["A\tdir/a.txt"])
         self.assertEqual(self.git("status", "--porcelain").strip(), "R  x.txt -> y.txt")
 
@@ -166,7 +166,7 @@ class CommitPathsRename(unittest.TestCase):
                 self.git("mv", "q%d.txt" % n, "dir2/q%d-moved.txt" % n)        # чужой перенос в соседний каталог
                 self.git("mv", "dir2/p%d.txt" % n, "dir2/p%d-moved.txt" % n)   # чужое переименование внутри него
                 self.put("dir/z%d.txt" % n, "changed\n")
-                self.assertTrue(self.ap.commit_paths([spec], "dir only", []))
+                self.assertTrue(self.ap.commit_paths(self.ap.A, [spec], "dir only", []))
                 self.assertEqual(self.changed_by_head(), ["A\tdir/z%d.txt" % n])
                 self.assertEqual(sorted(self.git("status", "--porcelain").splitlines()),
                                  ["R  dir2/p%d.txt -> dir2/p%d-moved.txt" % (n, n),
@@ -178,16 +178,16 @@ class CommitPathsRename(unittest.TestCase):
         self.git("rm", "-q", "x.txt")
         os.makedirs(os.path.join(self.root, "dir"))
         self.put("dir/new.txt", self.BODY.replace("line 3\n", "line three\n"))
-        self.assertTrue(self.ap.commit_paths(["dir/"], "similar", []))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["dir/"], "similar", []))
         self.assertEqual(self.changed_by_head(), ["A\tdir/new.txt"])
         self.assertEqual(self.git("status", "--porcelain").strip(), "D  x.txt")
 
     def test_a_plain_path_commits_only_itself_and_nothing_to_commit_is_none(self):
         self.put("a.txt", "changed\n")
-        self.assertTrue(self.ap.commit_paths(["a.txt"], "plain", ["Autopilot-Run: r"]))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["a.txt"], "plain", ["Autopilot-Run: r"]))
         self.assertEqual(self.changed_by_head(), ["M\ta.txt"])
         self.assertIn("Autopilot-Run: r", self.git("log", "-1", "--format=%B"))
-        self.assertIsNone(self.ap.commit_paths(["a.txt"], "again", []))
+        self.assertIsNone(self.ap.commit_paths(self.ap.A, ["a.txt"], "again", []))
 
 
 if __name__ == "__main__":

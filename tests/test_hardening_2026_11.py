@@ -107,14 +107,14 @@ class CommitPathsLiteral(unittest.TestCase):
             with open(os.path.join(self.root, name), "w", encoding="utf-8") as f:
                 f.write("new\n")
         self.ap = load_ap()
-        self.ap.ROOT = self.root
+        self.ap.A = os.path.join(self.root, ".autopilot")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True,
                               encoding="utf-8", errors="replace", check=True).stdout
 
     def test_brackets_are_not_a_glob(self):
-        sha = self.ap.commit_paths(["a[1].txt"], "literal path", [])
+        sha = self.ap.commit_paths(self.ap.A, ["a[1].txt"], "literal path", [])
         self.assertTrue(sha)
         status = self.git("status", "--porcelain")
         self.assertIn(" M a1.txt", status)
