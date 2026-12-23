@@ -100,18 +100,19 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # соседние модули инструментов
 import run_core  # noqa: E402
+import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import state_io  # noqa: E402
 from run_core import (  # noqa: E402
     BEGIN, END, now, beat, redact_secrets,
-    ORDER, ticket_files, manifest_rows, plan_contract_digest, plan_validation_digest, recount,
-    stage, segment_close,
-    close_passed, audit)
+    ticket_files, plan_contract_digest, plan_validation_digest, recount, close_passed, audit)
 from run_moves import (  # noqa: E402
     tests_pair, blocker_ledger, open_blocker, verified_commit, commit_descends_from, profile_ok, _gs,
     gate_signed, require_key, sign_routing, evidence_signature_ok, verified_host_required,
     sequential_occupied, route_fields, failed_ticket_refusal, reconcile_requirements, publish_tickets,
     TICKET_STATUSES, ACTIVE_EXECUTOR, accept_edit, stage_to, ticket_to)
+from run_life import (  # noqa: E402
+    run_id, skill_pin_path, _skill_key, drop_run_record, check_plan, _version, BLIND_ROUNDS)
 RUN_LOG_WARNING = None
 try:
     import run_log  # noqa: E402
@@ -133,7 +134,6 @@ A = os.path.dirname(os.path.abspath(__file__))          # .autopilot этого 
 ROOT = os.path.dirname(A)
 STATE = os.path.join(A, "state.js")
 PAGE = os.path.join(A, "dashboard.html")
-README = os.path.join(A, "README.md")
 PIDF = os.path.join(A, "serve.pid")
 LOG = os.path.join(A, "serve.log")
 TOKEN_FILE = "serve.token"
@@ -169,7 +169,6 @@ AWAIT_DEFAULT, AWAIT_MAX = 300, 3500
 # даже если `answered` забыли.
 MOVES_ON = {"stage", "ticket", "tickets", "check-plan", "coverage", "blind", "tests", "finish", "reopen"}
 LISTS = {"concerns", "additions", "report", "debt.placeholders", "debt.assumptions", "debt.emptyEnv"}
-BLIND_ROUNDS = 2        # слепая приёмка: проверка и одна перепроверка после таска F2
 
 
 def die(msg, code=1):
@@ -281,44 +280,7 @@ def run_dir(state):
         die(str(exc))
 
 
-def fresh_state(a):
-    t = now()
-    return {
-        "schemaVersion": state_io.SCHEMA_VERSION,
-        "version": 2,
-        "slug": a["slug"], "dir": "%s-%s--wip" % (t[:10], a["slug"]),
-        "title": a.get("title") or a["slug"],
-        "mode": a.get("mode") or "semi", "depth": a.get("depth") or "normal",
-        "kind": a.get("kind") or "task",
-        "tier": None, "strictRouting": bool(a.get("strict-routing")),
-        "gateSigned": bool(a.get("strict-routing")),
-        "sequentialHost": bool(a.get("sequential-host")),
-        "spendLedger": [],
-        "isolateTickets": bool(a.get("isolated-tickets") or a.get("sequential-host")),
-        "briefFile": a.get("brief-file"),
-        "memoryFile": a.get("memory-file") or "AGENTS.md",
-        "memoryOwner": a.get("memory-owner") or "autopilot",
-        "skillDir": a.get("skill-dir"), "baseCommit": None,
-        "startedAt": t, "updatedAt": t, "finishedAt": None,
-        "stages": [{"id": "preflight", "status": "active", "startedAt": t}]
-                  + [{"id": s, "status": "pending"} for s in ORDER[1:]],
-        "requirements": {"total": 0, "done": 0, "inTicket": 0, "inSpec": 0,
-                         "placeholder": 0, "deferred": 0, "dropped": 0},
-        "tickets": [], "tests": None, "usageEvents": [], "budgetTokens": None,
-        "debt": {"placeholders": [], "assumptions": [], "emptyEnv": []},
-        "additions": [], "coverage": None, "concerns": [], "blockingFindings": [],
-        "blind": None, "beats": [t],
-        "rev": 0, "waiting": None, "waits": [], "log": [], "reqList": [], "gates": {}, "result": None,
-    }
-
-
 # ── манифест и таски ────────────────────────────────────────────────────────
-
-
-def check_plan(state):
-    """G3 механически: свежие таски с диска и правила плана (`run_core.plan_problems`)."""
-    publish_tickets(A, state)
-    return run_core.plan_problems(state, run_dir(state))
 
 
 # ── этапы ───────────────────────────────────────────────────────────────────
@@ -744,13 +706,6 @@ def stop_later():
 
 # ── версия навыка ───────────────────────────────────────────────────────────
 
-_VER = re.compile(r"^\s*version:\s*[\"']?(\d+(?:\.\d+)*)", re.M)
-
-
-def _version(text):
-    m = _VER.search(text.split("\n---", 1)[0] if text.startswith("---") else "")
-    return tuple(int(x) for x in m.group(1).split(".")) if m else None
-
 
 def check_update(state):
     """Строка, если на GitHub навык новее. Без сети — молчит.
@@ -776,84 +731,6 @@ def check_update(state):
             "что нового — github.com/%s/blob/main/CHANGELOG.md"
             % (v(remote), v(local) if local else "без номера", flag, REPO))
 
-
-# ── реестр прогонов (.autopilot/README.md) ──────────────────────────────────
-
-README_TEXT = """# Как читать эту папку
-
-- `dashboard.html` — открывается сам в начале сборки; можно и двойным кликом.
-  Этапы, прогресс, время, что осталось. Обновляется сам, пока сборка идёт.
-  `index.html` рядом — тот же файл под другим именем, открывать его не нужно.
-- `<дата>-<проект>/` — папка одной сборки. Дата — день, когда сборка началась.
-  Суффикс `--wip` значит «ещё делается»; когда сборка сдана, он снимается. Внутри:
-  - `<дата>-brief.md` — твоя задача слово в слово и «Дополнения» — всё, что ты сказал позже.
-  - `manifest.md` — список требований и что с каждым стало.
-  - `spec.md` — спецификация. `tickets/` — таски, на которые разбита сборка.
-- `PROGRESS.md` — что осталось после последней сборки: не доделано, известные баги,
-  о чём договорились. Мелкие правки без автопилота дописываются сюда же.
-
-Если сборка прервалась — скажи агенту «продолжи автопилот», он поднимет состояние отсюда.
-
-## Прогоны
-
-| Начат | Папка | Статус | Итог |
-|---|---|---|---|
-"""
-
-
-def register_row(state, status, result):
-    d = state.get("dir") or ""
-    base = re.sub(r"--wip$", "", d)
-    try:
-        text = open(README, encoding="utf-8").read()
-    except OSError:
-        text = README_TEXT
-    if "## Прогоны" not in text:
-        text = text.rstrip("\n") + "\n\n## Прогоны\n\n| Начат | Папка | Статус | Итог |\n|---|---|---|---|\n"
-    row = "| %s | `%s` | %s | %s |" % (d[:10], d, status, result or "—")
-    lines = text.splitlines()
-    hit = [i for i, l in enumerate(lines) if l.startswith("|") and ("`%s`" % base in l or "`%s--wip`" % base in l)]
-    if hit:
-        lines[hit[-1]] = row
-    else:
-        lines.append(row)
-    with open(README, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-
-
-def git_mv(src, dst):
-    if subprocess.run(["git", "-C", A, "mv", src, dst], capture_output=True).returncode == 0:
-        return True
-    try:
-        os.rename(os.path.join(A, src), os.path.join(A, dst))
-        return True
-    except OSError:
-        return False
-
-
-def ensure_gitignore():
-    g = os.path.join(ROOT, ".gitignore")
-    try:
-        text = open(g, encoding="utf-8").read()
-    except OSError:
-        text = ""
-    entries = [".autopilot/serve.*", ".autopilot/serve.token", ".autopilot/state.lock",
-               ".autopilot/run-log.fail",
-               ".autopilot/dispatch-*.lock", ".autopilot/controller.lock",
-               ".autopilot/gui-dispatch/",
-               ".autopilot/__pycache__/", ".autopilot/run-log*.jsonl",
-               ".autopilot/worktrees/", ".autopilot/model-capabilities.json",
-               ".autopilot/history-cache.json",
-               ".claude/agents/autopilot-*.md", ".codex/agents/autopilot-*.toml"]
-    if shutil.which("graphify"):
-        entries.append("graphify-out/")               # карта кода — не в коммит и не «грязь» для land
-    existing = {line.strip() for line in text.splitlines()}
-    missing = [entry for entry in entries if entry not in existing]
-    if not missing:
-        return
-    with open(g, "a", encoding="utf-8") as f:
-        f.write(("" if not text or text.endswith("\n") else "\n")
-                + "\n".join(missing) + "\n")
 
 # ── команды ─────────────────────────────────────────────────────────────────
 
@@ -890,46 +767,7 @@ def parse_args(argv):
     return pos, opt, multi
 
 
-def archive_old_state(old):
-    """Старый state.js уходит в папку его прогона, а без неё — в .autopilot/archive/.
-    Существующий файл не затирается: к имени добавляется -2, -3. Возвращает путь от .autopilot."""
-    if old.get("dir") and os.path.isdir(os.path.join(A, old["dir"])):
-        folder, name = old["dir"], "state.js"
-    else:
-        folder = "archive"
-        name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-state.js"
-    os.makedirs(os.path.join(A, folder), exist_ok=True)
-    stem, ext = os.path.splitext(name)
-    dst, n = os.path.join(folder, name), 1
-    while os.path.exists(os.path.join(A, dst)):
-        n += 1
-        dst = os.path.join(folder, "%s-%d%s" % (stem, n, ext))
-    if subprocess.run(["git", "-C", A, "mv", "-f", "state.js", dst], capture_output=True).returncode:
-        os.replace(STATE, os.path.join(A, dst))
-    return dst.replace(os.sep, "/")
-
-
 SELF_UPGRADE = []        # новая копия ap.py: подменяется в конце команды (main), а не посреди неё
-
-
-def skill_pin_path():
-    """Куда init кладёт skillDir подписанного прогона: рядом с признаком подписи, вне проекта."""
-    return str(_gs().record_path(ROOT)) + ".skill"
-
-
-def _skill_key(path):
-    return os.path.normcase(os.path.realpath(path))
-
-
-def write_skill_pin(state):
-    """Подписанный прогон: зафиксировать skillDir при init (правка state.js источник не меняет)."""
-    body = {"run": run_id(state), "skillDir": _skill_key(state.get("skillDir") or "")}
-    body["sig"] = _gs().sign(body)
-    try:
-        with open(skill_pin_path(), "w", encoding="utf-8") as stream:
-            json.dump(body, stream)
-    except OSError as exc:
-        die("не удалось записать skillDir прогона: %s" % exc)
 
 
 def skill_dir_trusted(state):
@@ -937,7 +775,7 @@ def skill_dir_trusted(state):
     try:
         if _gs().run_status(state, ROOT) == "unsigned":
             return True
-        with open(skill_pin_path(), encoding="utf-8") as stream:
+        with open(skill_pin_path(A), encoding="utf-8") as stream:
             pin = json.load(stream)
         return (isinstance(pin, dict) and _gs().verify({k: v for k, v in pin.items() if k != "sig"}, pin.get("sig"))
                 and pin.get("run") == run_id(state) and pin.get("skillDir") == _skill_key(state.get("skillDir") or ""))
@@ -1125,50 +963,8 @@ def cmd_agents(pos, opt):
 
 
 def cmd_init(opt):
-    if opt.get("sequential-host") and opt.get("strict-routing"):
-        die("init: --sequential-host и --strict-routing несовместимы; "
-            "нет подтверждения нативного субагента")
-    if not opt.get("slug"):
-        die("init требует --slug")
-    if "kind" in opt:
-        import kinds
-        try:
-            kinds.normalize(opt["kind"])
-        except ValueError as exc:
-            die("init: --kind: %s" % exc)
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", str(opt["slug"])):
-        die("slug: разрешены только a-z, 0-9 и одиночные дефисы")
-    old = read_state()
-    notes = []
-    if opt.get("strict-routing"):
-        try:
-            _gs().ensure_key()
-        except OSError as exc:
-            die("init: не удалось создать ключ подписи %s (%s)" % (_gs().key_path(), type(exc).__name__))
-    if old and not old.get("finishedAt") and not opt.get("force"):
-        die("идёт прогон %s — это продолжение, а не новый прогон (или --force)" % old.get("dir"))
-    if old:
-        notes.append("прошлый прогон убран в архив: %s" % archive_old_state(old))
-    drop_answer()                                # ответ с кнопки прошлого прогона в новый не переходит
-    state = fresh_state(opt)
-    if state["gateSigned"]:
-        state["gateMark"] = _gs().run_mark(state)
-        write_run_record(state)
-        write_skill_pin(state)
-    else:
-        drop_run_record()
-    try:  # версия навыка для шапки дашборда; нечитаемый SKILL.md — просто без неё
-        v = _version(open(os.path.join(state["skillDir"] or "", "SKILL.md"), encoding="utf-8").read())
-        if v:
-            state["skillVersion"] = ".".join(map(str, v))
-    except OSError:
-        pass
-    log(state, "init")
-    os.makedirs(os.path.join(run_dir(state), "tickets"), exist_ok=True)
-    save(state)
-    ensure_gitignore()
-    register_row(state, "в работе", None)
-    notes.append("папка прогона: .autopilot/%s" % state["dir"])
+    read_state()                                 # порча — отказ с подсказкой, до любых изменений
+    state, notes = run_life.start_to(A, opt)
     if not opt.get("strict-routing"):
         notes += light_profiles_notes()
     return state, notes + upgrade_note(state)
@@ -1209,7 +1005,7 @@ def cmd_execution(state, pos, opt):
     if os.path.isdir(worktree_dir) and os.listdir(worktree_dir):
         die("execution: существуют worktrees — сначала разберись с ними")
     state["strictRouting"] = False
-    drop_run_record()
+    drop_run_record(A)
     state["sequentialHost"] = True
     state["isolateTickets"] = True
     if isinstance(state.get("waiting"), dict) and state["waiting"].get("kind") == "stop":
@@ -1227,30 +1023,6 @@ def cmd_stage(state, pos, opt):
     notes = full_check_gate(state, "stage review") if sid == "review" and action in ("start", "done") else []
     stage_to(A, state, sid, action, opt.get("note"))
     return notes
-
-
-def write_run_record(state):
-    """Record outside the project that this run started signed (see gate_sign.record_path)."""
-    try:
-        _gs().write_run_record(ROOT, state)
-    except (ValueError, OSError) as exc:
-        die("не удалось записать признак подписанного прогона: %s" % exc)
-
-
-def drop_run_record():
-    """A run that is not strict has nothing to protect; a stale record would read as forged."""
-    try:
-        _gs().remove_run_record(ROOT)
-    except ImportError:  # plain harness without gate_sign: it never wrote a record
-        pass
-    except OSError as exc:
-        die("не удалось убрать признак подписанного прогона: %s" % exc)
-
-
-def sync_run_record(state):
-    """finish/reopen of a signed run update its record; no record (old or moved run) means nothing to do."""
-    if state.get("gateMark") is not None and os.path.exists(_gs().record_path(ROOT)):
-        write_run_record(state)
 
 
 # Fixed router inputs for the run-level Claude roles: reviewer strong (whole-branch
@@ -1320,11 +1092,6 @@ def opus_propose(state):
         return ["Кандидатов на Opus нет: все таски идут как обычно"]
     return (["Opus можно включить для этих тасков; решает пользователь:"] + out +
             ["Его «да» — `opus approve --tickets <id,…> --by-user \"<его слова>\"`; «нет» — ничего не делать."])
-
-
-def run_id(state):
-    """Прогон, к которому привязаны подписи Opus: `slug|startedAt` (как gate_sign._run_id, его читает guard)."""
-    return "%s|%s" % (state.get("slug"), state.get("startedAt"))
 
 
 def opus_sig_state(state, cur):
@@ -2973,66 +2740,6 @@ def cmd_ask(state, pos, opt):
     log(state, "ask", kind=kind, note=note)
 
 
-def landing_problems(state):
-    """-> (refuse, caveat). refuse — отменяемые отказы finish (снимает только --by-user);
-    caveat — оговорки, которые сдаче не мешают (G4 красный после BLIND_ROUNDS кругов)."""
-    refuse, caveat = [], []
-    done = [tk for tk in state.get("tickets") or [] if tk.get("status") == "done"]
-    nocommit = [tk.get("id", "?") for tk in done if not tk.get("commit")]
-    if nocommit:
-        refuse.append("сданные таски без коммита: " + ", ".join(nocommit))
-    # The run may have been reset/rebased after its tickets were accepted.
-    # Reject stale Git ancestry *at the final gate*, not just at ticket done;
-    # 'commits' remains a separate read-only diagnostic for manual recovery.
-    stale = [tk.get("id", "?") for tk in done
-             if tk.get("commit") and not verified_commit(A, tk["commit"])]
-    if stale:
-        refuse.append("коммиты сданных тасков отсутствуют в HEAD: " + ", ".join(stale))
-    gates = state.get("gates") or {}
-    missing = [g for g in ("G1", "G2", "G3", "G4") if not (gates.get(g) or {}).get("ok")]
-    g4 = gates.get("G4") or {}
-    if ("G4" in missing and (state.get("blindRounds") or 0) >= BLIND_ROUNDS
-            and state.get("blind") and not g4.get("reason")):
-        missing.remove("G4")
-        caveat.append("слепая приёмка: расхождения остались после %d кругов (%d из %d)"
-                      % (BLIND_ROUNDS, len((state["blind"] or {}).get("mismatches") or []),
-                         (state["blind"] or {}).get("checked") or 0))
-    if missing:
-        refuse.append("проверки %s не пройдены" % ", ".join(missing))
-    incomplete = [tk["id"] for tk in state.get("tickets") or [] if tk.get("status") != "done"]
-    if incomplete or not state.get("tickets"):
-        refuse.append("незавершённые таски: %s" %
-                      (", ".join(incomplete) if incomplete else "нет опубликованных тасков"))
-    test = state.get("tests") or {}
-    if test.get("passed", 0) < 1 or test.get("failed") != 0:
-        refuse.append("нет успешного полного прогона тестов")
-    open_rows = [rid for rid, st in manifest_rows(run_dir(state)) or []
-                 if not rid.startswith("D") and st in ("open", "in-spec", "in-ticket")]
-    if open_rows:
-        refuse.append("требования не закрыты: " + ", ".join(open_rows))
-    return refuse, caveat
-
-
-def archive_attestations(state):
-    """`finish`: строки общего `.autopilot/attestations.jsonl` — в `<папка прогона>/attestations.jsonl` (дописью, как есть:
-    подписи верны), общий файл начинается заново. Сбой — строка `!`, `finish` не падает."""
-    src, dst_dir = os.path.join(A, "attestations.jsonl"), os.path.join(A, state.get("dir") or "")
-    try:
-        if not state.get("dir") or os.path.islink(src) or not os.path.isfile(src) or not os.path.isdir(dst_dir):
-            return None
-        with open(src, "rb") as f:
-            data = f.read()
-        if not data:
-            return None
-        with open(os.path.join(dst_dir, "attestations.jsonl"), "ab") as f:
-            f.write(data)
-        with open(src, "wb"):
-            pass
-        return "аттестации перенесены: %s/attestations.jsonl" % state["dir"]
-    except OSError as exc:
-        return "! аттестации не перенесены (%s)" % type(exc).__name__
-
-
 PROFILE_DIRS = ((".claude/agents", ".md"), (".codex/agents", ".toml"))
 
 
@@ -3142,88 +2849,12 @@ def cmd_agents_prune(opt):
     return 1 if notes else 0
 
 
-def cmd_finish(state, opt, gated=None):
-    if state.get("gateMark") is not None:
-        gate_signed(A, state)  # never re-sign the record over a forged state
-    pending_blockers = [b["id"] for b in blocker_ledger(state)
-                        if b["status"] == "open"]
-    if pending_blockers:
-        die("finish заблокирован: незакрытые блокирующие замечания: "
-            + ", ".join(pending_blockers))
-    # Older 2.3-dev states may have review repair notes without the new
-    # structured ledger. Do not silently treat those notes as resolved.
-    ledger = blocker_ledger(state)
-    for ticket in state.get("tickets") or []:
-        notes = ticket.get("repairFindings") or []
-        if (not isinstance(notes, list)
-                or any(not isinstance(note, str) for note in notes)
-                or any(not any(b.get("ticket") == ticket.get("id")
-                               and b.get("text") == note for b in ledger)
-                       for note in notes)):
-            die("finish заблокирован: замечания старого ревью без записи закрытия; "
-                "добавь blocker open --ticket NN и подтверди исправление")
-    stale_resolution = [b["id"] for b in ledger if b["status"] == "resolved"
-                        and not verified_commit(A, b.get("resolutionCommit"))]
-    if stale_resolution:
-        die("finish заблокирован: коммиты закрытия блокирующих замечаний отсутствуют в HEAD: "
-            + ", ".join(stale_resolution))
-    refresh_g1(state, create=True)
-    refuse, caveat = landing_problems(state)
-    hard = []                                         # неотменяемое: --by-user его не снимает
-    saved_contract = state.get("planContractDigest")
-    if (not isinstance(saved_contract, str)
-            or saved_contract != plan_contract_digest(run_dir(state))):
-        hard.append("требования изменились после G3 или нет отпечатка старого прогона; "
-                    "повтори check-plan и при необходимости G2/G4")
-    else:
-        hard += ["повторная G3 проверка плана не пройдена: " + p for p in check_plan(state)]
-    by_user = clean_quote(opt.get("by-user"))
-    if hard or (refuse and not by_user):
-        lines = ["finish заблокирован:"] + ["  - " + x for x in hard + refuse]
-        if refuse and not hard:
-            lines.append("Сдать как есть можно только словами пользователя: "
-                         "finish --result \"…\" --by-user \"<его цитата>\"")
-        die("\n".join(lines))
-    notes = gated
-    if notes is None:                                         # посадки по целевой проверке: красная полная не пускает
-        notes = full_check_gate(state, "finish")
-        if notes:                                             # проверка шла без state.lock: условия сдачи — ещё раз
-            return cmd_finish(state, opt, notes)
-    t = now()
-    for s in state.get("stages") or []:
-        if s.get("status") in ("active", "pending") and s.get("id") == "final":
-            if s.get("status") == "active":
-                segment_close(s, t)
-            s["status"], s["finishedAt"] = "done", t
-            s.setdefault("startedAt", t)
-        elif s.get("status") == "active":
-            segment_close(s, t)
-            s["status"], s["finishedAt"] = "done", t
-        elif s.get("status") == "pending":
-            s["status"], s["note"], s["finishedAt"] = "skipped", s.get("note") or "не понадобился", t
-    d = state.get("dir") or ""
-    if d.endswith("--wip"):
-        new = d[: -len("--wip")]
-        if os.path.exists(os.path.join(A, new)):
-            notes.append("! папка %s уже есть — оставляю %s" % (new, d))
-        elif git_mv(d, new):
-            state["dir"] = new
-            notes.append("папка прогона: .autopilot/%s" % new)
-        else:
-            notes.append("! не смог переименовать %s — оставляю как есть" % d)
-    state["finishedAt"] = t
-    drop_answer()
-    state["result"] = opt.get("result") if isinstance(opt.get("result"), str) else None
-    problems = refuse + caveat
-    if problems:
-        state["landedWith"] = {"problems": problems, "byUser": by_user}
-        notes.append("! сдано с оговоркой — " + "; ".join(problems))
-    else:
-        state.pop("landedWith", None)
-    register_row(state, "сдан с оговорками" if problems else "сдан", state["result"])
-    sync_run_record(state)
-    log(state, "finish", result=state["result"], problems=len(problems))
-    notes += [n for n in [archive_attestations(state)] if n]
+def cmd_finish(state, opt):
+    result, by_user, notes = opt.get("result"), opt.get("by-user"), []
+    if state.get("targetedLands"):                            # до долгой проверки: сдача и так может быть закрыта
+        run_life.check_finish(A, state, by_user)
+        notes = full_check_gate(state, "finish")              # посадки по целевой проверке: красная полная не пускает
+    notes += run_life.finish_to(A, state, result, by_user)             # проверка шла без state.lock: условия сдачи — ещё раз
     notes += remove_run_profiles(state)
     notes.append(spend_orchestrator(state))
     notes.append(spend_subagents(state))
@@ -3241,34 +2872,6 @@ def cmd_finish(state, opt, gated=None):
         pass
     notes.append("уроки: запусти лёгкого агента по phases/9-lessons.md (ap.py lessons candidates)")
     return notes
-
-
-def cmd_reopen(state):
-    """Второй бриф в сданном прогоне: фазы 1–8 идут заново, прежние таски остаются."""
-    if state.get("gateMark") is not None:
-        gate_signed(A, state)
-    if any(t.get("worktree") and t["worktree"].get("status") != "released"
-           for t in state.get("tickets") or []):
-        die("reopen заблокирован: незавершённые или неосвобождённые worktrees")
-    d = state.get("dir") or ""
-    if not d.endswith("--wip") and git_mv(d, d + "--wip"):
-        state["dir"] = d + "--wip"
-    state["finishedAt"] = None
-    drop_answer()
-    state["blind"] = None
-    state["blindRounds"] = 0
-    state.pop("landedWith", None)
-    for s in state.get("stages") or []:
-        if s.get("id") != "preflight":
-            for k in ("startedAt", "finishedAt", "note", "segments"):
-                s.pop(k, None)
-            s["status"] = "pending"
-    stage(state, "manifest").update(status="active", startedAt=now())
-    state["result"] = None
-    state["gates"] = {}
-    sync_run_record(state)
-    register_row(state, "в работе", None)
-    log(state, "reopen")
 
 
 def cmd_commits(state):
@@ -3959,7 +3562,7 @@ def main():
         elif cmd == "check-plan":
             previous_contract = state.get("planContractDigest")
             was_g3_accepted = state.get("gates", {}).get("G3", {}).get("ok") is True
-            problems = check_plan(state)
+            problems = check_plan(A, state)
             notes += ["! " + p for p in problems] or ["G3: трасса сходится"]
             current_contract = plan_contract_digest(run_dir(state)) if not problems else None
             set_gate(state, "G3", not problems, problems=len(problems))
@@ -4014,7 +3617,7 @@ def main():
         elif cmd == "finish":
             notes = cmd_finish(state, opt)
         elif cmd == "reopen":
-            cmd_reopen(state)
+            run_life.reopen_to(A, state)
         elif cmd == "commits":
             notes = cmd_commits(state)
         elif cmd not in ("", "sync"):

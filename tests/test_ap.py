@@ -74,7 +74,7 @@ class Run(unittest.TestCase):
         shutil.copy(SCHEDULER, os.path.join(self.a, "scheduler.py"))
         shutil.copy(CONTROLLER, os.path.join(self.a, "controller.py"))
         shutil.copy(TEST_EVIDENCE, os.path.join(self.a, "test_evidence.py"))
-        for name in ("run_core.py", "run_moves.py", "state_io.py", "process_containment.py", "gate_sign.py", "run_log.py", "dashboard_upgrade.py",
+        for name in ("run_core.py", "run_moves.py", "run_life.py", "state_io.py", "process_containment.py", "gate_sign.py", "run_log.py", "dashboard_upgrade.py",
                      "plan_items.py", "review_checks.py", "kinds.py", "land_check.py", "silence.py", "lessons.py"):
             shutil.copy(os.path.join(SKILL, "tools", name), os.path.join(self.a, name))
 
@@ -2883,7 +2883,7 @@ class Run(unittest.TestCase):
             f.write('{"ts": "1"}\n')
         module, folder = self.ap_module(), self.state()["dir"]
         with mock.patch("builtins.open", side_effect=PermissionError):
-            note = module.archive_attestations({"dir": folder})
+            note = module.run_life.archive_attestations(self.a, {"dir": folder})
         self.assertTrue(note.startswith("! "), note)
         self.assertEqual(read(self.shared_attestations()), '{"ts": "1"}\n')
 

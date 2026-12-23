@@ -39,7 +39,7 @@ class SchemaVersion(unittest.TestCase):
             state_io.ensure_schema_version({"schemaVersion": state_io.SCHEMA_VERSION + 1})
 
     def test_fresh_state_carries_the_version(self):
-        state = self.ap.fresh_state({"slug": "x"})
+        state = self.ap.run_life.fresh_state({"slug": "x"})
         self.assertEqual(state["schemaVersion"], state_io.SCHEMA_VERSION)
 
     def test_read_state_upgrades_an_old_snapshot_in_memory(self):
