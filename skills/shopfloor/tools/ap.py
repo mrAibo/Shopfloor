@@ -61,6 +61,7 @@
     python3 .autopilot/ap.py finish --result "…" --by-user "<цитата>"   # сдать с оговорками — только словами пользователя
     python3 .autopilot/ap.py reopen                     # второй бриф в сданном прогоне
     python3 .autopilot/ap.py commits                    # коммиты сданных тасков ещё в истории?
+    python3 .autopilot/ap.py status                     # состояние прогона одним JSON для другой программы (только чтение)
     python3 .autopilot/ap.py report-run [--share]       # свод журнала прогона (run-log.jsonl)
     python3 .autopilot/ap.py spend-orchestrator [--transcript PATH]   # расход главной сессии в run-log.jsonl (finish делает сам)
     python3 .autopilot/ap.py spend-subagents [--transcript PATH]      # расход субагентов из журналов Claude Code (finish делает сам)
@@ -98,7 +99,12 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # соседние модули инструментов
+import run_core  # noqa: E402
 import state_io  # noqa: E402
+from run_core import (  # noqa: E402
+    ORDER, ticket_files, manifest_table, manifest_rows, plan_contract_digest, plan_validation_digest, recount,
+    manifest_update, parse_ticket, dep_id, machine_path_hits, stage, segment_open, segment_close,
+    close_passed, audit)
 RUN_LOG_WARNING = None
 try:
     import run_log  # noqa: E402
@@ -124,7 +130,6 @@ README = os.path.join(A, "README.md")
 PIDF = os.path.join(A, "serve.pid")
 LOG = os.path.join(A, "serve.log")
 TOKEN_FILE = "serve.token"
-# Стенды разработки (docs/autopilot/scope-and-labs.md): bootstrap и upgrade-tools их в проект не ставят.
 # Карта кода graphify (по желанию): исполнитель спрашивает её до Read/Grep (prompts/executor.md); без неё — как раньше.
 GRAPHIFY_GRAPH = os.path.join("graphify-out", "graph.json")
 # Без .autopilot/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
@@ -150,7 +155,6 @@ REMOTE_SKILL = "https://raw.githubusercontent.com/%s/main/skills/shopfloor/SKILL
 STOP_DELAY = 12
 BEATS_KEPT = 2000
 LOG_KEPT = 300
-QUOTE_MAX = 240
 WAIT_KINDS = ("briefing", "spec", "plan", "accept", "action", "stop")
 # Что кнопка дашборда может закрыть через POST /.ap-act; список дублирует ACT_KINDS шаблона. Новое действие — запись здесь,
 # в шаблоне, в tests/test_dashboard_actions.py и в ADR 0015. У `action` и `stop` кнопок нет никогда.
@@ -163,9 +167,6 @@ AWAIT_DEFAULT, AWAIT_MAX = 300, 3500
 # Команды, которые значат «работа пошла дальше»: ожидание пользователя ими закрывается,
 # даже если `answered` забыли.
 MOVES_ON = {"stage", "ticket", "tickets", "check-plan", "coverage", "blind", "tests", "finish", "reopen"}
-ORDER = ["preflight", "manifest", "briefing", "spec", "plan", "build", "review", "final"]
-# Этап, чей результат лежит на диске, пройден — даже если его забыли отметить.
-ARTIFACT = {"manifest": "manifest.md", "spec": "spec.md", "plan": "tickets/*.md"}
 TICKET_STATUSES = {"start": "in-progress", "review": "review", "repair": "repair",
                    "done": "done", "fail": "failed", "retry": "in-progress", "reset": "pending",
                    "route": "pending"}
@@ -389,7 +390,7 @@ def refresh_g1(state, create=False):
     cur = (state.get("gates") or {}).get("G1")
     if (cur is None and not create) or (cur or {}).get("reason") == "plan-changed":
         return
-    rows = [r for r in manifest_table(state) or [] if not r["id"].startswith("D")]
+    rows = [r for r in manifest_table(run_dir(state)) or [] if not r["id"].startswith("D")]
     if not rows:
         return
     n = sum(1 for r in rows if r["status"] == "open")
@@ -418,23 +419,10 @@ def close_wait(state, source=None):
 
 
 def run_dir(state):
-    name = state.get("dir") or ""
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:--wip)?", name):
-        die("недопустимое имя папки прогона: %r" % name)
-    return os.path.join(A, name)
-
-
-def ticket_files(state, pattern):
-    """Файлы тасков прогона по шаблону имени — единственный glob по `tickets/`.
-    Путь экранирован: `[`, `]` и `*` в папке проекта не читаются как шаблон."""
-    return glob.glob(os.path.join(glob.escape(run_dir(state)), "tickets", pattern))
-
-
-def artifact_present(state, art):
-    """Файл-след этапа (`manifest.md`, `tickets/*.md`) лежит в папке прогона?"""
-    if art.startswith("tickets/"):
-        return bool(ticket_files(state, art[len("tickets/"):]))
-    return os.path.exists(os.path.join(run_dir(state), art))
+    try:
+        return run_core.run_dir(A, state.get("dir"))
+    except run_core.RunError as exc:
+        die(str(exc))
 
 
 def fresh_state(a):
@@ -470,201 +458,6 @@ def fresh_state(a):
 
 # ── манифест и таски ────────────────────────────────────────────────────────
 
-ROW_ID = re.compile(r"^[RGD]\d+[a-z]?$")
-PIPE = re.compile(r"(?<!\\)\|")          # «\|» внутри цитаты — не граница колонки
-
-
-def cells_of(line):
-    return PIPE.split(line.strip().strip("|"))
-STATUS_KEY = {"done": "done", "in-ticket": "inTicket", "in-spec": "inSpec",
-              "placeholder": "placeholder", "deferred": "deferred", "dropped": "dropped"}
-
-
-def plain(cell):
-    """Ячейка манифеста как текст для страницы: без разметки, «\\|» — обратно в «|»."""
-    t = re.sub(r"\*+|`", "", cell.replace("\\|", "|")).strip()
-    return t if len(t) <= QUOTE_MAX else t[:QUOTE_MAX - 1].rstrip() + "…"
-
-
-def manifest_table(state):
-    """Строки manifest.md: ID в первой колонке, цитата во второй, статус в третьей,
-    основание в четвёртой."""
-    try:
-        text = open(os.path.join(run_dir(state), "manifest.md"), encoding="utf-8").read()
-    except OSError:
-        return None
-    rows = []
-    for line in text.splitlines():
-        raw = cells_of(line)
-        cells = [c.strip().strip("`*") for c in raw]
-        if len(cells) >= 3 and ROW_ID.match(cells[0]):
-            rows.append({"id": cells[0], "text": plain(raw[1]) if len(raw) > 1 else "",
-                         "status": cells[2].split()[0].lower() if cells[2] else "open",
-                         "why": plain(raw[3]) if len(raw) > 3 else ""})
-    return rows
-
-
-def manifest_rows(state):
-    """[(id, status)] из таблицы manifest.md."""
-    rows = manifest_table(state)
-    return None if rows is None else [(r["id"], r["status"]) for r in rows]
-
-
-FIX_TICKET_FILE = re.compile(r"F\d+-.*\.md$")
-
-
-def plan_contract_digest(state):
-    """Bind G3 to requirement wording and the exact planned ticket files.
-
-    Ticket acceptance legitimately changes manifest progress columns, but
-    must not change requirement ID/text/rationale or silently remove/replace
-    a planned ticket. Include D constraints and ticket file names and bytes.
-    """
-    rows = manifest_table(state)
-    if not rows:
-        return None
-    contract = [[r["id"], r["text"], r["why"]] for r in rows]
-    tickets = []
-    for path in sorted(ticket_files(state, "*.md")):
-        if FIX_TICKET_FILE.match(os.path.basename(path)):
-            continue                      # fix-таски (F<n>-*.md) создаёт ревью ветки: контракт плана их не включает
-        try:
-            with open(path, "rb") as source:
-                digest = hashlib.sha256(source.read()).hexdigest()
-        except OSError:
-            return None
-        tickets.append([os.path.basename(path), digest])
-    payload = json.dumps([contract, tickets], ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def plan_validation_digest(state):
-    """G3 input snapshot: include manifest statuses, unlike the finish contract.
-
-    Status changes can affect whether an unassigned requirement needs a ticket.
-    Accepting completed tickets may change statuses later, so this checksum is
-    only a pre-dispatch check for the pending-ticket batch apply operation.
-    """
-    contract = plan_contract_digest(state)
-    rows = manifest_rows(state)
-    if contract is None or rows is None:
-        return None
-    payload = json.dumps([contract, rows], ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def recount(state):
-    table = manifest_table(state)
-    if table is None:
-        return
-    # Список для страницы — слова пользователя и что с ними стало. Основание нужно
-    # только там, где требование не сделано как написано.
-    state["reqList"] = [dict({"id": r["id"], "text": r["text"], "status": r["status"]},
-                             **({"why": r["why"]} if r["status"] in ("placeholder", "deferred", "dropped")
-                                and r["why"] not in ("", "—", "-") else {}))
-                        for r in table if not r["id"].startswith("D")]
-    rows = [(r["id"], r["status"]) for r in table]
-    rows = [(i, st) for i, st in rows if not i.startswith("D")]   # D## — ограничение, не требование
-    r = {"total": len(rows), "done": 0, "inTicket": 0, "inSpec": 0,
-         "placeholder": 0, "deferred": 0, "dropped": 0}
-    for _, st in rows:
-        if st in STATUS_KEY:
-            r[STATUS_KEY[st]] += 1
-    state["requirements"] = r
-
-
-def manifest_update(state, changes):
-    """Переписывает статус (третья колонка) и «Где» (пятая) у строк манифеста.
-    changes: {id: (статус, добавка к «Где»)}. Возвращает список изменённых id."""
-    path = os.path.join(run_dir(state), "manifest.md")
-    try:
-        lines = open(path, encoding="utf-8").read().split("\n")
-    except OSError:
-        return []
-    touched = []
-    for n, line in enumerate(lines):
-        if not line.lstrip().startswith("|"):
-            continue
-        cells = cells_of(line)
-        rid = cells[0].strip().strip("`*") if cells else ""
-        if rid not in changes or len(cells) < 3:
-            continue
-        status, where = changes[rid]
-        cells[2] = " %s " % status
-        if where and len(cells) >= 5:
-            cur = cells[4].strip()
-            cells[4] = " %s " % (where if cur in ("", "—", "-") else
-                                 cur if where in cur else "%s → %s" % (cur, where))
-        lines[n] = "|" + "|".join(cells) + "|"
-        touched.append(rid)
-    if touched:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
-    return touched
-
-
-FIELD = re.compile(r"^\*\*([^*:]+):?\*\*:?\s*(.*)$")
-
-
-def parse_ticket(path):
-    text = open(path, encoding="utf-8").read()
-    base = os.path.basename(path)
-    tid = re.match(r"(\w+?)[-_.]", base)
-    tid = tid.group(1) if tid else base[:2]
-    title = ""
-    f = {}
-    for line in text.splitlines():
-        s = line.strip()
-        if not title and s.startswith("# "):
-            title = re.sub(r"^#\s*\w+\s*[—–-]\s*", "", s).strip() or s[2:]
-        m = FIELD.match(s)
-        if m:
-            f[m.group(1).strip().lower()] = m.group(2).strip()
-
-    def ids(v):
-        return [x for x in re.findall(r"[A-Za-z]*\d+[a-z]?(?:\.\d+)?", v or "")]
-
-    def get(*names):
-        for n in names:
-            if n in f:
-                return f[n]
-        return ""
-    wave = re.search(r"\d+", get("волна", "wave"))
-    return {
-        "id": tid, "title": title,
-        "requirements": ids(get("требования", "requirements")),
-        "blockedBy": re.findall(r"[A-Za-z]*\d+[a-z]?", get("зависит от", "blocked by")),
-        "wave": int(wave.group()) if wave else None,
-        "zone": re.findall(r"`([^`]+)`", get("зона", "zone")),
-        "review": get("ревью", "review") or None,
-        "model": get("модель", "model") or None,
-        "repro": get("вид", "kind").strip().lower() == "воспроизведение",
-        "testsEdit": get("правка тестов", "tests edit") or None,
-    }
-
-
-def dep_id(ref, ids):
-    """Ссылка из «Зависит от» → id таска. `2`, `02`, `T2` — это таск 02; ссылка, которая
-    сама есть id таска (`F1`, `E34`), остаётся как есть; любая другая — тоже как есть,
-    и check-plan назовёт её несуществующей. Цифры из чужой ссылки не вынимаются никогда."""
-    if ref in ids:
-        return ref
-    m = re.match(r"^[Tt]?(\d+)$", ref)
-    return m.group(1).zfill(2) if m else ref
-
-
-# Те же шаблоны, что в tests/test_no_machine_data.py (не расширять сверх них).
-MACHINE_PATH_PATTERNS = [
-    re.compile(r"[A-Za-z]:\\Users\\(?!<|demo\\|user\\|example\\)[A-Za-z0-9_.-]+\\"),
-    re.compile(r"/(?:home|Users)/(?!<|demo/|user/|example/)[a-z0-9_.-]+/", re.I),
-]
-
-
-def machine_path_hits(text):
-    """Пути машины в тексте → [(номер строки, совпадение)]."""
-    return [(n, m.group(0)) for n, line in enumerate(text.splitlines(), 1)
-            for p in MACHINE_PATH_PATTERNS for m in p.finditer(line)]
-
 
 def check_machine_paths(state, files):
     for p in files + [os.path.join(run_dir(state), "spec.md")]:
@@ -680,7 +473,7 @@ def check_machine_paths(state, files):
 
 
 def publish_tickets(state):
-    files = sorted(ticket_files(state, "*.md"))
+    files = sorted(ticket_files(run_dir(state), "*.md"))
     if not files:
         return "в %s/tickets/ нет файлов" % state.get("dir")
     check_machine_paths(state, files)
@@ -723,171 +516,23 @@ def publish_tickets(state):
     for t in out:
         t["blockedBy"] = [dep_id(b, known) for b in t["blockedBy"]]
     state["tickets"] = out
-    rows = dict(manifest_rows(state) or [])
+    rows = dict(manifest_rows(run_dir(state)) or [])
     where = {}
     for t in out:
         for r in {x.split(".")[0] for x in t["requirements"]}:
             where.setdefault(r, []).append("T" + t["id"])
-    moved = manifest_update(state, {r: ("in-ticket", ", ".join(w)) for r, w in where.items()
+    moved = manifest_update(run_dir(state), {r: ("in-ticket", ", ".join(w)) for r, w in where.items()
                                     if rows.get(r) == "in-spec"})
     return "тасков опубликовано: %d%s" % (len(out), (" · в манифесте in-ticket: %d" % len(moved)) if moved else "")
 
 
 def check_plan(state):
-    """G3 механически: каждое живое требование — в таске, каждый таск — от требования,
-    у каждого таска зона и волна, в одной волне зоны не пересекаются."""
-    problems = []
-    rows = manifest_rows(state)
-    if not rows:
-        problems.append("манифест отсутствует или пуст")
+    """G3 механически: свежие таски с диска и правила плана (`run_core.plan_problems`)."""
     publish_tickets(state)
-    tickets = state.get("tickets") or []
-    if not tickets:
-        problems.append("план пуст: нет ни одного таска")
-    rows = rows or []
-    if len({t["id"] for t in tickets}) != len(tickets):
-        problems.append("повторяются номера тасков")
-    if len({rid for rid, _ in rows}) != len(rows):
-        problems.append("повторяются ID требований в манифесте")
-    named = {r for t in tickets for r in t["requirements"]}
-    base = {r.split(".")[0] for r in named}
-    for rid, st in rows:
-        if st not in STATUS_KEY and st != "open":  # a typo would hide the row from every gate count
-            problems.append("неизвестный статус «%s» у %s" % (st, rid))
-        if st in ("in-spec", "in-ticket", "placeholder", "done") and not rid.startswith("D") and rid not in base:
-            problems.append("требование %s (%s) не попало ни в один таск" % (rid, st))
-    known = {rid for rid, _ in rows}
-    ids = {t["id"] for t in tickets}
-    for t in tickets:
-        own = [r for r in t["requirements"] if r.split(".")[0][:1] in "RGD"]
-        if not t["requirements"]:
-            problems.append("таск %s ни к чему не привязан — работа, которую никто не заказывал" % t["id"])
-        for r in own:
-            if r.split(".")[0] not in known:
-                problems.append("таск %s ссылается на %s, которого нет в манифесте" % (t["id"], r))
-        if not t["zone"]:
-            problems.append("у таска %s нет зоны" % t["id"])
-        if t["wave"] is None or t["wave"] < 1:
-            problems.append("у таска %s нет допустимой волны" % t["id"])
-        for b in t["blockedBy"]:
-            if b not in ids:
-                problems.append("таск %s зависит от несуществующего %s" % (t["id"], b))
-    try:
-        import model_router as router
-    except ImportError:
-        router = None
-    for t in tickets if router else []:
-        if t["id"].startswith("F"):               # fix-таск ветки идёт сильным по фазе 6, оценки планировщика у него нет
-            continue
-        files = ticket_files(state, "%s-*.md" % t["id"])
-        if len(files) != 1:
-            continue
-        with open(files[0], encoding="utf-8") as stream:
-            for why in router.plan_problems(stream.read()):
-                problems.append("таск %s: %s" % (t["id"], why))
-    try:
-        import kinds
-    except ImportError:
-        kinds = None
-    if kinds:
-        problems += kinds.plan_problems(kinds.of_state(state), [t for t in tickets if not t["id"].startswith("F")],
-                                        len(rows))
-    wave_of = {t["id"]: t["wave"] for t in tickets}
-    for t in tickets:
-        need = 1 + max([wave_of.get(b) or 0 for b in t["blockedBy"]] or [0])
-        if t["wave"] is not None and t["wave"] < need:
-            problems.append("таск %s в волне %s, но его зависимости позволяют не раньше %d"
-                            % (t["id"], t["wave"], need))
-    for i, a in enumerate(tickets):
-        for b in tickets[i + 1:]:
-            if a["wave"] is None or a["wave"] != b["wave"]:
-                continue
-            for za in a["zone"]:
-                for zb in b["zone"]:
-                    x, y = za.rstrip("/") + "/", zb.rstrip("/") + "/"
-                    if x.startswith(y) or y.startswith(x):
-                        problems.append("таски %s и %s в одной волне пишут в %s"
-                                        % (a["id"], b["id"], za if len(za) >= len(zb) else zb))
-    return problems
+    return run_core.plan_problems(state, run_dir(state))
 
 
 # ── этапы ───────────────────────────────────────────────────────────────────
-
-def stage(state, sid):
-    for s in state.get("stages") or []:
-        if s.get("id") == sid:
-            return s
-    s = {"id": sid, "status": "pending"}
-    state.setdefault("stages", []).append(s)
-    return s
-
-
-def stage_segments(s):
-    """Отрезки работы этапа. Старый state.js без них: один отрезок из startedAt/finishedAt."""
-    if "segments" not in s:
-        s["segments"] = ([{"startedAt": s["startedAt"], "finishedAt": s.get("finishedAt")}]
-                         if s.get("startedAt") else [])
-    return s["segments"]
-
-
-def segment_open(s, t):
-    """Этап открыт (или возвращён): новый отрезок, если прежний уже закрыт."""
-    segs = stage_segments(s)
-    if not segs or segs[-1].get("finishedAt"):
-        segs.append({"startedAt": t, "finishedAt": None})
-
-
-def segment_close(s, t):
-    segs = stage_segments(s)
-    if not segs:
-        segs.append({"startedAt": t, "finishedAt": t})     # этап закрыт, не открывшись
-    elif not segs[-1].get("finishedAt"):
-        segs[-1]["finishedAt"] = t
-
-
-def close_passed(state):
-    """Инвариант: раньше открытого этапа не бывает другого открытого. Прошлый
-    закрывается временем открытия ближайшего следующего. Этап, который прогон
-    проскочил, не отметив, закрывается, если его файл лежит на диске.
-    skipped и failed — осознанные состояния, их не трогаем."""
-    rank = {v: i for i, v in enumerate(ORDER)}
-    stages = [s for s in state.get("stages") or [] if s.get("id") in rank]
-    live = [s for s in stages if s.get("status") == "active"]
-    closed = []
-    for s in live:
-        later = sorted(o["startedAt"] for o in live
-                       if rank[o["id"]] > rank[s["id"]] and o.get("startedAt"))
-        if later:
-            segment_close(s, later[0])
-            s["status"], s["finishedAt"] = "done", later[0]
-            closed.append("%s закрыт (%s)" % (s["id"], later[0][11:19]))
-    reached = [rank[s["id"]] for s in stages if s.get("status") in ("active", "done")]
-    if not reached:
-        return closed
-    edge = max(reached)
-    for s in stages:
-        art = ARTIFACT.get(s["id"])
-        if s.get("status") != "pending" or rank[s["id"]] >= edge or not art or not state.get("dir"):
-            continue
-        if artifact_present(state, art):
-            nxt = [o["startedAt"] for o in stages if rank[o["id"]] > rank[s["id"]] and o.get("startedAt")]
-            when = min(nxt) if nxt else state.get("updatedAt")
-            s["status"], s["startedAt"], s["finishedAt"] = "done", s.get("startedAt") or when, when
-            closed.append("%s отмечен пройденным по файлу %s" % (s["id"], art))
-    return closed
-
-
-def audit(state):
-    out = []
-    rank = {v: i for i, v in enumerate(ORDER)}
-    stages = state.get("stages") or []
-    live = [rank[s["id"]] for s in stages if s.get("status") == "active" and s.get("id") in rank]
-    if live:
-        for s in stages:
-            if s.get("status") == "pending" and rank.get(s.get("id"), 99) < max(live):
-                out.append("этап %s пропущен в учёте: был — `stage %s done`, не было — `stage %s skip "
-                           "--note причина`. Это бухгалтерия, не расследуй" % ((s["id"],) * 3))
-    return out
 
 
 # ── страница и сервер ───────────────────────────────────────────────────────
@@ -1916,7 +1561,7 @@ def close_requirements(state, tk, opt, t):
     ph = set(re.findall(r"[RGD]\d+[a-z]?", str(opt.get("placeholder") or "")))
     ph |= set(tk.get("placeholders") or [])
     tk["placeholders"] = sorted(ph)
-    rows = dict(manifest_rows(state) or [])
+    rows = dict(manifest_rows(run_dir(state)) or [])
     tickets = state.get("tickets") or []
     changes = {}
     for r in {x.split(".")[0] for x in tk.get("requirements", [])}:
@@ -1926,12 +1571,12 @@ def close_requirements(state, tk, opt, t):
         if all(x is tk or x.get("status") == "done" for x in holders):
             changes[r] = ("placeholder" if r in ph else "done",
                           (opt.get("commit")[:7] if isinstance(opt.get("commit"), str) else None))
-    manifest_update(state, changes)
+    manifest_update(run_dir(state), changes)
 
 
 def reconcile_requirements(state):
     """Требование не может быть done, когда хотя бы один его таск снова открыт."""
-    rows = dict(manifest_rows(state) or [])
+    rows = dict(manifest_rows(run_dir(state)) or [])
     groups = {}
     for ticket in state.get("tickets") or []:
         for req in ticket.get("requirements", []):
@@ -1942,7 +1587,7 @@ def reconcile_requirements(state):
                 t.get("status") != "done" for t in holders):
             changes[req] = ("in-ticket", "")
     if changes:
-        manifest_update(state, changes)
+        manifest_update(run_dir(state), changes)
 
 
 def verified_commit(rev):
@@ -2220,7 +1865,7 @@ def opus_propose(state):
         mark = (tk.get("model") or "").strip()
         if re.match(r"opus\b", mark, re.I):
             why.append("пометка в файле таска: «%s»" % mark)
-        files = ticket_files(state, "%s-*.md" % tk["id"])
+        files = ticket_files(run_dir(state), "%s-*.md" % tk["id"])
         text = ""
         if len(files) == 1:
             try:
@@ -2421,9 +2066,9 @@ def cmd_plan_models(state, opt):
         die("plan-models: --apply требует --capabilities из проверенного хоста")
     if apply and (state.get("gates", {}).get("G3", {}).get("ok") is not True
                   or not state.get("planContractDigest")
-                  or state["planContractDigest"] != plan_contract_digest(state)
+                  or state["planContractDigest"] != plan_contract_digest(run_dir(state))
                   or not state.get("planValidationDigest")
-                  or state["planValidationDigest"] != plan_validation_digest(state)):
+                  or state["planValidationDigest"] != plan_validation_digest(run_dir(state))):
         die("plan-models: --apply требует актуальный успешный ap.py check-plan (G3)")
     policy_arg = opt.get("policy")
     policy_path = None
@@ -2455,7 +2100,7 @@ def cmd_plan_models(state, opt):
         plans = []
         for tk in state["tickets"]:
             tid = tk["id"]
-            candidates = ticket_files(state, "%s-*.md" % tid)
+            candidates = ticket_files(run_dir(state), "%s-*.md" % tid)
             if len(candidates) != 1:
                 die("plan-models: tickets отличаются от опубликованного плана: %s" % tid)
             with open(candidates[0], "rb") as stream:
@@ -2632,7 +2277,7 @@ def cmd_accept_edit(state, ids, opt):
         die("таска %s нет — сначала `ap.py tickets`" % ids[0])
     if tk.get("status") != "done":
         die("таск %s не сдан: accept-edit только для done" % ids[0])
-    files = ticket_files(state, "%s-*.md" % ids[0])
+    files = ticket_files(run_dir(state), "%s-*.md" % ids[0])
     if len(files) != 1:
         die("файл таска %s не найден или не один" % ids[0])
     with open(files[0], "rb") as stream:
@@ -2899,7 +2544,7 @@ def cmd_ticket(state, pos, opt):
                 if model not in (None, repair.get("model")) or effort not in (None, repair.get("effort")):
                     die("route: таск %s идёт на агента ремонта (%s/%s)" %
                         (i, repair.get("model"), repair.get("effort")))
-                if len(ticket_files(state, "%s-*.md" % i)) != 1:
+                if len(ticket_files(run_dir(state), "%s-*.md" % i)) != 1:
                     die("route: не удалось однозначно найти файл таска %s" % i)
                 tk["routing"] = dict({k: repair[k] for k in (
                     "agentType", "agentFile", "model", "effort", "effortEnforced",
@@ -2934,7 +2579,7 @@ def cmd_ticket(state, pos, opt):
                 spec = importlib.util.spec_from_file_location("model_router", module_path)
                 router = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(router)
-                candidates = ticket_files(state, "%s-*.md" % i)
+                candidates = ticket_files(run_dir(state), "%s-*.md" % i)
                 if len(candidates) != 1:
                     die("route: не удалось однозначно найти файл таска %s" % i)
                 source = open(candidates[0], encoding="utf-8").read()
@@ -3038,7 +2683,7 @@ def full_check_command(state):
 def targeted_check_command(state, ticket_id):
     """Команда из строки «Целевая проверка: `…`» в файле таска (`tickets/NN-*.md`; префиксы `*`, `-`, `>`, `**…**`
     допустимы); нет файла или строки — None. `land` гоняет её вместо полной, полная идёт перед ревью и в finish."""
-    for path in sorted(ticket_files(state, "%s-*.md" % ticket_id)):
+    for path in sorted(ticket_files(run_dir(state), "%s-*.md" % ticket_id)):
         try:
             with open(path, encoding="utf-8-sig") as f:
                 text = f.read()
@@ -3980,7 +3625,7 @@ def plan_items_by_ticket(state):
     import plan_items
     out = {}
     for tk in state.get("tickets") or []:
-        files = ticket_files(state, "%s-*.md" % tk["id"])
+        files = ticket_files(run_dir(state), "%s-*.md" % tk["id"])
         if len(files) != 1:
             continue
         with open(files[0], encoding="utf-8") as stream:
@@ -4231,7 +3876,7 @@ def landing_problems(state):
     test = state.get("tests") or {}
     if test.get("passed", 0) < 1 or test.get("failed") != 0:
         refuse.append("нет успешного полного прогона тестов")
-    open_rows = [rid for rid, st in manifest_rows(state) or []
+    open_rows = [rid for rid, st in manifest_rows(run_dir(state)) or []
                  if not rid.startswith("D") and st in ("open", "in-spec", "in-ticket")]
     if open_rows:
         refuse.append("требования не закрыты: " + ", ".join(open_rows))
@@ -4397,7 +4042,7 @@ def cmd_finish(state, opt, gated=None):
     hard = []                                         # неотменяемое: --by-user его не снимает
     saved_contract = state.get("planContractDigest")
     if (not isinstance(saved_contract, str)
-            or saved_contract != plan_contract_digest(state)):
+            or saved_contract != plan_contract_digest(run_dir(state))):
         hard.append("требования изменились после G3 или нет отпечатка старого прогона; "
                     "повтори check-plan и при необходимости G2/G4")
     else:
@@ -5186,7 +4831,7 @@ def main():
             was_g3_accepted = state.get("gates", {}).get("G3", {}).get("ok") is True
             problems = check_plan(state)
             notes += ["! " + p for p in problems] or ["G3: трасса сходится"]
-            current_contract = plan_contract_digest(state) if not problems else None
+            current_contract = plan_contract_digest(run_dir(state)) if not problems else None
             set_gate(state, "G3", not problems, problems=len(problems))
             if ((previous_contract is not None or was_g3_accepted)
                     and previous_contract != current_contract):
@@ -5198,7 +4843,7 @@ def main():
                 state["blind"] = None
             if not problems:
                 state["planContractDigest"] = current_contract
-                state["planValidationDigest"] = plan_validation_digest(state)
+                state["planValidationDigest"] = plan_validation_digest(run_dir(state))
             else:
                 state.pop("planContractDigest", None)
                 state.pop("planValidationDigest", None)
@@ -5245,8 +4890,8 @@ def main():
         elif cmd not in ("", "sync"):
             die("неизвестная команда %s — список в начале ap.py" % cmd)
     reconcile_requirements(state)
-    recount(state)
-    notes = close_passed(state) + notes
+    recount(state, run_dir(state))
+    notes = close_passed(state, run_dir(state)) + notes
     refresh_audit(state)
     save(state)
     snap = write_snapshot(state)
@@ -5475,6 +5120,18 @@ def cmd_await(opt):
         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
 
 
+def cmd_status(argv):
+    """`status` — `run_core.status` одним JSON; отказ — тоже JSON (`error`) и код 1."""
+    try:
+        if argv:
+            raise run_core.RunError("status: лишние аргументы")
+        out = run_core.status(A)
+    except run_core.RunError as exc:
+        out = {"api": run_core.API_VERSION, "error": str(exc)}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 1 if "error" in out else 0
+
+
 def cmd_report_run(argv):
     """Свод журнала: читает только run-log.jsonl, без блокировки и без state.js."""
     if run_log is None:
@@ -5502,6 +5159,8 @@ if __name__ == "__main__":
         main()
     elif sys.argv[1:2] == ["report-run"]:
         sys.exit(cmd_report_run(sys.argv[2:]))
+    elif sys.argv[1:2] == ["status"] and "--help" not in sys.argv:
+        sys.exit(cmd_status(sys.argv[2:]))                        # без state.lock: только чтение
     elif sys.argv[1:2] == ["await"] and "--help" not in sys.argv:
         sys.exit(cmd_await(parse_args(sys.argv[2:])[1]))          # без state.lock: ждёт долго и state.js не пишет
     elif sys.argv[1:2] in (["bootstrap"], ["doctor"]) and "--help" not in sys.argv:
