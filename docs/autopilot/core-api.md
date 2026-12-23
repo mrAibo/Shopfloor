@@ -57,10 +57,39 @@ A refusal is `RunError` with `code`:
 | `bad-request`, `too-large` | no `kind`, `since` or text; the text is too long |
 | `busy` | the lock is taken or the disk refused: try again |
 
+## Moving stages and tickets
+
+`run_moves.py` lies next to `run_core.py`. One call is one whole action: lock, checks, write.
+
+```python
+import run_moves
+run_moves.move_stage(base, "build")                          # start | done | skip | fail, note="why" for the last two
+run_moves.move_ticket(base, ["03"], "start")                 # start | review | repair | done | fail | retry | reset
+run_moves.move_ticket(base, ["03"], "done", tests="34/0", commit="<sha>")
+```
+
+`move_ticket` also takes `note`, `cause`, `by_user`, `placeholder` and `escalate`, as the options of `ap.py ticket`.
+It returns a list of warnings. The rules are the same functions that `ap.py ticket` and `ap.py stage` call: dependencies,
+a real commit in `HEAD`, green tests, blockers, signatures of a strict run. A failed ticket comes back only with
+`by_user`: put there the words the user really said, not a text of your program.
+
+A refusal is `RunError` with a message for a person, and nothing is written. `code` is set when the program can act:
+
+| `code` | Meaning |
+|---|---|
+| `no-run` | there is no `state.js` in this folder |
+| `busy` | the lock is taken or the disk refused: try again |
+| `needs-check` | before review a full test run is due: call `ap.py stage review`, it runs the tests |
+| `attestation` | a strict run has no proof of the model that did the ticket |
+
+The spend and history numbers of the dashboard are not recounted here; the next `ap.py` command does it.
+
 ## Where the line is
 
-`run_core.py` holds the rules (manifest, tickets, stages, plan checks) and the writing of a run (lock, `state.js`, feed, waits, page). It does not print, exit or know its own
+`run_core.py` holds the rules (manifest, tickets, stages, plan checks) and the writing of a run (lock, `state.js`, feed, waits, page).
+`run_moves.py` holds the moves of stages and tickets; unlike the core it asks git and checks signatures. Both do not print, exit or know their own
 folder, so one process can serve several projects (`tests/test_run_core.py` keeps this). `ap.py` holds the commands.
 
-**Not here yet:** starting a run and moving stages and tickets. These go through `ap.py <command>`, whose output
-is text for the agent. The rest of `run_core.py` is not a contract: only `status`, `answer` and `RunError` are.
+**Not here yet:** starting and finishing a run, publishing and checking the plan, `land`, `route`, worktrees. These go through `ap.py <command>`, whose output
+is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage` and `move_ticket`; the rest of both
+modules may change.

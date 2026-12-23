@@ -664,6 +664,27 @@ def put_answer(base, kind, since, answer, at):
             os.unlink(tmp)
 
 
+@contextlib.contextmanager
+def change(base, timeout=10):
+    """Одно изменение прогона: блокировка, свежий state в теле `with`, запись. Исключение в теле — ничего не записано."""
+    if not os.path.exists(os.path.join(base, "state.js")):
+        raise RunError("прогона нет", "no-run")       # до блокировки: в чужой папке файла не оставляем
+    try:
+        with locked(base, timeout):
+            state = read(base)
+            state["updatedAt"] = now()
+            beat(state)
+            close_wait(base, state)                   # работа пошла дальше — ожидание кончилось
+            yield state
+            recount(state, run_dir(base, state.get("dir")))
+            close_passed(state, run_dir(base, state.get("dir")))
+            save(base, state)
+            with contextlib.suppress(OSError):        # запись уже есть: сбой снимка — не отказ
+                write_snapshot(base, state)
+    except OSError as exc:
+        raise RunError("не записано: %s" % exc, "busy") from exc
+
+
 def answer(base, kind, since, text=None, timeout=10):
     """Ответ пользователя с кнопки (дашборд, IDE) закрывает ожидание; `kind` и `since` — из `status()["waiting"]`.
     Отказ — RunError с `code`: bad-request | forbidden | too-large | no-wait | other-kind | stale | busy.

@@ -268,7 +268,7 @@ class StageSegments(unittest.TestCase):
 
     def stage(self, action, at):
         self.state["updatedAt"] = at
-        with mock.patch.object(self.m, "now", lambda: at):
+        with mock.patch.object(self.m.run_moves, "now", lambda: at):
             self.m.cmd_stage(self.state, ["spec"] + ([action] if action else []), {})
         return next(s for s in self.state["stages"] if s["id"] == "spec")
 
