@@ -25,8 +25,8 @@ def alive(pid):
     try:                                   # a zombie still answers kill(0)
         with open("/proc/%d/stat" % pid) as stat:
             return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return True
+    except OSError:                        # reaped between kill(0) and the read; /proc itself exists (skipUnless)
+        return False
 
 
 class RunContainedTests(unittest.TestCase):

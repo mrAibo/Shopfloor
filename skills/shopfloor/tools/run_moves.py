@@ -15,7 +15,8 @@ import subprocess
 import state_io
 from run_core import (
     ORDER, RunError, change, dep_id, log, machine_path_hits, manifest_rows, manifest_update, now, parse_ticket,
-    redact_secrets, refresh_g1, run_dir, segment_close, segment_open, stage, ticket_files)
+    plan_contract_digest, plan_problems, plan_validation_digest, redact_secrets, refresh_g1, run_dir, segment_close,
+    segment_open, set_gate, stage, ticket_files)
 
 TICKET_STATUSES = {"start": "in-progress", "review": "review", "repair": "repair",
                    "done": "done", "fail": "failed", "retry": "in-progress", "reset": "pending",
@@ -465,6 +466,41 @@ def publish_tickets(base, state):
     return "тасков опубликовано: %d%s" % (len(out), (" · в манифесте in-ticket: %d" % len(moved)) if moved else "")
 
 
+def check_plan(base, state):
+    """G3 механически: свежие таски с диска и правила плана (`plan_problems`)."""
+    publish_tickets(base, state)
+    return plan_problems(state, run_dir(base, state.get("dir")))
+
+
+def publish_to(base, state):
+    """`ap.py tickets`: таски с диска — в state, событие — в ленту. → строка итога."""
+    line = publish_tickets(base, state)
+    log(base, state, "tickets", n=len(state.get("tickets") or []))
+    return line
+
+
+def check_plan_to(base, state):
+    """`ap.py check-plan`: G3 и отпечатки плана. → список проблем, пустой — план сходится."""
+    previous = state.get("planContractDigest")
+    accepted = state.get("gates", {}).get("G3", {}).get("ok") is True
+    problems, run = check_plan(base, state), run_dir(base, state.get("dir"))
+    current = plan_contract_digest(run) if not problems else None
+    set_gate(base, state, "G3", not problems, problems=len(problems))
+    if (previous is not None or accepted) and previous != current:
+        # Replacing a verified plan also invalidates earlier spec,
+        # coverage and blind acceptance, not only the G3 snapshot.
+        # Legacy 2.3-dev runs with G3 true but no contract requalify.
+        for gate in ("G1", "G2", "G4"):
+            set_gate(base, state, gate, False, reason="plan-changed")
+        state["blind"] = None
+    if problems:
+        state.pop("planContractDigest", None)
+        state.pop("planValidationDigest", None)
+    else:
+        state["planContractDigest"], state["planValidationDigest"] = current, plan_validation_digest(run)
+    return problems
+
+
 def accept_edit(base, state, ids, note):
     """Запомнить текущий отпечаток сданного таска как осознанную правку."""
     if not isinstance(note, str) or not note.strip():
@@ -732,3 +768,21 @@ def move_ticket(base, ids, act, timeout=10, **fields):
         notes = ticket_to(base, state, [ids] if isinstance(ids, str) else list(ids), act, **fields)
         reconcile_requirements(base, state)
     return notes
+
+
+def publish_plan(base, timeout=10):
+    """`ap.py tickets` для другой программы: файлы `tickets/*.md` прогона → таски. → строка итога."""
+    base = os.path.abspath(base)
+    with change(base, timeout) as state:
+        line = publish_to(base, state)
+        reconcile_requirements(base, state)
+    return line
+
+
+def verify_plan(base, timeout=10):
+    """`ap.py check-plan` для другой программы. → список проблем, пустой — G3 пройден; итог записан в обоих случаях."""
+    base = os.path.abspath(base)
+    with change(base, timeout) as state:
+        problems = check_plan_to(base, state)
+        reconcile_requirements(base, state)
+    return problems

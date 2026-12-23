@@ -15,10 +15,10 @@ import subprocess
 
 import state_io
 from run_core import (
-    ORDER, RunError, change, drop_answer, locked, log, manifest_rows, now, plan_contract_digest, plan_problems, read,
+    ORDER, RunError, change, drop_answer, locked, log, manifest_rows, now, plan_contract_digest, read,
     redact_secrets, refresh_g1, run_dir, save, segment_close, settle, stage)
 from run_moves import (
-    SECRET_IN_QUOTE, _gs, blocker_ledger, gate_signed, publish_tickets, reconcile_requirements, verified_commit)
+    SECRET_IN_QUOTE, _gs, blocker_ledger, check_plan, gate_signed, reconcile_requirements, verified_commit)
 
 BLIND_ROUNDS = 2        # слепая приёмка: проверка и одна перепроверка после таска F2
 _VER = re.compile(r"^\s*version:\s*[\"']?(\d+(?:\.\d+)*)", re.M)
@@ -203,12 +203,6 @@ def sync_run_record(base, state):
     """finish/reopen of a signed run update its record; no record (old or moved run) means nothing to do."""
     if state.get("gateMark") is not None and os.path.exists(_gs().record_path(os.path.dirname(base))):
         write_run_record(base, state)
-
-
-def check_plan(base, state):
-    """G3 механически: свежие таски с диска и правила плана (`plan_problems`)."""
-    publish_tickets(base, state)
-    return plan_problems(state, run_dir(base, state.get("dir")))
 
 
 def landing_problems(base, state):

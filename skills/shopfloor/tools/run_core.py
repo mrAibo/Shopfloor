@@ -675,20 +675,46 @@ def settle(base, state):
 
 
 @contextlib.contextmanager
-def change(base, timeout=10):
-    """Одно изменение прогона: блокировка, свежий state в теле `with`, запись. Исключение в теле — ничего не записано."""
+def opened(base, timeout=10):
+    """Одно изменение прогона: блокировка, свежий (state, lock) в теле `with`, запись. Исключение в теле — ничего не записано."""
     if not os.path.exists(os.path.join(base, "state.js")):
         raise RunError("прогона нет", "no-run")       # до блокировки: в чужой папке файла не оставляем
     try:
-        with locked(base, timeout):
+        with locked(base, timeout) as lock:
             state = read(base)
             state["updatedAt"] = now()
             beat(state)
             close_wait(base, state)                   # работа пошла дальше — ожидание кончилось
-            yield state
+            yield state, lock
             settle(base, state)
     except OSError as exc:
         raise RunError("не записано: %s" % exc, "busy") from exc
+
+
+@contextlib.contextmanager
+def change(base, timeout=10):
+    """`opened` без долгой работы посреди: в теле `with` только state."""
+    with opened(base, timeout) as (state, _):
+        yield state
+
+
+def unlocked(base, state, lock, work):
+    """Долгая проверка без state.lock: сохранить state, отпустить, `work()`, взять снова, перечитать state на месте.
+    Прежние ссылки на таски устарели, условия могли измениться: вызывающий ищет таск и проверяет всё заново."""
+    save(base, state)
+    lock.release()
+    try:
+        result = work()
+    finally:
+        lock.acquire(120)
+    fresh = read(base)
+    if not fresh or fresh.get("dir") != state.get("dir"):
+        raise RunError("прогон сменился, пока шла проверка — повтори команду")
+    state.clear()
+    state.update(fresh)
+    state["updatedAt"] = now()
+    beat(state)
+    return result
 
 
 def answer(base, kind, since, text=None, timeout=10):

@@ -13,6 +13,7 @@ from unittest import mock
 TOOLS = Path(__file__).resolve().parents[1] / "skills" / "shopfloor" / "tools"
 sys.path[:0] = [str(TOOLS), str(Path(__file__).resolve().parent)]
 import run_core  # noqa: E402
+import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import state_io  # noqa: E402
@@ -32,7 +33,8 @@ def project(root, status="open", **state):
 
 class Core(unittest.TestCase):
     def test_core_neither_prints_nor_exits_nor_knows_its_folder(self):
-        for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set()), ("run_life.py", set())):    # два последних зовут git
+        for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set()), ("run_life.py", set()),
+                            ("run_land.py", set())):                         # все, кроме run_core, зовут git
             tree = ast.parse((TOOLS / name).read_text(encoding="utf-8"))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
             self.assertFalse(names & ({"print", "sys", "input", "__file__", "ap"} | extra), name)
@@ -171,8 +173,8 @@ class Moves(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "state.lock")))
 
 
-class Life(unittest.TestCase):
-    """Начало, сдача и второй бриф: `run_life` и команды `ap.py` дают один и тот же прогон."""
+class Harness(unittest.TestCase):
+    """Проект с настоящим `ap.py` и сравнение двух прогонов."""
 
     def harness(self):
         h = test_ap.Run("test_skip_needs_a_reason")
@@ -194,10 +196,16 @@ class Life(unittest.TestCase):
         for row in state["stages"]:
             for key in ("startedAt", "finishedAt", "segments"):
                 row[key] = bool(row.get(key))
+        for gate in state["gates"].values():
+            gate.pop("at", None)
         keep = ("slug dir title mode depth kind skillDir skillVersion strictRouting gateSigned startedAt finishedAt stages result "
                 "landedWith requirements gates blind tests").split()
         return ({k: state.get(k) for k in keep}, [x["k"] for x in state["log"]],
                 (Path(base) / "README.md").read_text(encoding="utf-8"))
+
+
+class Life(Harness):
+    """Начало, сдача и второй бриф: `run_life` и команды `ap.py` дают один и тот же прогон."""
 
     def test_start_by_command_and_by_core(self):
         cli, core = self.harness(), self.harness()
@@ -244,6 +252,93 @@ class Life(unittest.TestCase):
         self.assertEqual((Path(h.a) / "state.js").read_bytes(), before)
         run_life.finish_run(h.a, "итог", "сдавай как есть")
         self.assertEqual(state_io.read_state_file(os.path.join(h.a, "state.js"))["landedWith"]["byUser"], "сдавай как есть")
+
+
+class PlanAndLand(Harness):
+    """План и посадка: `publish_plan`, `verify_plan`, `land_ticket` и команды `ap.py` дают один и тот же прогон."""
+
+    CHECK = "import sys\nprint('Ran 3 tests in 0.1s\\n\\nOK', file=sys.stderr)\n"
+    RED = "import sys\nprint('FAIL: test_x (m.C)\\nRan 3 tests in 0.1s\\n\\nFAILED (failures=1)', file=sys.stderr)\nsys.exit(1)\n"
+
+    def project(self):
+        h = self.harness()
+        h.plan()
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        self.check(h, self.CHECK)
+        for key, value in (("user.name", "t"), ("user.email", "t@t")):
+            h.git("config", key, value)
+        h.git("add", "-A")
+        h.git("commit", "-qm", "plan")
+        return h
+
+    def check(self, h, text):
+        (Path(h.a) / "chk.py").write_text(text, encoding="utf-8")
+
+    def code(self, h, text="x = 1\n"):
+        path = Path(h.root) / "src" / "core" / "a.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def tickets(self, h):
+        keep = ("id", "status", "tests", "requirements", "blockedBy", "zone")
+        return [{k: t.get(k) for k in keep} for t in h.state()["tickets"]]
+
+    def test_plan_and_land_by_command_and_by_core(self):
+        cli, core = self.project(), self.project()
+        for args in (["tickets"], ["check-plan"], ["ticket", "01", "start"]):
+            code, out = cli.ap(*args)
+            self.assertEqual(code, 0, out)
+        run_moves.publish_plan(core.a)
+        self.assertEqual(run_moves.verify_plan(core.a), [])
+        run_moves.move_ticket(core.a, "01", "start")
+        self.code(cli)
+        self.code(core)
+        code, out = cli.ap("ticket", "01", "land", "--message", "T01: каркас")
+        self.assertEqual(code, 0, out)
+        notes = run_land.land_ticket(core.a, "01", "T01: каркас")
+        self.assertIn("таск 01 посажен", notes[0])
+        self.assertEqual(self.tickets(core), self.tickets(cli))
+        self.assertEqual(self.shape(core.a), self.shape(cli.a))
+        self.assertEqual(core.manifest().replace(core.state()["tickets"][0]["commit"], "SHA"),
+                         cli.manifest().replace(cli.state()["tickets"][0]["commit"], "SHA"))
+        for h in (cli, core):
+            self.assertEqual(h.git("log", "-1", "--format=%s", "--name-only").stdout.split(), ["T01:", "каркас", "src/core/a.py"])
+            self.assertIn("Autopilot-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
+
+    def test_a_bad_plan_is_recorded_and_a_red_land_commits_nothing(self):
+        h = self.project()
+        h.write("tickets/03-x.md", test_ap.ticket("03", "Ничей", "", "—", [], 1))
+        run_moves.publish_plan(h.a)
+        self.assertTrue(run_moves.verify_plan(h.a))
+        self.assertFalse(h.state()["gates"]["G3"]["ok"])                   # отказ плана записан, как у команды
+        run_moves.move_ticket(h.a, "01", "start")
+        head = h.git("rev-parse", "HEAD").stdout
+        self.code(h)
+        self.check(h, self.RED)
+        red = self.refused(run_land.land_ticket, h.a, "01", "T01: x")
+        self.assertEqual(red.code, "refused")
+        self.assertIn("FAIL: test_x (m.C)", str(red))
+        self.assertIn("test_x", h.state()["tickets"][0]["lastCheck"])
+        (Path(h.root) / "чужой.txt").write_text("x", encoding="utf-8")
+        self.assertIn("вне зоны", str(self.refused(run_land.land_ticket, h.a, "01", "T01: x")))
+        self.refused(run_land.land_ticket, h.a, "01", "T01: x", force=True)
+        self.assertEqual((h.git("rev-parse", "HEAD").stdout, h.state()["tickets"][0]["status"]), (head, "in-progress"))
+
+    def test_the_lock_is_free_during_the_check_and_a_late_commit_is_named(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        run_moves.move_ticket(h.a, "01", "start")
+        self.code(h)
+
+        def check(*_):
+            run_moves.move_ticket(h.a, "02", "fail", note="пока шла проверка")      # блокировка свободна
+            return 0, "Ran 3 tests in 0.1s\n\nOK"
+        with mock.patch.object(run_land, "run_shell", check), \
+                mock.patch.object(run_land, "ticket_to", side_effect=run_core.RunError("нет", "attestation")):
+            late = self.refused(run_land.land_ticket, h.a, "01", "T01: x")
+        self.assertEqual(late.code, "committed")
+        self.assertIn(h.git("rev-parse", "--short", "HEAD").stdout.strip(), str(late))
+        self.assertEqual([t["status"] for t in h.state()["tickets"]], ["in-progress", "failed"])
 
 
 class StatusCommand(unittest.TestCase):
