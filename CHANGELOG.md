@@ -8,6 +8,7 @@ npx skills update shopfloor -g
 
 ## Unreleased
 
+- **IDE, wave 0:** `ide/probe.py` checks on a throwaway repository what the future IDE assumes about Claude Code, Codex and DeepSeek Harness, and writes the results to `docs/ide/probe.md`. Without its execute flag it only prints the plan of paid runs and measures `run_core.status`; no model is called. The skill does not depend on `ide/`.
 - **Failed tickets:** a `failed` ticket comes back only by `ticket NN reset --by-user "<quote>"`; `start`, `retry`, `repair`, `review`, `done` and `land` now refuse it. Before, `retry` and `done` revived it without the user's words.
 - **`state.lock` during long checks:** `land`, `redproof`, `baseline`, the full check of `stage review` and `finish`, and `worktree NN verify` release the lock while tests run (`unlocked` in `ap.py`), so other commands and dashboard buttons keep working. After the check the state is read again and the conditions are checked again; `land` refuses when the ticket's files changed meanwhile.
 - **Test counts:** `land` understands jest, vitest, mocha, `node --test` and `go test -v`; `expected failures=N` of unittest is no longer counted as failures.
