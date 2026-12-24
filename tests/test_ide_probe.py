@@ -78,9 +78,17 @@ def result(subtype="success", total=0.01, models=None):
          modelUsage=models or {})
 
 
+def started(task="bg", kind="local_agent"):
+    emit(type="system", subtype="task_started", task_id=task, task_type=kind)
+
+
+def updated(task="bg"):
+    emit(type="system", subtype="task_updated", task_id=task, patch={"status": "completed"})
+
+
 def background():
     """Как настоящий claude: при живой фоновой задаче приходит промежуточный result, следом уведомление."""
-    emit(type="system", subtype="task_started", task_id="bg")
+    started()
     result(models={"claude-haiku-x": {"costUSD": 0.01}})
     time.sleep(0.5)
     emit(type="system", subtype="task_notification", task_id="bg", status="completed")
@@ -150,9 +158,17 @@ def limit():
     for tool, data in PLAN.get("requests", []):
         reply = ask(tool, data)
         log(request=data, behavior=reply["behavior"], message=reply.get("message", ""))
-    background()
+    if bad == "updated":                                  # задача закрыта только через task_updated
+        started()
+        updated()
+    elif bad == "shell":                                  # фоновая оболочка, которая не кончится
+        started("sh", "local_bash")
+    elif bad == "budget":                                 # предел расхода, а субагент ещё числится живым
+        started()
+    else:
+        background()
     models = {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.26}}
-    if bad == "unseen":
+    if bad in ("unseen", "updated", "shell"):
         result("success", 0.51, models)
     elif bad == "unclear":
         result("success", 0.11, models)
@@ -190,8 +206,11 @@ def exchange(n, text):
         emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"]})
         return result("error_during_execution")
     if n == 4:
-        emit(type="system", subtype="task_started", task_id="bg")
-        emit(type="system", subtype="task_notification", task_id="bg", status="completed")
+        started()
+        if bad == "updated":
+            updated()
+        else:
+            emit(type="system", subtype="task_notification", task_id="bg", status="completed")
     result()
 
 
@@ -440,6 +459,18 @@ class Probe(unittest.TestCase):
             "python -c \"import json; print(json.dumps({'a': 1, 'b': 2}))\"", "py -3 -c 'print(1)'",
             "cat > notes.md <<'EOF'\n# $HOME `x` {a,b}\nEOF", "cat <<EOF >> notes.md\ntext\nEOF\n",
             "cat ../skill/.claude/skills/shopfloor-probe/phases/short/4-plan.md")])
+
+    def test_background_tasks_as_the_protocol_reports_them(self):
+        for plan, letter, verdict, reason in (
+                (dict(zh="updated"), "ж", probe.FAIL, "субагенты не учтены"),     # итог дождались и разобрали
+                (dict(zh="shell"), "ж", probe.FAIL, "субагенты не учтены"),
+                (dict(zh="budget"), "ж", probe.OK, "остановлена по пределу"),
+                (dict(g="updated"), "г", probe.OK, "фоновый субагент да")):
+            with self.subTest(plan), mock.patch.multiple(probe, CLI_TIMEOUT=5, TURN_TIMEOUT=5):
+                self.scenario(**plan)
+                rows = self.run_probe("--execute", "--only", letter)[1]
+                self.assertEqual(rows[letter][0], verdict, rows[letter])
+                self.assertIn(reason, rows[letter][1])
 
     def test_a_failed_stop_keeps_the_other_parts_of_g(self):
         self.scenario(g="early-end")

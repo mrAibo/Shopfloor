@@ -353,7 +353,7 @@ class Session:
                 cmd += [flag, str(value)]
         self.ctx, self.repo, self.answer = ctx, str(repo), answer or (lambda data: pick(data, 0))
         self.init, self.eof, self.asked, self.requests, self.tools = None, False, [], [], []
-        self.pending, self.results = set(), 0                 # незавершённые фоновые задачи; полученные result
+        self.pending, self.ended, self.results = set(), {}, 0     # субагенты: живые и чем кончились; число result
         self.lines, self.errors = queue.Queue(), []
         ctx.sessions.append(self)
         self.child = Child(cmd, repo, ctx.env)
@@ -421,9 +421,14 @@ class Session:
         if kind == "system" and event.get("subtype") == "init":
             self.init = event
         elif kind == "system" and event.get("subtype") == "task_started":
-            self.pending.add(event.get("task_id"))
-        elif kind == "system" and event.get("subtype") == "task_notification":
-            self.pending.discard(event.get("task_id"))
+            if event.get("task_type") in ("local_agent", "local_workflow"):     # фоновая оболочка может не кончиться
+                self.pending.add(event.get("task_id"))
+        elif kind == "system" and event.get("subtype") in ("task_notification", "task_updated"):
+            status = (event if event["subtype"] == "task_notification" else event.get("patch") or {}).get("status")
+            if event["subtype"] == "task_notification" or status in ("completed", "failed", "stopped", "killed"):
+                if event.get("task_id") in self.pending:
+                    self.pending.discard(event.get("task_id"))
+                    self.ended[event.get("task_id")] = status
         elif kind == "result":
             self.results += 1
         elif kind == "assistant":
@@ -883,14 +888,9 @@ def check_g(ctx):
 
         session.say("Запусти инструментом Agent фонового субагента (run_in_background), пусть ответит словом "
                     "«готово». Не жди его.")
-        started = []
-
-        def notified(event):
-            if event.get("type") == "system" and event.get("subtype") == "task_started":
-                started.append(event.get("task_id"))
-            return (event.get("subtype") == "task_notification" and event.get("status") == "completed"
-                    and event.get("task_id") in started)
-        session.until(notified, TURN_TIMEOUT, "уведомление о фоновом субагенте")
+        known = set(session.ended)
+        session.until(lambda e: any(v == "completed" for k, v in session.ended.items() if k not in known),
+                      TURN_TIMEOUT, "конец фонового субагента")
         part("фоновый субагент", True)
         session.close()
 
