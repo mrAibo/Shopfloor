@@ -80,6 +80,7 @@ Immediately after `init`, before Phase 1 asks anything.
 | committed | `ticket 02 done --tests 34/0 --commit <sha>` (+ `--placeholder R05` for a stubbed row) — closes the manifest rows whose tickets are all done |
 | failed for good | `ticket 02 fail --note "что блокирует"` |
 | a deferred finding | `add concerns "файл:строка — что не так"` |
+| a deferred finding is fixed, or the branch review dropped it | `remove concerns "файл:строка"` — the text or a part that fits exactly one |
 | a stub, an assumption, an empty variable | `add debt.placeholders "…"` · `add debt.assumptions "…"` · `add debt.emptyEnv NAME` |
 | an `A##` that reached the code | `add additions "что — ради R01"` |
 | a finding for the final report | `add report "…"` |

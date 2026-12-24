@@ -554,6 +554,8 @@ def mirror_run_log(base, state, event, kw, extra):
     put = lambda row, **f: run_log.append(base, row, run=state.get("dir"), **f)
     if event == "stage":
         put("phase", id=kw.get("id"), act=kw.get("act"))
+    elif event == "finish":
+        put("phase", id="final", act="done")
     elif event == "ticket":
         if kw.get("act") in ("start", "done", "retry", "fail", "repair", "review"):
             for i in kw.get("ids") or []:
@@ -570,7 +572,7 @@ def mirror_run_log(base, state, event, kw, extra):
     elif event == "worktree" and kw.get("act") == "verify":
         put("tests", passed=kw.get("tests"), failed=0, seconds=extra.get("seconds"), source="host")
     elif event == "escalate":
-        put("ticket", id=kw.get("id"), act="escalate", cause="tests")
+        put("ticket", id=kw.get("id"), act="escalate", cause="tests", model=kw.get("to"))
     elif event == "ticket-reset":
         put("reset", what="ticket", id=kw.get("id"), reason=kw.get("reason"))
     elif event == "ask":

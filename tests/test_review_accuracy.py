@@ -128,6 +128,12 @@ class Cli(unittest.TestCase):
         self.assertIn("третье", out)
         self.assertNotIn("не пункт", out)
 
+    def test_fix_ticket_is_not_a_plan_item(self):
+        self.write("tickets/F1-fix.md", TICKET)
+        self.ap("tickets")
+        self.assertNotIn("F1.1", self.ap("plan-fact", "list")[1])
+        self.assertIn("план: 0 из 3", self.ap("plan-fact", "record", "--verdict", "T01.1 | частично | src/a.py:3")[1])
+
     def test_plan_fact_record_writes_state_and_concerns(self):
         code, out = self.ap("plan-fact", "record", "--verdict", "T01.1 | сделано | src/a.py:3",
                             "--verdict", "T01.2 | частично | src/b.py", "--verdict", "T01.3 | сделано | ")

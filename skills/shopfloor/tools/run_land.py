@@ -301,7 +301,7 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
                        % (i, sha, i, tests_arg, sha, exc), "committed") from exc
     if repro:
         return "таск %s посажен: коммит %s (красный тест, полная проверка не гонялась), файлов %d" % (i, sha, len(files)), notes
-    ahead = " · цель ушла на %d коммит." % report["ahead"] if report["ahead"] else ""
+    ahead = " · коммитов после плана: %d" % report["ahead"] if report["ahead"] else ""
     return "таск %s посажен: коммит %s, тестов %d/0, файлов %d%s" % (i, sha, passed, len(files), ahead), notes
 
 
