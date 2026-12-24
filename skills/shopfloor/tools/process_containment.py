@@ -195,8 +195,13 @@ def run_contained(cmd, *, timeout, env=None, cwd=None, text=None, on_line=None, 
     lines = None if on_line is None else queue.SimpleQueue()
     out, err = [], []
 
-    def flush():
-        while lines is not None and not lines.empty():
+    def due():
+        return (stop is not None and stop.is_set()) or (deadline is not None and time.monotonic() >= deadline)
+
+    def flush(enough=lambda: False):          # только уже пришедшее: при непрерывном выводе очередь не пустеет
+        for _ in range(0 if lines is None else lines.qsize()):
+            if enough():
+                return
             on_line(lines.get().rstrip("\n"))
 
     with OwnedJob() as job:
@@ -213,7 +218,7 @@ def run_contained(cmd, *, timeout, env=None, cwd=None, text=None, on_line=None, 
             if text is not None:
                 threading.Thread(target=_feed, args=(proc.stdin, text), daemon=True).start()
             while proc.poll() is None:
-                flush()
+                flush(due)
                 if stop is not None and stop.is_set():
                     raise Stopped("остановлено")
                 if deadline is not None and time.monotonic() >= deadline:

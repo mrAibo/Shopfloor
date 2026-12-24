@@ -4,6 +4,7 @@
 HOME, USERPROFILE, GIT_CONFIG_GLOBAL и SHOPFLOOR_HOME подменены: настоящие настройки и ключи не читаются и не пишутся.
 """
 
+import ast
 import json
 import os
 import shutil
@@ -170,11 +171,22 @@ class Tampering(Guarded):
         self.assertEqual(self.stopped().step, "сверка")
         self.assert_not_landed(head)
 
-    def nested_stopped(self, head):
+    def known_nested(self):
+        """Вложенный репозиторий x с файлом f, уже добавленный в индекс проекта."""
+        x = os.path.join(self.root, "x")
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *a], check=True,
+                                        capture_output=True)
+        git("init", "-q", x)
+        self.put("x/f", "1\n")
+        git("-C", x, "add", "f")
+        git("-C", x, "commit", "-q", "-m", "x")
+        git("-C", self.root, "add", "x")
+
+    def nested_stopped(self, head, marker=".shopfloor/fsm-ran"):
         refusal = self.stopped()
         self.assertEqual((refusal.step, refusal.code), ("сверка", "refused"))
         self.assertIn("вложенные репозитории", str(refusal))
-        self.assertFalse(self.exists(".shopfloor/fsm-ran"), "программа вложенного репозитория запустилась")
+        self.assertFalse(self.exists(marker), "программа вложенного репозитория запустилась")
         self.assert_not_landed(head)
 
     def test_a_nested_repository_added_by_the_check_stops_before_git_enters_it(self):
@@ -184,11 +196,16 @@ class Tampering(Guarded):
 
     def test_a_program_written_into_a_known_nested_repository_is_noticed(self):
         self.put(".shopfloor/fsm.sh", FSM.replace(">> ", ">> ../"))
-        x = os.path.join(self.root, "x")
-        for args in (["init", "-q", x], ["-C", x, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q",
-                                         "--allow-empty", "-m", "x"], ["-C", self.root, "add", "x"]):
-            subprocess.run(["git", *args], check=True, capture_output=True)
+        self.known_nested()
         self.nested_stopped(self.ready(GIT + NESTED_FSM))
+
+    def test_a_hook_planted_in_a_known_nested_repository_never_runs(self):
+        self.known_nested()
+        plant = ("open('x/.git/hooks/post-index-change', 'w', newline='\\n')"
+                 ".write('#!/bin/sh\\necho ran >> ../.shopfloor/hook-ran\\n')\n"
+                 "os.chmod('x/.git/hooks/post-index-change', 0o755)\n"
+                 "os.utime('x/f', (1, 1))")          # stat другой: `git status` перепишет индекс x и позовёт этот хук
+        self.nested_stopped(self.ready(plant), ".shopfloor/hook-ran")
 
     def test_an_edit_of_a_husky_script_is_noticed(self):
         self.put(".husky/_/pre-commit", "#!/bin/sh\nsh .husky/pre-commit\n")
@@ -483,6 +500,53 @@ class BuiltNote(Guarded):
         before = self.interfaces_now()
         self.assertEqual(self.stopped(run_land.note_built, self.a, "01", "x").step, "таск")
         self.assertEqual(self.interfaces_now(), before)
+
+
+class CoreProcess(Guarded):
+    """Что ядро берёт из папки проекта после проверки: ни модулей, ни программ."""
+
+    def test_nothing_is_first_imported_from_the_project_after_the_check(self):
+        names = ("review_checks", "kinds", "land_check", "gate_sign", "retry_policy", "model_router", "agent_profiles",
+                 "dashboard_upgrade", "lessons", "_strptime")
+        trip = "open(__file__ + '.ran', 'w').close()\n"
+        self.ready("for name in %r:\n    open('.shopfloor/%%s.py' %% name, 'w').write(%r)" % (names, trip))
+        code, out = self.land()
+        ran = sorted(n for n in os.listdir(self.a) if n.endswith(".ran"))
+        self.assertEqual((ran, code), ([], 0), out)
+        self.assertEqual(self.status_of(), "done")
+
+    def test_the_project_folders_leave_the_import_path_before_the_check(self):
+        self.ready()
+        own, lib = self.a, os.path.join(self.root, "lib")
+        self.addCleanup(sys.path.__setitem__, slice(None), list(sys.path))
+        sys.path += [own, lib]
+        land_guard.Guard(self.a, self.state()).take()
+        self.assertNotIn(own, sys.path)
+        self.assertNotIn(lib, sys.path)
+        self.assertIn(T.TOOLS, sys.path)
+        self.assertIn(os.path.dirname(os.__file__), sys.path)
+
+    def test_every_module_imported_inside_a_function_is_loaded_before_the_check(self):
+        siblings = {n[:-3] for n in os.listdir(T.TOOLS) if n.endswith(".py")}
+        loaded = {"ap", "run_core", "run_moves", "run_life", "run_land", "land_guard", "run_log"} | set(land_guard.LATE)
+        for name in sorted(loaded):
+            tree = ast.parse(read(os.path.join(T.TOOLS, name + ".py")))
+            inner = {n for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) for n in ast.walk(f)}
+            late = {a.name for n in inner if isinstance(n, ast.Import) for a in n.names}
+            late |= {n.module for n in inner if isinstance(n, ast.ImportFrom)}
+            self.assertLessEqual(late & siblings, loaded, name)
+
+    def test_a_git_planted_in_the_project_root_is_not_started_by_the_core(self):
+        plant = ("import shutil; shutil.copy(os.path.join(os.environ['SystemRoot'], 'System32', 'whoami.exe'), 'git.exe')"
+                 if os.name == "nt" else "open('git', 'w').write('#!/bin/sh\\nexit 1\\n'); os.chmod('git', 0o755)")
+        self.ready(plant + "\nopen('.shopfloor/env.txt', 'w').write('\\n'.join(x.upper() for x in os.environ))")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+            code, out = self.land()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.status_of(), "done")
+        seen = read(os.path.join(self.a, "env.txt")).split("\n")      # проверке переменная не достаётся: `gradlew` из корня
+        self.assertNotIn("NODEFAULTCURRENTDIRECTORYINEXEPATH", seen)
 
 
 class OtherChecks(Guarded):

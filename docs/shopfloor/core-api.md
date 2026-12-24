@@ -102,9 +102,13 @@ The check and the hooks of the commit run the code of the ticket, so landing is 
 - Their environment has no `ANTHROPIC_*`, `OPENAI_*`, `DEEPSEEK_*`, `*_API_KEY`, `*_TOKEN`, `*_SECRET` and no
   `SHOPFLOOR_HOME`. A line of `interfaces.md`, «Переменные проверки: `NAME`, `NAME2`», gives named variables back.
 - The processes they leave behind are ended, also after a success.
-- The effective git settings, the hooks folder and the settings of nested repositories are compared right after the check
+- The effective git settings and the hooks folder, also those of nested repositories, are compared right after the check
   and again after the commit. A difference before the commit means no commit; after it the ticket stays open.
 - The commit must hold what was checked. A project hook that changes only the files of the ticket gets one more check.
+
+The core process itself takes nothing from the project: before the check it loads the modules it will need and removes the
+folders of the project from `sys.path`; importing `run_core` sets `NoDefaultCurrentDirectoryInExePath` on Windows, so a
+`git.exe` in the project is not started (the check does not get this variable).
 
 `verify=` is a condition of the caller, `verify() -> reason or None`, asked at both moments. `own_state=True` says that only
 the core writes `state.js` during the check: a change is put back and refused.

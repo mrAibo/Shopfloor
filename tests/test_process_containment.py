@@ -140,6 +140,22 @@ class Pipes(unittest.TestCase):
         done = process_containment.run_contained([sys.executable, "-c", code, str(go)], timeout=20, on_line=on_line)
         self.assertEqual((seen, done.stdout.split()), (["first", "second"], ["first", "second"]))
 
+    def test_timeout_and_stop_work_while_output_never_pauses(self):
+        chatter = [sys.executable, "-c", "import time\nfor _ in range(300):\n    print('x', flush=True); time.sleep(0.01)\n"]
+        slow = lambda line: time.sleep(0.05)                   # читатель отстаёт: очередь не пустеет
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process_containment.run_contained(chatter, timeout=1, on_line=slow)
+        self.assertLess(time.monotonic() - started, 6)
+        stop = threading.Event()
+        timer = threading.Timer(1, stop.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with self.assertRaises(process_containment.Stopped):
+            process_containment.run_contained(chatter, timeout=60, stop=stop, on_line=slow)
+        self.assertLess(time.monotonic() - started, 6)
+
     def test_stop_kills_the_tree_and_raises(self):
         stop = threading.Event()
         started = time.monotonic()

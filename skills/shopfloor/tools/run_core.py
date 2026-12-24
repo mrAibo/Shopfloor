@@ -24,6 +24,11 @@ except Exception:                                     # журнал не обя
 
 API_VERSION = 1
 WIN = os.name == "nt"
+# Windows ищет программу сначала в текущей папке, а это проект с кодом таска: git.exe оттуда процесс ядра не берёт
+NOCWD = "NoDefaultCurrentDirectoryInExePath"
+NOCWD_ADDED = WIN and NOCWD not in os.environ
+if NOCWD_ADDED:
+    os.environ[NOCWD] = "1"
 BEGIN, END = "/*STATE-BEGIN*/", "/*STATE-END*/"
 BEATS_KEPT = 2000
 LOG_KEPT = 300

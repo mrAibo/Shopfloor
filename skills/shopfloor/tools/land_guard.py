@@ -6,15 +6,18 @@
 `rev-parse` — они чужих программ не запускают. В снимке лежат только отпечатки.
 """
 
+import contextlib
 import hashlib
+import importlib
 import json
 import os
 import re
 import subprocess
+from sys import path as import_path          # только он: ядро не выходит и не читает аргументы (tests/test_run_core.py)
 
 import brand
 import state_io
-from run_core import redact_secrets
+from run_core import NOCWD, NOCWD_ADDED, redact_secrets
 
 KEY_PREFIXES = ("ANTHROPIC_", "OPENAI_", "DEEPSEEK_")
 KEY_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET")
@@ -26,6 +29,9 @@ HOOK_NAMES = ("applypatch-msg pre-applypatch post-applypatch pre-commit pre-merg
               "post-update reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate "
               "fsmonitor-watchman p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit post-index-change").split()
 SKIPPED = ("__pycache__", "node_modules")               # пишутся самим запуском: их сверка давала бы ложный отказ
+# всё, что инструменты импортируют по ходу команды: после проверки из папки проекта впервые не берётся ничего
+LATE = ("agent_profiles dashboard_upgrade doc_check gate_sign kinds land_check lessons migrate model_router plan_items "
+        "repo_doctor retry_policy review_checks scheduler silence test_evidence worktrees").split()
 
 
 def interfaces_text(base, state):
@@ -44,6 +50,8 @@ def clean_env(allowed=()):
     env, removed = {}, []
     for name, value in os.environ.items():
         up = name.upper()
+        if NOCWD_ADDED and up == NOCWD.upper():
+            continue                        # поставило само ядро: проверке не достаётся, `gradlew` из корня находится
         if up in HOMES or (up not in keep and (up.startswith(KEY_PREFIXES) or up.endswith(KEY_SUFFIXES))):
             removed.append(name)
         else:
@@ -179,8 +187,8 @@ def changes(project, before):
 
 
 def nested(project):
-    """{путь: отпечаток настроек} вложенных репозиториев из индекса: `git status` заходит в каждый и запускает его
-    core.fsmonitor, а сверка настроек проекта их не видит. Сбой git — OSError."""
+    """{путь: отпечаток настроек и хуков} вложенных репозиториев из индекса: `git status` заходит в каждый и запускает
+    его core.fsmonitor и хуки, а сверка самого проекта их не видит. Сбой git — OSError."""
     top = _git(project, "rev-parse", "--show-toplevel").decode("utf-8", "replace").strip()
     found, queue, seen = {}, [top], set()
     while queue:
@@ -193,11 +201,21 @@ def nested(project):
             if real not in seen and os.path.exists(os.path.join(sub, ".git")):
                 seen.add(real)
                 queue.append(sub)
-                found[os.path.relpath(sub, top).replace("\\", "/")] = _sha(json.dumps(_config(sub)[0], sort_keys=True).encode())
+                found[os.path.relpath(sub, top).replace("\\", "/")] = _sha(json.dumps(snapshot(sub), sort_keys=True).encode())
     return found
 
 
 # ── одна посадка или проверка ───────────────────────────────────────────────
+
+def _seal(project):
+    """До проверки: нужные потом модули загружены, папки проекта убраны из sys.path — туда пишет код таска."""
+    for name in LATE:
+        with contextlib.suppress(Exception):        # нет копии модуля — откажет команда, которой он нужен
+            importlib.import_module(name)
+    project, stdlib = os.path.realpath(project), os.path.dirname(os.path.realpath(os.__file__))
+    real = lambda entry: os.path.realpath(entry or ".")
+    import_path[:] = [p for p in import_path if not _inside(real(p), project) or _inside(real(p), stdlib)]
+
 
 def _bytes(path):
     try:
@@ -219,6 +237,7 @@ class Guard:
 
     def take(self):
         """Перед проверкой. Снимок git — один на всю посадку, запись ядра в state.js — свежая. Сбой git — OSError."""
+        _seal(self.project)
         if self.before is None:
             self.before, self.repos = snapshot(self.project), nested(self.project)
         if self.state_file:
