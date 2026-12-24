@@ -2379,7 +2379,7 @@ def stop_server_of(folder):
 
 
 def cmd_migrate(opt):
-    """`migrate [--project .]` из папки навыка: `.autopilot/` → `.shopfloor/` одной командой (migrate.py, docs/adr/0037)."""
+    """`ap.py migrate [--project .]` из папки навыка: `.autopilot/` → `.shopfloor/` одной командой (migrate.py, docs/adr/0037)."""
     import migrate
     if brand.NAME == brand.OLD_NAME or not os.path.isfile(os.path.join(os.path.dirname(A), "SKILL.md")):
         die('migrate запускается из папки навыка: python3 "<skillDir>/tools/ap.py" migrate --project .')
