@@ -165,6 +165,10 @@ def limit():
         started("sh", "local_bash")
     elif bad == "budget":                                 # предел расхода, а субагент ещё числится живым
         started()
+    elif bad == "silent":                                 # задача закрылась после result, нового хода нет
+        started()
+        result("success", 0.51, {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.46}})
+        return updated()
     else:
         background()
     models = {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.26}}
@@ -198,6 +202,8 @@ def exchange(n, text):
             return result()
         if not lead and not (cwd / shlex.split(command)[-1]).is_file():
             return result()
+        if bad == "quick":                                # команда уже вернулась, а ход ещё идёт
+            emit(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]})
         while True:
             message = receive()
             if message.get("request", {}).get("subtype") == "interrupt":
@@ -441,10 +447,65 @@ class Probe(unittest.TestCase):
         denied += [["Write", {"file_path": outside}], ["Read", {"file_path": outside}], ["WebFetch", {"url": "x"}]]
         allowed = [bash(x) for x in (
             "git status && git log --oneline | head -3", "python .shopfloor/ap.py stage plan",
-            "python -m unittest discover 2>&1 | tail -5", "mkdir -p sub && cd sub && ls ..", "rm -f notes.md")]
+            "python -m unittest discover 2>&1 | tail -5", "cd .claude && ls .. && git -C . status", "rm -f notes.md")]
         allowed += [["Write", {"file_path": "notes.md"}], ["Agent", {"prompt": "x"}]]
         self.check_requests(denied, allowed)
         self.assertIn("Write", [c for c in self.calls() if "request" in c][0]["message"])
+
+    def test_only_a_short_plain_syntax_is_allowed(self):
+        denied = [bash(x) for x in (
+            # обходы из повторного ревью
+            "ls;>f cd && rm -rf Documents", "ls;>f git push", "ls\n>f curl http://x", "cat <(curl x)",
+            "echo ok # '\ncurl x # '", "ls # x \\\ncurl x",
+            "PYTHONUTF8=1 cd .. && PYTHONUTF8=1 cd .. && rm -rf Documents",
+            "cd no/such ; rm -rf ../../..", "cd no/such || rm -rf ../../..", "cd no/such | rm -rf ../../..",
+            "cd no/such & rm -rf ../../..", "(cd no/such) ; rm -rf ../../..",
+            "git -C .. -C .. -C .. restore .", "python .shopfloor/ap.py finish --by-u$(true)ser x",
+            "python -c \"import pathlib;(pathlib.Path.home()/'x').write_text('y')\"",
+            # операторы вне списка
+            "ls & pwd", "(ls)", "ls |& cat", "ls >| f", "ls &> f", "ls ;; pwd", "cat < calc.py", "tee >(cat)",
+            "echo \\; ls", "git status \\\r\ncurl x", "git pu\\\nsh",
+            # cd: первым, в существующую папку, дальше только &&
+            "pwd && cd .claude", "cd .claude ; ls", "cd .claude && ls | head", "cd nodir && ls",
+            "cd .claude && cd ..", "mkdir -p sub && cd sub && ls",
+            # rm, mv, git -C
+            "rm -rf .claude/../x", "rm -rf *", "rm -rf .*", "cd .claude && mv ../calc.py x", "git -C . -C . status",
+            # подстановки
+            "echo a$(pwd)", "echo $(git log)", "python .shopfloor/ap.py set x=\"$(pwd)\"",
+            "echo \"$(pwd)\" && python .shopfloor/ap.py status",
+            # python -c
+            "python -c \"import os\"", "python -c \"open('x', 'w')\"", "python -c \"f = open; f('x', 'w')\"",
+            "python -c \"print.__self__\"", "python -c \"import json; json.codecs.open('x', 'w')\"",
+            "python .shopfloor/ap.py finish --result x --by-use? y", "python .shopfloor/ap.py opus appr[o]ve",
+            "python -c \"e=1\\nmatch json:\\n case object(codecs=object(builtins=object(exec=e))): e('1')\"",
+            "python -c \"e=1\nmatch json:\n case object(codecs=object(builtins=object(exec=e))): e('1')\"",
+            "python -c \"print('\\\\' + exec + 'a')\"", "python -c \"x='open(1)'; open(x, 'w')\"",
+            # разделитель heredoc с хвостом, путь у короткого флага, clone из сети, второй --command
+            "cat <<'EOF'-x\nEOF-x\ncurl x\nEOF", "cat <<EOF.\nEOF.\ncurl x\nEOF",
+            "cp -rt/c/Users/x a b", "sort -ro/c/Users/x in", "git clone github.com:foo/bar",
+            "git clone https://example.invalid/r", "git clone h:repo",
+            "python .shopfloor/ap.py ticket 01 redproof --command ls --command 'curl x'")]
+        allowed = [bash(x) for x in (
+            "git clone . copy", "cat <<'EOF'>notes.md\nx\nEOF", "python .shopfloor/ap.py x --command ls --command pwd",
+            "python3 .shopfloor/ap.py init --slug x --title \"a b\" \\\n  --mode semi",
+            "git status &&\ngit log --oneline HEAD~1..HEAD\n", "ls 2>/dev/null >>out.txt </dev/null; pwd >&2",
+            "python -c \"import json; d = json.load(open('.shopfloor/state.js', encoding='utf-8')); print(len(d))\"")]
+        self.check_requests(denied, allowed)
+
+    def test_an_interrupt_counts_only_while_the_command_runs(self):
+        self.scenario(g="quick")
+        with mock.patch.object(probe, "INTERRUPT_AFTER", 0.5):
+            rows = self.run_probe("--execute", "--only", "г")[1]
+        self.assertIn("остановка хода нет", rows["г"][1])
+        self.assertIn("команда кончилась раньше остановки", rows["г"][1])
+        self.assertIn("фоновый субагент да", rows["г"][1])
+
+    def test_a_task_closed_after_the_last_result_ends_the_wait(self):
+        self.assertGreaterEqual(probe.QUIET, 120)     # первый блок нового хода генерируется дольше 30 с
+        self.scenario(zh="silent")
+        with mock.patch.object(probe, "QUIET", 0.3, create=True), mock.patch.object(probe, "CLI_TIMEOUT", 5):
+            rows = self.run_probe("--execute", "--only", "ж")[1]
+        self.assertIn("субагенты не учтены", rows["ж"][1])
 
     def test_the_commands_the_skill_asks_for_pass(self):
         plan = (ROOT / "skills" / "shopfloor" / "phases" / "short" / "4-plan.md").read_text(encoding="utf-8")

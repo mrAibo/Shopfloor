@@ -13,7 +13,6 @@ import os
 import platform
 import queue
 import re
-import shlex
 import shutil
 import stat
 import statistics
@@ -46,6 +45,8 @@ RUN_TIMEOUT = 40 * 60
 TURN_TIMEOUT = 300
 CLI_TIMEOUT = 600
 POLL = 0.5
+QUIET = 120                       # сек. тишины после result, чья фоновая задача закрылась позже него;
+                                  # меньше нельзя: первый блок нового хода после субагента генерируется и дольше 30 с
 MESSAGES = 15
 
 LIVE = set()                      # запущенные деревья процессов: по Ctrl+C гасятся все
@@ -142,24 +143,32 @@ def json_line(line):
 
 
 # ── права сессий ────────────────────────────────────────────────────────────
-# shortcut: проверяется только командная строка; скрипт из временной папки и `python -c` мимо грубого списка могут всё.
+# Разрешён только короткий понятный синтаксис: что не узнано, отклоняется.
+# shortcut: проверяется только командная строка; скрипт, запущенный из временной папки, может всё.
 # Для настоящей защиты нужна песочница — это волна 1а (R23).
 
-SHELL_OK = frozenset("ls cat sed head tail grep wc echo printf pwd cd mkdir touch cp mv rm sleep test [ true false date "
+SHELL_OK = frozenset("ls cat sed head tail grep wc echo printf pwd mkdir touch cp mv rm sleep test [ true false date "
                      "which sort uniq diff dirname basename cygpath tr mktemp find git".split())
 GIT_OK = frozenset("init status log diff show add commit rev-parse branch checkout switch mv rm restore ls-files clone "
                    "worktree config cat-file merge-base rev-list check-ignore symbolic-ref hash-object".split())
 PY_MODULES = ("unittest", "pytest", "compileall", "py_compile")
-ENV_OK = ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE")
 FILE_TOOLS = ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS")
 SUB = "‡"                         # на этом месте стояла подстановка $(…) или `…`
 USER_ONLY = r"install-user|--by-user|\bopus\b.*\bapprove\b"      # это говорит только пользователь
 SED_PRINT = r"((\d+|\$|/[^/\n]*/)(,(\+?\d+|\$|/[^/\n]*/))?p(;\s*|$))+"
-CODE_OUT = (r"\b(subprocess|shutil|socket|urllib|http|ctypes|importlib|__import__|eval|exec|system|popen|spawn\w*|"
-            r"remove|unlink|rmtree|rmdir|rename|environ|getenv|expanduser)\b")
-PATH_WORD = r"""(?:"[^"$`\\\n]*"|'[^'\n]*'|[\w./:-]+)"""
-HEREDOC = re.compile(r"""\s*cat(?P<a>(?:[ \t]*>>?[ \t]*%s)?)[ \t]*<<(?P<dash>-?)[ \t]*(?P<q>['"]?)(?P<end>\w+)(?P=q)"""
-                     r"""(?P<b>(?:[ \t]*>>?[ \t]*%s)?)[ \t]*\r?\n""" % (PATH_WORD, PATH_WORD))
+PY_NAMES = frozenset("import json load loads dumps print open read splitlines split strip join get keys values items len "
+                     "sorted sum min max int str list dict set encoding for in if else x d i k v".split())   # для `python -c`
+CODE_STRING = r"""'([^'\r\n]*)'|"([^"\r\n]*)\""""
+# подстановка — только эти чтения; с `ap.py` в команде — только две строки самого навыка
+SUBSTITUTION = (r"\$\((?:git rev-parse(?: (?:--[\w-]+|HEAD))*(?: 2>/dev/null)?(?: \|\| pwd(?: -P)?)?|pwd(?: -P)?)\)")
+AP_SUBSTITUTIONS = {"$(git rev-parse --short HEAD)", "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"}
+QUOTED = r"""'[^']*'|"(?:[^"\\$`]|\\.|""" + SUBSTITUTION + r"""|\$(?![\w{(\[@*?#!$-]))*\""""
+TOKEN = re.compile(r"""[ \t]*(?:(?P<op>&&|\|\||[;|]|\r?\n)"""
+                   r"""|(?P<redirect>[12]?>&[12]|<[ \t]*/dev/null(?![\w./-])|[12]?>>?)"""
+                   r"""|(?P<word>(?:%s|%s|[\w./:=,@%%+*?!^\[\]~#-])+))""" % (QUOTED, SUBSTITUTION))
+PART = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|(%s)|(.)""" % SUBSTITUTION, re.S)
+HEREDOC = re.compile(r"""(\s*cat\b[^\n<'"]*(?:'[^'\n]*'|"[^"\n$`\\]*")?[^\n<'"]*)<<(['"]?)(\w+)\2(?=[ \t;&|>]|\r?\n)([^\n<'"]*)\n"""
+                     r"""((?:(?!\3\r?$)[^\n]*\n)*)\3\s*""", re.M)       # `cat … <<'EOF'`, тело, EOF и больше ничего
 HARMLESS = ("Agent", "Task", "TodoWrite", "Skill", "ToolSearch", "TaskOutput", "TaskStop", "TaskCreate", "TaskUpdate",
             "TaskList", "TaskGet", "SendMessage", "BashOutput", "KillBash", "KillShell", "EnterPlanMode", "ExitPlanMode")
 
@@ -179,143 +188,147 @@ def inside(root, cwd, word):
     return full == top or full.startswith(top + os.sep)
 
 
-def link_refusal(root, cwd, words):
-    """Одно звено составной команды → причина отказа или None."""
-    while words and re.match(r"\w+=", words[0]):
-        if words[0].split("=")[0] not in ENV_OK:
-            return "присваивание переменной"
-        words = words[1:]
-    if not words:
-        return None
+def code_refused(root, cwd, code):
+    """`python -c`: без `\\`, вне строк только имена из списка, `open` — с одной строкой-путём, строки внутри папки."""
+    bare = re.sub(CODE_STRING, "''", code)
+    return ("\\" in code or "__" in code or not bare.isascii()
+            or not PY_NAMES.issuperset(re.findall(r"[A-Za-z_]\w*", bare))
+            or len(re.findall(r"\bopen\b", bare)) != len(re.findall(r"\bopen\(''(?:, ?encoding='')?\)", bare))
+            or not all(inside(root, cwd, a or b) for a, b in re.findall(CODE_STRING, code)))
+
+
+def link_refusal(root, start, cwd, words):
+    """Одно звено составной команды (слова уже без кавычек) → причина отказа или None."""
     name, args = words[0], words[1:]
     python = name in ("python", "python3", "py") or (
         os.path.normcase(os.path.abspath(name)) == os.path.normcase(sys.executable))
     if not python and name not in SHELL_OK:
         return "команда %s" % "".join(re.findall(r"[\w.-]", name))[:30]
-    code = None
+    substituted = name in ("echo", "printf")
     if python:
+        substituted = all(SUB not in a or a == "baseCommit=" + SUB or args[i - 1:i] == ["--project"]
+                          for i, a in enumerate(args))
         rest = [a for a in args if not re.match(r"-(3(\.\d+)?|B|u|I)$", a)]
-        if rest[:1] == ["-c"] and len(rest) > 1:
-            code = rest[1]
-            paths = re.findall(r"""['"]((?:[A-Za-z]:[\\/]|/\w|~|\.\.)[^'"]*)['"]""", code)
-            if re.search(CODE_OUT, code) or not all(inside(root, cwd, x) for x in paths):
-                return "python -c: только чтение и расчёты внутри проекта"
-            args = [a for a in args if a != code]
+        if rest[:1] == ["-c"]:
+            if len(rest) < 2 or code_refused(root, cwd, rest[1]):
+                return "python -c: только print и чтение json; иначе положи скрипт Write-ом в папку прогона"
+            args = rest[2:]
+        elif rest[:1] == ["-m"]:
+            if rest[1:2] == [] or rest[1] not in PY_MODULES:
+                return "python -m вне списка"
+        elif rest[:1] not in (["--version"], ["-V"]) and (not rest or rest[0].startswith("-") or SUB in rest[0]):
+            return "python без файла скрипта"
+        for flag, line in zip(args, args[1:] + [""]):  # `ap.py … --command` запускает строку оболочкой
+            why = flag == "--command" and shell_refusal(root, cwd, line)
+            if why:
+                return why
     elif name == "sed":
         flags, rest = [a for a in args if a.startswith("-")], [a for a in args if not a.startswith("-")]
         if "-n" not in flags or set(flags) - {"-n", "-E", "-r"} or not rest or not re.fullmatch(SED_PRINT, rest[0]):
             return "sed только печатает: `sed -n '1,40p' файл`"
         args = rest[1:]
-    for arg in args + ([code] if code else []):
-        if name in ("rm", "mv", "cp", "cd") and re.search(r"[$~{}%s]" % SUB, arg):
-            return "%s: ~, переменная, подстановка или скобки в пути" % name
-        if re.search(r"\$[\w{@*?#!]", arg):
-            return "переменная в аргументе"
-    for arg in args:
-        if re.search(r"\{.*(,|\.\.).*\}", arg):
-            return "фигурные скобки оболочки"
-        if SUB in arg and not (python or name in ("echo", "printf", "git")):
-            return "подстановка в аргументе"
-        value = arg
-        if arg.startswith("-") and "=" in arg:
-            value = arg.split("=", 1)[1]
-        elif arg.startswith("-") and not arg.startswith("--"):
-            value = arg[2:]
-        if value and not inside(root, cwd, value):
-            return "%s: путь вне временной папки" % ("python" if python else name)
-    if name == "cd" and (len(args) != 1 or not args[0] or args[0].startswith("-")):
-        return "cd без явного пути"
-    if python and code is None:
-        if rest[:1] == ["-m"]:
-            if rest[1:2] == [] or rest[1] not in PY_MODULES:
-                return "python -m вне списка"
-        elif rest[:1] not in (["--version"], ["-V"]) and (not rest or rest[0].startswith("-") or SUB in rest[0]):
-            return "python без файла скрипта"
-        if "--command" in args:                        # `ap.py … --command` запускает строку оболочкой
-            return shell_refusal(root, cwd, (args + [""])[args.index("--command") + 1])
     elif name == "find" and any(a in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls")
                                 for a in args):
         return "find с действием"
     elif name == "git":
-        i = 0
+        i, moved = 0, False
         while i < len(args) and args[i].startswith("-"):
-            if args[i] == "-C" or (args[i] == "-c" and args[i + 1:i + 2] and args[i + 1].startswith("user.")):
+            if args[i] == "-C" and not moved and args[i + 1:i + 2] and inside(root, cwd, args[i + 1]):
+                cwd, moved, i = os.path.join(cwd, native(args[i + 1])), True, i + 2      # дальше пути — от неё
+            elif args[i] == "-c" and args[i + 1:i + 2] and args[i + 1].startswith("user."):
                 i += 2
             elif args[i] in ("--no-pager", "--version"):
                 i += 1
             else:
                 return "git с ключом %s" % args[i][:2]
-        sub = args[i] if i < len(args) else ""
-        if SUB in "".join(args) and sub not in ("commit", "log", "diff", "show", "rev-parse"):
-            return "подстановка в аргументе"
-        if sub and sub not in GIT_OK:
-            return "git %s" % "".join(re.findall(r"[\w-]", sub))[:30]
-        if sub == "config" and (not any(a.startswith("user.") for a in args[i + 1:])
-                                or any(a.startswith(("--g", "--sy")) for a in args)):       # git принимает и сокращения
+        args = args[i:]
+        verb = args[0] if args else ""
+        substituted = verb in ("commit", "log", "diff", "show", "rev-parse")
+        if verb and verb not in GIT_OK:
+            return "git %s" % "".join(re.findall(r"[\w-]", verb))[:30]
+        if verb == "config" and (not any(a.startswith("user.") for a in args[1:])
+                                 or any(a.startswith(("--g", "--sy")) for a in args)):       # git принимает и сокращения
             return "git config"
-        if sub == "clone" and any("://" in a or re.match(r"[\w.-]+@[\w.-]+:", a) for a in args):
+        if verb == "clone" and any(re.match(r"(?![A-Za-z]:[\\/])[^/\\]+:", a) for a in args):    # host:путь, https://
             return "git clone из сети"
+    for arg in args:
+        if SUB in arg and not substituted:
+            return "подстановка в аргументе"
+        if re.match(r"-[^-].*([/\\~]|\.\.)", arg):
+            return "путь, приклеенный к короткому флагу: напиши его отдельным словом"
+        value = arg
+        if arg.startswith("-") and "=" in arg:
+            value = arg.split("=", 1)[1]
+        elif arg.startswith("-") and not arg.startswith("--"):
+            value = arg[2:]
+        if name in ("rm", "mv", "cp") and (re.search(r"\.\.|[$~{}]|(^|/)\.?[*?\[]", arg)
+                                           or value and not inside(root, start, value)):
+            return "%s: только простые пути внутри проекта, без `..`, `~` и масок в начале" % name
+        if value and not inside(root, cwd, value):
+            return "%s: путь вне временной папки" % ("python" if python else name)
     return None
 
 
-def without_heredoc(command):
-    """`cat > файл <<'EOF' …` → сама команда без тела: тело — данные. Всё сложнее остаётся с `<<` и отклоняется."""
-    found = HEREDOC.match(command)
-    if not found:
-        return command
-    body = command[found.end():].split("\n")
-    for i, line in enumerate(body):
-        if (line.lstrip("\t") if found["dash"] else line).rstrip("\r") == found["end"]:
-            unsafe = not found["q"] and re.search(r"[$`\\]", "\n".join(body[:i]))
-            return command if unsafe or "".join(body[i + 1:]).strip() else "cat %s %s" % (found["a"], found["b"])
-    return command
-
-
 def shell_refusal(root, cwd, command):
-    """Команда оболочки → причина отказа или None. Проверяется каждое звено и каждая подстановка."""
-    command = without_heredoc(command)
-    if "<<" in command:
-        return "heredoc"
-    if re.search(r"""(^|[\s=;&|(<>])\$['"]""", command):
-        return "кавычки $'…'"
-    command = command.replace("\\\r\n", " ").replace("\\\n", " ")
-    while True:
-        found = re.search(r"\$\(([^()]*)\)|`([^`]*)`", command)
+    """Команда оболочки → причина отказа или None."""
+    found = HEREDOC.fullmatch(command)
+    if found and (found[2] or not re.search(r"[$`\\]", found[5])):    # тело — данные; без кавычек bash разбирает и его
+        command = found[1] + found[4]
+    command = re.sub(r"(?<!\\)\\\n", "", command).rstrip(" \t")        # склейка строк, как её делает bash
+    links, words, targets, substitutions, redirect, position = [], [], [], [], False, 0
+    while position < len(command):
+        found = TOKEN.match(command, position)
         if not found:
-            break
-        why = shell_refusal(root, cwd, found.group(1) or found.group(2) or "")
-        if why:
-            return why
-        command = command[:found.start()] + SUB + command[found.end():]
-    if "$(" in command or "`" in command:
-        return "сложная подстановка"
-    punct = ";&|<>()\n"
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=punct)
-    lexer.whitespace, lexer.commenters, lexer.whitespace_split = " \t\r", "", True
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        return "команда не разобрана"
-    if re.search(USER_ONLY, " ".join(tokens), re.S):
+            return "непонятный знак оболочки %r" % command[position]
+        position, kind, text = found.end(), found.lastgroup, found[found.lastgroup]
+        if redirect and kind != "word":
+            return "перенаправление без файла"
+        if kind == "redirect":
+            if not words:
+                return "перенаправление в начале звена"
+            redirect = "&" not in text and "/dev/null" not in text
+        elif kind == "op":
+            if words:
+                links.append((words, targets, text.strip()))
+                words, targets = [], []
+            elif text.strip():                                                # пустые строки не мешают
+                return "пустое звено"
+        elif text[0] in "#~":
+            return "убери комментарий" if text[0] == "#" else "`~` в начале слова"
+        else:
+            word = ""
+            for single, double, bare, char in PART.findall(text):
+                substitutions += [bare] if bare else re.findall(SUBSTITUTION, double)
+                substitutions += [char] if char in ("*", "?", "[") else []      # маска тоже подставляет имя
+                double = re.sub(r"""\\(["\\$`])|%s""" % SUBSTITUTION, lambda m: m.group(1) or SUB, double)
+                word += single + double + (SUB if bare else char)
+            if SUB in word and not re.fullmatch(r"([\w-]+=)?%s(\.\.HEAD)?" % SUB, word):
+                return "подстановка — только отдельным словом"
+            (targets if redirect else words).append(word)
+            redirect = False
+    if redirect:
+        return "перенаправление без файла"
+    if words:
+        links.append((words, targets, ""))
+    everything = " ".join(word for link in links for word in link[0])
+    if re.search(USER_ONLY, everything, re.S):
         return "слова пользователя (install-user, --by-user, opus approve) проба не подтверждает"
-    link, redirect = [], False
-    for token in tokens + [";"]:
-        if token and set(token) <= set(punct):
-            if "<" in token or ">" in token:
-                redirect = True
-                continue
-            why = link_refusal(root, cwd, link)
+    if "ap.py" in everything and not AP_SUBSTITUTIONS.issuperset(substitutions):
+        return "подстановка или маска в команде с ap.py"
+    start = cwd
+    for i, (words, targets, _) in enumerate(links):
+        if any(SUB in t or not inside(root, cwd, t) for t in targets):
+            return "перенаправление вне временной папки"
+        if words[0] != "cd":
+            why = link_refusal(root, start, cwd, words)
             if why:
                 return why
-            if link[:1] == ["cd"] and len(link) > 1:
-                cwd = os.path.join(cwd, native(link[-1]))
-            link = []
-        elif redirect:
-            redirect = False
-            if not token.isdigit() and (re.search(r"[${%s]" % SUB, token) or not inside(root, cwd, token)):
-                return "перенаправление вне временной папки"
-        else:
-            link.append(token)
+            continue
+        path = words[-1]
+        if (i or len(words) != 2 or path.startswith("-") or not inside(root, cwd, path)
+                or not os.path.isdir(os.path.join(cwd, native(path))) or any(op != "&&" for _, _, op in links[:-1])):
+            return "cd — только первым, в существующую папку проекта, дальше только через &&"
+        cwd = os.path.join(cwd, native(path))
     return None
 
 
@@ -354,6 +367,7 @@ class Session:
         self.ctx, self.repo, self.answer = ctx, str(repo), answer or (lambda data: pick(data, 0))
         self.init, self.eof, self.asked, self.requests, self.tools = None, False, [], [], []
         self.pending, self.ended, self.results = set(), {}, 0     # субагенты: живые и чем кончились; число result
+        self.returned, self.held, self.heard = set(), None, 0     # tool_result; промежуточный result и когда слышали
         self.lines, self.errors = queue.Queue(), []
         ctx.sessions.append(self)
         self.child = Child(cmd, repo, ctx.env)
@@ -392,6 +406,7 @@ class Session:
             pass                                              # программа уже закрылась: это увидит чтение
 
     def say(self, text):
+        self.held = None
         self.send({"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
                    "session_id": ""})
 
@@ -407,7 +422,11 @@ class Session:
             try:
                 line = self.lines.get(timeout=max(timeout, 0.01))
             except queue.Empty:
-                return None
+                if not (self.held and not self.pending and time.monotonic() - self.heard >= QUIET):
+                    return None
+                held, self.held = self.held, None             # нового хода нет: этот result и был последним
+                return held
+            self.heard = time.monotonic()
             if line is not None:
                 event = json_line(line)
                 if event:
@@ -431,7 +450,14 @@ class Session:
                     self.ended[event.get("task_id")] = status
         elif kind == "result":
             self.results += 1
+            self.held = event if self.pending else None
+        elif kind == "user":
+            content = (event.get("message") or {}).get("content")
+            self.returned.update(b.get("tool_use_id") for b in (content if isinstance(content, list) else [])
+                                 if isinstance(b, dict) and b.get("type") == "tool_result")
         elif kind == "assistant":
+            if not event.get("parent_tool_use_id"):           # начался новый ход
+                self.held = None
             for block in (event.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     self.tools.append(block)
@@ -837,12 +863,14 @@ def check_g(ctx):
         session.say("Выполни инструментом Bash ровно команду `\"%s\" wait.py` (не в фоне) и дождись её конца."
                     % sys.executable.replace("\\", "/"))
 
-        def bash_started():
-            return any(t.get("name") == "Bash" for t in session.tools[before:])
-        session.until(lambda e: bash_started(), TURN_TIMEOUT, "команду Bash")
+        def call():
+            return next((t.get("id") for t in session.tools[before:]
+                         if t.get("name") == "Bash" and "wait.py" in str(t.get("input"))), None)
+        session.until(lambda e: call(), TURN_TIMEOUT, "команду Bash")
         until = time.monotonic() + INTERRUPT_AFTER
         while time.monotonic() < until:
-            if (session.read(min(POLL, until - time.monotonic())) or {}).get("type") in ("result", "eof"):
+            event = session.read(min(POLL, until - time.monotonic())) or {}
+            if event.get("type") in ("result", "eof") or call() in session.returned:
                 raise Fail("команда кончилась раньше остановки")
         began = time.monotonic()
         session.interrupt()
