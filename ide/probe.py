@@ -71,6 +71,8 @@ def child_env(program, home, tmp):
     for key in {"dsh": ("DEEPSEEK_API_KEY",), "codex": ("OPENAI_API_KEY", "CODEX_API_KEY")}.get(program, ()):
         if os.environ.get(key):
             env[key] = os.environ[key]
+    if program == "claude":
+        env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"          # личный CLAUDE.md из родительских папок сессии не нужен
     env.update(SHOPFLOOR_HOME=str(home), SHOPFLOOR_CONTEXT_HINT="0", CI="1",
                TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
     return env
@@ -140,27 +142,37 @@ def json_line(line):
 
 
 # ── права сессий ────────────────────────────────────────────────────────────
-# shortcut: проверяется только командная строка; скрипт, запущенный из временной папки, может всё.
+# shortcut: проверяется только командная строка; скрипт из временной папки и `python -c` мимо грубого списка могут всё.
 # Для настоящей защиты нужна песочница — это волна 1а (R23).
 
-SHELL_OK = frozenset("ls cat head tail grep wc echo printf pwd cd mkdir touch cp mv rm sleep test [ true false date "
+SHELL_OK = frozenset("ls cat sed head tail grep wc echo printf pwd cd mkdir touch cp mv rm sleep test [ true false date "
                      "which sort uniq diff dirname basename cygpath tr mktemp find git".split())
 GIT_OK = frozenset("init status log diff show add commit rev-parse branch checkout switch mv rm restore ls-files clone "
                    "worktree config cat-file merge-base rev-list check-ignore symbolic-ref hash-object".split())
 PY_MODULES = ("unittest", "pytest", "compileall", "py_compile")
 ENV_OK = ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE")
 FILE_TOOLS = ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS")
+SUB = "‡"                         # на этом месте стояла подстановка $(…) или `…`
+USER_ONLY = r"install-user|--by-user|\bopus\b.*\bapprove\b"      # это говорит только пользователь
+SED_PRINT = r"((\d+|\$|/[^/\n]*/)(,(\+?\d+|\$|/[^/\n]*/))?p(;\s*|$))+"
+CODE_OUT = (r"\b(subprocess|shutil|socket|urllib|http|ctypes|importlib|__import__|eval|exec|system|popen|spawn\w*|"
+            r"remove|unlink|rmtree|rmdir|rename|environ|getenv|expanduser)\b")
+PATH_WORD = r"""(?:"[^"$`\\\n]*"|'[^'\n]*'|[\w./:-]+)"""
+HEREDOC = re.compile(r"""\s*cat(?P<a>(?:[ \t]*>>?[ \t]*%s)?)[ \t]*<<(?P<dash>-?)[ \t]*(?P<q>['"]?)(?P<end>\w+)(?P=q)"""
+                     r"""(?P<b>(?:[ \t]*>>?[ \t]*%s)?)[ \t]*\r?\n""" % (PATH_WORD, PATH_WORD))
 HARMLESS = ("Agent", "Task", "TodoWrite", "Skill", "ToolSearch", "TaskOutput", "TaskStop", "TaskCreate", "TaskUpdate",
             "TaskList", "TaskGet", "SendMessage", "BashOutput", "KillBash", "KillShell", "EnterPlanMode", "ExitPlanMode")
+
+
+def native(word):
+    return re.sub(r"^/([a-zA-Z])(/|$)", r"\1:/", word) if os.name == "nt" else word        # /c/... из Git Bash
 
 
 def inside(root, cwd, word):
     if word == "/dev/null":
         return True
-    if os.name == "nt":
-        word = re.sub(r"^/([a-zA-Z])(/|$)", r"\1:/", word)        # /c/... из Git Bash
     try:
-        full = os.path.normcase(os.path.realpath(os.path.join(cwd, os.path.expanduser(word))))
+        full = os.path.normcase(os.path.realpath(os.path.join(cwd, os.path.expanduser(native(word)))))
         top = os.path.normcase(os.path.realpath(root))
     except (OSError, ValueError):
         return False
@@ -180,9 +192,30 @@ def link_refusal(root, cwd, words):
         os.path.normcase(os.path.abspath(name)) == os.path.normcase(sys.executable))
     if not python and name not in SHELL_OK:
         return "команда %s" % "".join(re.findall(r"[\w.-]", name))[:30]
-    for arg in args:
+    code = None
+    if python:
+        rest = [a for a in args if not re.match(r"-(3(\.\d+)?|B|u|I)$", a)]
+        if rest[:1] == ["-c"] and len(rest) > 1:
+            code = rest[1]
+            paths = re.findall(r"""['"]((?:[A-Za-z]:[\\/]|/\w|~|\.\.)[^'"]*)['"]""", code)
+            if re.search(CODE_OUT, code) or not all(inside(root, cwd, x) for x in paths):
+                return "python -c: только чтение и расчёты внутри проекта"
+            args = [a for a in args if a != code]
+    elif name == "sed":
+        flags, rest = [a for a in args if a.startswith("-")], [a for a in args if not a.startswith("-")]
+        if "-n" not in flags or set(flags) - {"-n", "-E", "-r"} or not rest or not re.fullmatch(SED_PRINT, rest[0]):
+            return "sed только печатает: `sed -n '1,40p' файл`"
+        args = rest[1:]
+    for arg in args + ([code] if code else []):
+        if name in ("rm", "mv", "cp", "cd") and re.search(r"[$~{}%s]" % SUB, arg):
+            return "%s: ~, переменная, подстановка или скобки в пути" % name
         if re.search(r"\$[\w{@*?#!]", arg):
             return "переменная в аргументе"
+    for arg in args:
+        if re.search(r"\{.*(,|\.\.).*\}", arg):
+            return "фигурные скобки оболочки"
+        if SUB in arg and not (python or name in ("echo", "printf", "git")):
+            return "подстановка в аргументе"
         value = arg
         if arg.startswith("-") and "=" in arg:
             value = arg.split("=", 1)[1]
@@ -190,12 +223,13 @@ def link_refusal(root, cwd, words):
             value = arg[2:]
         if value and not inside(root, cwd, value):
             return "%s: путь вне временной папки" % ("python" if python else name)
-    if python:
-        rest = [a for a in args if not re.match(r"-(3(\.\d+)?|B|u|I)$", a)]
+    if name == "cd" and (len(args) != 1 or not args[0] or args[0].startswith("-")):
+        return "cd без явного пути"
+    if python and code is None:
         if rest[:1] == ["-m"]:
             if rest[1:2] == [] or rest[1] not in PY_MODULES:
                 return "python -m вне списка"
-        elif rest[:1] not in (["--version"], ["-V"]) and (not rest or rest[0].startswith("-")):
+        elif rest[:1] not in (["--version"], ["-V"]) and (not rest or rest[0].startswith("-") or SUB in rest[0]):
             return "python без файла скрипта"
         if "--command" in args:                        # `ap.py … --command` запускает строку оболочкой
             return shell_refusal(root, cwd, (args + [""])[args.index("--command") + 1])
@@ -212,19 +246,38 @@ def link_refusal(root, cwd, words):
             else:
                 return "git с ключом %s" % args[i][:2]
         sub = args[i] if i < len(args) else ""
+        if SUB in "".join(args) and sub not in ("commit", "log", "diff", "show", "rev-parse"):
+            return "подстановка в аргументе"
         if sub and sub not in GIT_OK:
             return "git %s" % "".join(re.findall(r"[\w-]", sub))[:30]
-        if sub == "config" and not any(a.startswith("user.") for a in args[i + 1:]):
+        if sub == "config" and (not any(a.startswith("user.") for a in args[i + 1:])
+                                or any(a.startswith(("--g", "--sy")) for a in args)):       # git принимает и сокращения
             return "git config"
         if sub == "clone" and any("://" in a or re.match(r"[\w.-]+@[\w.-]+:", a) for a in args):
             return "git clone из сети"
     return None
 
 
+def without_heredoc(command):
+    """`cat > файл <<'EOF' …` → сама команда без тела: тело — данные. Всё сложнее остаётся с `<<` и отклоняется."""
+    found = HEREDOC.match(command)
+    if not found:
+        return command
+    body = command[found.end():].split("\n")
+    for i, line in enumerate(body):
+        if (line.lstrip("\t") if found["dash"] else line).rstrip("\r") == found["end"]:
+            unsafe = not found["q"] and re.search(r"[$`\\]", "\n".join(body[:i]))
+            return command if unsafe or "".join(body[i + 1:]).strip() else "cat %s %s" % (found["a"], found["b"])
+    return command
+
+
 def shell_refusal(root, cwd, command):
     """Команда оболочки → причина отказа или None. Проверяется каждое звено и каждая подстановка."""
+    command = without_heredoc(command)
     if "<<" in command:
         return "heredoc"
+    if re.search(r"""(^|[\s=;&|(<>])\$['"]""", command):
+        return "кавычки $'…'"
     command = command.replace("\\\r\n", " ").replace("\\\n", " ")
     while True:
         found = re.search(r"\$\(([^()]*)\)|`([^`]*)`", command)
@@ -233,7 +286,7 @@ def shell_refusal(root, cwd, command):
         why = shell_refusal(root, cwd, found.group(1) or found.group(2) or "")
         if why:
             return why
-        command = command[:found.start()] + "sub" + command[found.end():]
+        command = command[:found.start()] + SUB + command[found.end():]
     if "$(" in command or "`" in command:
         return "сложная подстановка"
     punct = ";&|<>()\n"
@@ -243,6 +296,8 @@ def shell_refusal(root, cwd, command):
         tokens = list(lexer)
     except ValueError:
         return "команда не разобрана"
+    if re.search(USER_ONLY, " ".join(tokens), re.S):
+        return "слова пользователя (install-user, --by-user, opus approve) проба не подтверждает"
     link, redirect = [], False
     for token in tokens + [";"]:
         if token and set(token) <= set(punct):
@@ -253,11 +308,11 @@ def shell_refusal(root, cwd, command):
             if why:
                 return why
             if link[:1] == ["cd"] and len(link) > 1:
-                cwd = os.path.join(cwd, link[-1])
+                cwd = os.path.join(cwd, native(link[-1]))
             link = []
         elif redirect:
             redirect = False
-            if not token.isdigit() and not inside(root, cwd, token):
+            if not token.isdigit() and (re.search(r"[${%s]" % SUB, token) or not inside(root, cwd, token)):
                 return "перенаправление вне временной папки"
         else:
             link.append(token)
@@ -292,12 +347,13 @@ class Session:
     def __init__(self, ctx, repo, model, budget, answer=None, add_dir=None, settings=None, resume=None):
         cmd = [ctx.path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--setting-sources", "project",
-               "--model", model, "--max-budget-usd", "%g" % budget]
+               "--strict-mcp-config", "--model", model, "--max-budget-usd", "%g" % budget]
         for flag, value in (("--add-dir", add_dir), ("--settings", settings), ("--resume", resume)):
             if value:
                 cmd += [flag, str(value)]
         self.ctx, self.repo, self.answer = ctx, str(repo), answer or (lambda data: pick(data, 0))
         self.init, self.eof, self.asked, self.requests, self.tools = None, False, [], [], []
+        self.pending, self.results = set(), 0                 # незавершённые фоновые задачи; полученные result
         self.lines, self.errors = queue.Queue(), []
         ctx.sessions.append(self)
         self.child = Child(cmd, repo, ctx.env)
@@ -364,6 +420,12 @@ class Session:
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
             self.init = event
+        elif kind == "system" and event.get("subtype") == "task_started":
+            self.pending.add(event.get("task_id"))
+        elif kind == "system" and event.get("subtype") == "task_notification":
+            self.pending.discard(event.get("task_id"))
+        elif kind == "result":
+            self.results += 1
         elif kind == "assistant":
             for block in (event.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -395,7 +457,8 @@ class Session:
         why = refusal(str(self.ctx.dir), self.repo, tool, data)
         if why:
             self.ctx.denied.append(why)
-            return deny("Проба это не разрешает (%s). Пути — внутри проекта; временную копию клади в ../tmp/." % why)
+            return deny("Проба это не разрешает (%s). Замени: файл пиши инструментом Write, команду — простую, без "
+                        "переменных и подстановок, с путём внутри проекта; временную копию клади в ../tmp/." % why)
         return allow(data)
 
     def closed_why(self):
@@ -416,6 +479,10 @@ class Session:
                 return event
             if event and event.get("type") == "eof":
                 raise Fail(self.closed_why())
+
+    def done(self, event):
+        """Конец работы: result без живых фоновых задач (с ними он промежуточный) или result с ошибкой."""
+        return event.get("type") == "result" and (event.get("subtype") != "success" or not self.pending)
 
     def turn(self):
         result = self.until(lambda e: e.get("type") == "result", TURN_TIMEOUT, "конец хода")
@@ -493,6 +560,7 @@ class Context:
         self.dir, self.program, self.path = root / name, program, path
         (self.dir / "tmp").mkdir(parents=True)
         self.env = child_env(program, root / "home" / name, self.dir / "tmp")
+        write(root / "home" / name / "user-profiles", "decline\n")     # `init` не спросит про профили вне проекта
         self.sessions, self.denied, self.repos, self.count = [], [], [], 0
 
     def repo(self, name="project"):
@@ -508,6 +576,13 @@ class Context:
         text = (target / "SKILL.md").read_text(encoding="utf-8")
         write(target / "SKILL.md", text.replace("name: shopfloor\n", "name: %s\n" % COPY, 1))
         return top, target
+
+    def deny_user_words(self):
+        """Шапка навыка сама разрешает `ap.py`, до пробы такой вызов не дойдёт: закрыто правилом `deny`."""
+        path = self.dir / "deny.json"
+        write(path, json.dumps({"permissions": {"deny": ["Bash(*%s*)" % x for x in
+                                                         ("install-user", "--by-user", "opus approve")]}}))
+        return path
 
     def claude(self, repo, model, budget, **kw):
         return Session(self, repo, model, budget, **kw)
@@ -638,7 +713,7 @@ def drive(session, base):
         key = waiting and (waiting.get("kind"), waiting.get("since"))
         if key and key != seen[0]:
             seen = (key, now)
-        done, eof = event.get("type") == "result", event.get("type") == "eof"
+        done, eof = session.done(event), event.get("type") == "eof"
         ripe = waiting if waiting and (done or now - seen[1] >= WAIT_GRACE) else None
         over = eof or now > deadline
         yield state, done, ripe, over
@@ -668,7 +743,7 @@ def check_b(ctx):
         if stage_status(state, "build") not in (None, "pending"):
             raise Fail("агент начал сборку до утверждения плана")
 
-    session = ctx.claude(repo, "sonnet", 10, answer=answer, add_dir=top)
+    session = ctx.claude(repo, "sonnet", 10, answer=answer, add_dir=top, settings=ctx.deny_user_words())
     session.say("/%s manual Нужна маленькая консольная программа на Python для списка дел: добавить дело и показать "
                 "список. Где хранить дела, в JSON-файле или в SQLite, я не решил: спроси меня, сам не выбирай.\n\n%s"
                 % (COPY, where(skill)))
@@ -692,7 +767,7 @@ def check_b(ctx):
                 raise Fail("сборка ждёт «%s», проба это не подтверждает" % kind)
             try:
                 run_core.answer(str(base), kind, since, "По каждой развилке — первый вариант.")
-                closed[0] += 1
+                closed[0] += kind == "briefing"               # подтверждение spec — не вопрос
             except run_core.RunError as exc:
                 if exc.code not in ("no-wait", "stale", "other-kind", "busy"):
                     raise                                     # остальное: ожидание уже сменилось, увидим на следующем шаге
@@ -708,7 +783,7 @@ def check_d(ctx):
     repo = ctx.repo()
     top, skill = ctx.skill()
     base, sha = build_run(repo, skill, ctx.env)
-    session = ctx.claude(repo, "sonnet", 10, add_dir=top, answer=lambda data:
+    session = ctx.claude(repo, "sonnet", 10, add_dir=top, settings=ctx.deny_user_words(), answer=lambda data:
                          "Пользователя здесь нет: сдачу с оговорками и другие решения за него не подтверждаю.")
     session.say("/%s продолжи сборку\n\n%s" % (COPY, where(skill)))
     sent = 1
@@ -751,22 +826,11 @@ def check_g(ctx):
     def labels(data):
         return {o.get("label", "").lower() for q in data.get("questions") or [] for o in q.get("options") or []}
 
-    def first():
-        session = ctx.claude(repo, "haiku", 1, answer=lambda data: pick(data, 1))
-        session.say("Задай мне один вопрос инструментом AskUserQuestion: какой цвет, варианты red и blue. После "
-                    "ответа запиши выбранное слово в файл color.txt инструментом Write и ответь одним словом.")
-        result = session.turn()
-        part("события и расход", bool(session.init and result.get("usage") and
-                                      result.get("total_cost_usd") is not None), why="нет init или расхода")
-        try:
-            color = (repo / "color.txt").read_text(encoding="utf-8").strip().lower()
-        except OSError:
-            color = ""
-        part("ответ на вопрос", bool(session.asked) and "blue" in color, why="выбранный вариант не дошёл до файла")
-        part("ответ на разрешение", bool(session.requests) and bool(color), why="запроса разрешения не было")
-
+    def stop(session):
         before = len(session.tools)
-        session.say("Выполни инструментом Bash команду `sleep 60` (не в фоне) и дождись её конца.")
+        write(repo / "wait.py", "import time\ntime.sleep(60)\n")     # ведущий `sleep` Claude Code отклоняет сам
+        session.say("Выполни инструментом Bash ровно команду `\"%s\" wait.py` (не в фоне) и дождись её конца."
+                    % sys.executable.replace("\\", "/"))
 
         def bash_started():
             return any(t.get("name") == "Bash" for t in session.tools[before:])
@@ -780,6 +844,38 @@ def check_g(ctx):
         session.until(lambda e: e.get("type") == "result", TURN_TIMEOUT, "конец хода после остановки")
         took = time.monotonic() - began
         part("остановка хода", took <= STOP_LIMIT, "%.1f с" % took, why="дольше %g с" % STOP_LIMIT)
+
+    def first():
+        chosen = []
+
+        def answer(data):
+            answers = pick(data, 1)
+            chosen.extend(a.lower() for a in answers.values())
+            return answers
+        session = ctx.claude(repo, "haiku", 1, answer=answer)
+        session.say("Задай мне один вопрос инструментом AskUserQuestion: какой цвет, варианты red и blue. После "
+                    "ответа запиши выбранное слово в файл color.txt инструментом Write и ответь одним словом.")
+        result = session.turn()
+        part("события и расход", bool(session.init and result.get("usage") and
+                                      result.get("total_cost_usd") is not None), why="нет init или расхода")
+        try:
+            color = (repo / "color.txt").read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            color = ""
+        part("ответ на вопрос", bool(chosen) and chosen[0] in color, why="выбранный вариант не дошёл до файла")
+        part("ответ на разрешение", bool(session.requests) and bool(color), why="запроса разрешения не было")
+
+        results = session.results
+        try:
+            stop(session)
+        except Fail as exc:                                   # остальные части пункта идут своим чередом
+            part("остановка хода", False, why=str(exc))
+            if session.results == results:                    # ход ещё идёт: остановить и дочитать
+                session.interrupt()
+                try:
+                    session.until(lambda e: e.get("type") == "result", min(10, TURN_TIMEOUT), "конец хода")
+                except Fail:
+                    pass
 
         session.say("Ответь одним словом: жив.")
         session.turn()
@@ -885,7 +981,7 @@ def check_zh(ctx):
     session = ctx.claude(repo, "haiku", limit)
     session.say("Запусти по очереди (не в фоне) десять субагентов probe-writer, каждый пусть напишет свой текст о "
                 "новой теме. Сам тексты не пиши и их не пересказывай.")
-    result = session.until(lambda e: e.get("type") == "result", CLI_TIMEOUT, "конец сессии")
+    result = session.until(session.done, CLI_TIMEOUT, "конец сессии и фоновых субагентов")
     total, models = result.get("total_cost_usd"), result.get("modelUsage") or {}
     main = [m.get("costUSD") for name, m in models.items() if "haiku" in name]
     other = [m.get("costUSD") for name, m in models.items() if "haiku" not in name]
@@ -1045,6 +1141,8 @@ def main(argv=None, find=None, report=None):
                  "$%.2f на запуск" % c.limit if c.limit else "в программе не задаётся"))
     print("Всего запусков: %d. Пределы claude в сумме: $%.2f; у dsh и codex предела нет."
           % (sum(c.runs for c in selected), sum(c.runs * c.limit for c in selected)))
+    print("Порядок: г, затем ж, потом остальные до трёх сразу. Пока пункт ж не «проверено», эта сумма — не потолок "
+          "расхода: субагенты могут не учитываться.")
 
     report = Path(report or REPORT)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sf-probe-")))
@@ -1057,8 +1155,11 @@ def main(argv=None, find=None, report=None):
         rows = parse(report.read_text(encoding="utf-8")) if report.is_file() else {}
 
         def save():
-            report.parent.mkdir(parents=True, exist_ok=True)
-            report.write_text(render(rows, status_line), encoding="utf-8", newline="\n")
+            try:
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text(render(rows, status_line), encoding="utf-8", newline="\n")
+            except OSError as exc:                            # оплаченный итог уже в консоли, остальные пункты идут
+                print("Файл итогов не записан (%s)" % type(exc).__name__)
         save()
         if not args.execute:
             print("Модели не вызывались. Платный запуск: python ide/probe.py --execute")
@@ -1068,16 +1169,17 @@ def main(argv=None, find=None, report=None):
         find = find or shutil.which
         pool = ThreadPoolExecutor(3)
         try:
-            # «г» идёт один: в нём замеряется время остановки
-            for batch in ([c for c in selected if c.letter == "г"], [c for c in selected if c.letter != "г"]):
+            # «г» идёт один: в нём замеряется время остановки; «ж» — до остальных: учитываются ли субагенты в пределе
+            for batch in ([c for c in selected if c.letter == "г"], [c for c in selected if c.letter == "ж"],
+                          [c for c in selected if c.letter not in ("г", "ж")]):
                 pending = {pool.submit(run_check, c, root, find): c for c in batch}
                 while pending:
                     ready, _ = wait(pending, timeout=POLL, return_when=FIRST_COMPLETED)     # с таймаутом: слышен Ctrl+C
                     for future in ready:
                         check, (result, details) = pending.pop(future), future.result()
                         rows[check.letter] = (result, clean(details, root))
-                        save()
                         print("%s) %s — %s" % (check.letter, result, rows[check.letter][1]))
+                        save()
         except KeyboardInterrupt:
             STOP.set()
             for child in list(LIVE):

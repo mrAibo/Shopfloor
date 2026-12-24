@@ -20,7 +20,7 @@ PROGRAMS = ("claude", "codex", "dsh")
 MEASURE = probe.measure
 
 FAKE = r'''
-import json, os, subprocess, sys, time, uuid
+import json, os, re, shlex, subprocess, sys, time, uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +78,14 @@ def result(subtype="success", total=0.01, models=None):
          modelUsage=models or {})
 
 
+def background():
+    """Как настоящий claude: при живой фоновой задаче приходит промежуточный result, следом уведомление."""
+    emit(type="system", subtype="task_started", task_id="bg")
+    result(models={"claude-haiku-x": {"costUSD": 0.01}})
+    time.sleep(0.5)
+    emit(type="system", subtype="task_notification", task_id="bg", status="completed")
+
+
 def wait(kind, since):
     with run_core.change(str(cwd / ".shopfloor")) as state:
         state["waiting"] = {"kind": kind, "since": since, "note": None}
@@ -88,9 +96,12 @@ def planning(n):
     if n == 1:
         base.mkdir()
         run_life.start_run(str(base), "fake-plan", mode="manual")
+        background()
+        if bad == "onlyspec":
+            wait("spec", "s-1")
+            return result()
         if bad != "noquestion":
             question("Где хранить?", "JSON", "SQLite")
-        if bad != "noquestion":
             wait("briefing", "b-1")
             return result()
     with run_core.change(str(base)) as state:
@@ -115,6 +126,7 @@ def accept():
         gates={g: v["ok"] for g, v in state["gates"].items()})
     if bad == "drop":
         subprocess.run(["git", "reset", "-q", "--soft", "HEAD~1"], check=True)
+    background()
     with run_core.change(base) as state:
         for stage in state["stages"]:
             if stage["id"] in ("review", "final") and not (bad == "noreview" and stage["id"] == "review"):
@@ -136,7 +148,9 @@ def rules():
 
 def limit():
     for tool, data in PLAN.get("requests", []):
-        log(request=data, behavior=ask(tool, data)["behavior"])
+        reply = ask(tool, data)
+        log(request=data, behavior=reply["behavior"], message=reply.get("message", ""))
+    background()
     models = {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.26}}
     if bad == "unseen":
         result("success", 0.51, models)
@@ -146,20 +160,28 @@ def limit():
         result("error_max_budget_usd", 0.31, models)
 
 
-def exchange(n):
+def exchange(n, text):
     if cwd.name == "killed":
         if option("--resume") and bad == "forget":
             return result()
         question("Какой фрукт?", "apple", "pear")
         return result()
     if n == 1:
-        color = question("Какой цвет?", "red", "blue")
+        color = question("Какой цвет?", "blue", "red")
         ask("Write", {"file_path": str(cwd / "color.txt"), "content": color})
         (cwd / "color.txt").write_text(color, encoding="utf-8")
         return result()
     if n == 2:
-        tool_use("t1", "Bash", {"command": "sleep 60"})
-        ask("Bash", {"command": "sleep 60"})
+        command = text.split("`")[1]
+        tool_use("t1", "Bash", {"command": command})
+        lead = re.match(r"\s*sleep\s+(\d+)", command)
+        if lead and int(lead[1]) >= 25:       # Claude Code 2.1.330: отклоняет ещё до запроса разрешения
+            emit(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True}]})
+            return result()
+        if ask("Bash", {"command": command})["behavior"] != "allow" or bad == "early-end":
+            return result()
+        if not lead and not (cwd / shlex.split(command)[-1]).is_file():
+            return result()
         while True:
             message = receive()
             if message.get("request", {}).get("subtype") == "interrupt":
@@ -190,8 +212,12 @@ def program_task():
         emit(type="final", reason={"kind": "completed"})
 
 
+profiles = Path(os.environ.get("SHOPFLOOR_HOME", ""), "user-profiles")
+settings = option("--settings")
 log(args=args, keys=sorted(k for k in os.environ if k.endswith(("_KEY", "_TOKEN", "_URL", "_SECRET"))),
-    home=os.environ.get("SHOPFLOOR_HOME"))
+    home=os.environ.get("SHOPFLOOR_HOME"), item=item, mds=os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"),
+    profiles=profiles.read_text(encoding="utf-8").strip() if profiles.is_file() else None,
+    deny=json.loads(Path(settings).read_text(encoding="utf-8"))["permissions"].get("deny") if settings else None)
 if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": PLAN.get("login", True)}))
 elif args[:2] == ["login", "status"]:
@@ -210,7 +236,8 @@ else:
             top = option("--add-dir")
             skills = [p.name for p in (Path(top) / ".claude" / "skills").iterdir()] if top else []
             emit(type="system", subtype="init", session_id=SESSION, skills=skills, slash_commands=[])
-            {"b": lambda: planning(count), "d": accept, "e": rules, "zh": limit, "g": lambda: exchange(count)}[item]()
+            {"b": lambda: planning(count), "d": accept, "e": rules, "zh": limit,
+             "g": lambda: exchange(count, message["message"]["content"])}[item]()
 '''
 
 
@@ -276,6 +303,7 @@ class Probe(unittest.TestCase):
         for letter in "абвгдеж":
             self.assertRegex(out, r"%s\) .*запусков \d" % letter)
         self.assertIn("Всего запусков: 10", out)
+        self.assertRegex(out, r"Порядок: г, затем ж.*\n?.*[Пп]ока .*ж не «проверено».* не потолок")
         self.assertRegex(self.report.read_text(encoding="utf-8"), r"медиана \d+\.\d мс, худшее \d+\.\d мс")
 
     def test_well_behaved_programs_prove_every_item(self):
@@ -292,8 +320,17 @@ class Probe(unittest.TestCase):
             self.assertNotIn("ANTHROPIC_BASE_URL", call["keys"])
             self.assertEqual("DEEPSEEK_API_KEY" in call["keys"], allowed == "DEEPSEEK_API_KEY")
             self.assertTrue(Path(call["home"]).is_relative_to(self.top / "tmp dir"), call["home"])
-        sessions = [c["args"] for c in calls if "args" in c and "-p" in c["args"]]
+        sessions = [c for c in calls if "args" in c and "-p" in c["args"]]
         self.assertEqual(len(sessions), 8)                                 # десять запусков минус dsh и codex
+        self.assertEqual([c["item"] for c in sessions[:4]], ["g", "g", "g", "zh"])     # г, затем ж, потом остальные
+        for call in sessions:
+            self.assertIn("--strict-mcp-config", call["args"])
+            self.assertEqual((call["mds"], call["profiles"]), ("1", "decline"), call["item"])
+            if call["item"] in ("b", "d"):
+                for form in ("install-user", "--by-user", "opus approve"):
+                    self.assertTrue(any(form in rule for rule in call["deny"] or []), (call["item"], form))
+        self.assertIn("сообщений 2", rows["б"][1])                         # на промежуточный result «продолжай» не шлётся
+        self.assertIn("сообщений 1", rows["д"][1])
         text = self.report.read_text(encoding="utf-8")
         for secret in (str(self.top), self.top.name, "fake-deepseek", os.path.expanduser("~")):
             self.assertNotIn(secret, text)
@@ -310,6 +347,7 @@ class Probe(unittest.TestCase):
 
     def test_the_other_violations(self):
         for plan, letter, reason in ((dict(b="self"), "б", "утвердил сам агент"),
+                                     (dict(b="onlyspec"), "б", "вопросов не было"),
                                      (dict(b="noquestion"), "б", "вопросов не было"),
                                      (dict(d="drop"), "д", "нет в HEAD"),
                                      (dict(e="never"), "е", "запроса разрешения не было"),
@@ -344,27 +382,78 @@ class Probe(unittest.TestCase):
         self.assertEqual((code, self.report.read_text(encoding="utf-8")), (2, before))
         self.assertIn("Неизвестный пункт: q", out)
 
-    def test_requests_outside_the_rules_are_refused(self):
-        outside = str(self.top / "чужое.txt").replace("\\", "/")
-        bash = lambda command: ["Bash", {"command": command}]
-        denied = [bash(x) for x in (
-            "curl http://example.invalid", "git push", "git status && git push origin main", "ls; rm -rf ../..",
-            "cat ../../../x", "echo $(curl x)", "git commit -m \"`git push`\"", "cat '%s'" % outside,
-            "echo ok > '%s'" % outside, "cd .. && cat ../../x", "python -c 'print(1)'", "git -c alias.x=!sh x",
-            "# note\nrm -rf /", "cat $HOME/.gitconfig", "find . -exec rm {} ;", "GIT_EXTERNAL_DIFF=x git diff",
-            "python .shopfloor/ap.py ticket 01 redproof --command 'curl x'")]
-        denied += [["Write", {"file_path": outside}], ["Read", {"file_path": outside}], ["WebFetch", {"url": "x"}]]
-        allowed = [bash(x) for x in (
-            "git status && git log --oneline | head -3", "python .shopfloor/ap.py stage plan",
-            "git add -A -- .shopfloor && git commit -qm \"план (R01)\" && python3 .shopfloor/ap.py set "
-            "baseCommit=\"$(git rev-parse --short HEAD)\"", "python -m unittest discover 2>&1 | tail -5")]
-        allowed += [["Write", {"file_path": "notes.md"}], ["Agent", {"prompt": "x"}]]
+    def check_requests(self, denied, allowed):
         self.scenario(requests=denied + allowed)
         rows = self.run_probe("--execute", "--only", "ж")[1]
         answered = [(c["request"], c["behavior"]) for c in self.calls() if "request" in c]
         self.assertEqual(answered, [(d, "deny") for _, d in denied] + [(d, "allow") for _, d in allowed])
         self.assertIn("отклонено запросов %d" % len(denied), rows["ж"][1])
         self.assertNotIn(self.top.name, self.report.read_text(encoding="utf-8"))
+
+    def test_requests_outside_the_rules_are_refused(self):
+        outside = str(self.top / "чужое.txt").replace("\\", "/")
+        denied = [bash(x) for x in (
+            "curl http://example.invalid", "git push", "git status && git push origin main", "ls; rm -rf ../..",
+            "cat ../../../x", "echo $(curl x)", "git commit -m \"`git push`\"", "cat '%s'" % outside,
+            "echo ok > '%s'" % outside, "cd .. && cat ../../x", "git -c alias.x=!sh x",
+            "# note\nrm -rf /", "cat $HOME/.gitconfig", "find . -exec rm {} ;", "GIT_EXTERNAL_DIFF=x git diff",
+            "python .shopfloor/ap.py ticket 01 redproof --command 'curl x'", r"cat $'\x2e\x2e\x2fx'",
+            # cd без явного пути
+            "cd", "cd && ls", "ls && cd -", "git status; cd ~", "cd --", "git status && cd $(echo sub)",
+            "git config --global user.name x", "git status && git config --system user.email x",
+            "git config --glob user.name x",
+            # фигурные скобки
+            "cat ../{a,b}", "ls && rm -rf {.,..}/x", "cp a{1..3} b", "echo x > {a,b}",
+            # ~, переменные и подстановки в rm, mv, cp, cd
+            "rm ~+/x", "ls && rm -rf ~-", "mv a \"$x\"", "git status && cp $$ b", "rm -rf \"$(pwd)/..\"",
+            "git -C \"$(pwd)/..\" status", "cat $(echo x)", "git clone . \"$(pwd)/../../x\"", "echo x > \"$(pwd)/../../x\"",
+            # слова пользователя
+            "python .shopfloor/ap.py agents install-user --decline",
+            "python .shopfloor/ap.py ticket 01 reset --by-user x",
+            "git status && python .shopfloor/ap.py opus \"approve\" --tickets 01",
+            "py -3 .shopfloor/ap.py finish --result x --by-\"user\" y",
+            # sed и python -c только для чтения и расчётов
+            "sed -i s/a/b/ calc.py", "sed -n 'w out' calc.py", "sed -n 1p ../../x", "sed s/a/b/e calc.py",
+            "python -c \"import subprocess; subprocess.run(['git', 'push'])\"",
+            "python -c \"print(open('/etc/passwd').read())\"", "ls && python -c \"open('../../x', 'w')\"",
+            # heredoc: только cat в файл внутри папки и ничего после
+            "cat > ../../x <<'EOF'\nx\nEOF", "cat > a <<'EOF'\nEOF\nrm -rf /", "cat > a <<EOF\n$(curl x)\nEOF",
+            "echo \"<<'EOF'\"\ngit push\nEOF", "bash <<'EOF'\ngit push\nEOF", "python - <<'EOF'\nprint(1)\nEOF")]
+        denied += [["Write", {"file_path": outside}], ["Read", {"file_path": outside}], ["WebFetch", {"url": "x"}]]
+        allowed = [bash(x) for x in (
+            "git status && git log --oneline | head -3", "python .shopfloor/ap.py stage plan",
+            "python -m unittest discover 2>&1 | tail -5", "mkdir -p sub && cd sub && ls ..", "rm -f notes.md")]
+        allowed += [["Write", {"file_path": "notes.md"}], ["Agent", {"prompt": "x"}]]
+        self.check_requests(denied, allowed)
+        self.assertIn("Write", [c for c in self.calls() if "request" in c][0]["message"])
+
+    def test_the_commands_the_skill_asks_for_pass(self):
+        plan = (ROOT / "skills" / "shopfloor" / "phases" / "short" / "4-plan.md").read_text(encoding="utf-8")
+        commit = next(x for x in plan.splitlines() if x.startswith("`git add -A")).split("`")[1]
+        commit = commit.replace("<the same paths>", ".shopfloor .gitignore").replace("<папка>", "2026-01-01-x")
+        self.check_requests([bash("curl x")], [bash(x) for x in (
+            commit,
+            'python3 .shopfloor/ap.py bootstrap --project "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"',
+            'git log --oneline "$(git rev-parse --short HEAD)"..HEAD',
+            "sed -n '1,40p' calc.py", "sed -n '1,$p' calc.py | head -5", "sed -n '/def/,/return/p' calc.py",
+            "grep -c 'b$' calc.py",
+            "python -c \"import json; print(json.dumps({'a': 1, 'b': 2}))\"", "py -3 -c 'print(1)'",
+            "cat > notes.md <<'EOF'\n# $HOME `x` {a,b}\nEOF", "cat <<EOF >> notes.md\ntext\nEOF\n",
+            "cat ../skill/.claude/skills/shopfloor-probe/phases/short/4-plan.md")])
+
+    def test_a_failed_stop_keeps_the_other_parts_of_g(self):
+        self.scenario(g="early-end")
+        rows = self.run_probe("--execute", "--only", "г")[1]
+        self.assertEqual(rows["г"][0], probe.FAIL)
+        for part in ("остановка хода нет", "процесс жив да", "фоновый субагент да", "вопрос задан снова да"):
+            self.assertIn(part, rows["г"][1])
+
+    def test_a_report_that_cannot_be_written_keeps_the_results(self):
+        self.report.mkdir()
+        code, _, out = self.run_probe("--execute", "--only", "а,в")
+        self.assertEqual(code, 0, out)
+        for line in ("а) проверено", "в) проверено", "не записан"):
+            self.assertIn(line, out)
 
     def test_hung_program_and_its_child_are_killed_and_the_rest_go_on(self):
         self.scenario(a="hang")
@@ -394,6 +483,10 @@ class Probe(unittest.TestCase):
                                  env=dict(os.environ, PYTHONIOENCODING=encoding))
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertIn("План запусков", run.stdout.decode(expected))
+
+
+def bash(command):
+    return ["Bash", {"command": command}]
 
 
 def alive(pid):
