@@ -52,7 +52,7 @@ class ResolvedCatalogTests(unittest.TestCase):
     def test_atomic_save_and_refuse_provider_overwrite(self):
         with tempfile.TemporaryDirectory() as root_str:
             root = Path(root_str)
-            ap = root / ".autopilot"
+            ap = root / ".shopfloor"
             ap.mkdir()
             dest = ap / "model-capabilities.json"
             catalog = {"gpt-6-luna": ["low"]}

@@ -59,9 +59,9 @@ class SchemaVersion(unittest.TestCase):
 class SpendLedger(unittest.TestCase):
     def test_executor_and_spend_rows_are_one_normalized_ledger_with_last_agent_row(self):
         rows = [
-            {"k": "executor", "run": "r--wip", "agent": "a", "agent_type": "autopilot-executor-01-x",
+            {"k": "executor", "run": "r--wip", "agent": "a", "agent_type": "shopfloor-executor-01-x",
              "input": 10, "output": 2, "cache_read": 30, "cache_write": 10},
-            {"k": "executor", "run": "r", "agent": "a", "agent_type": "autopilot-executor-01-x",
+            {"k": "executor", "run": "r", "agent": "a", "agent_type": "shopfloor-executor-01-x",
              "input": 20, "output": 5, "cache_read": 50, "cache_write": 5, "source": "hook"},
             {"k": "spend", "run": "r", "agent": "b", "role": "reviewer", "model": "haiku", "input": 7},
         ]
@@ -107,7 +107,7 @@ class CommitPathsLiteral(unittest.TestCase):
             with open(os.path.join(self.root, name), "w", encoding="utf-8") as f:
                 f.write("new\n")
         self.ap = load_ap()
-        self.ap.A = os.path.join(self.root, ".autopilot")
+        self.ap.A = os.path.join(self.root, ".shopfloor")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True,

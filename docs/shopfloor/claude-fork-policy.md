@@ -19,8 +19,8 @@ Strict routing protects against **the orchestrating Claude** delegating work to 
 
 | Path | Who starts it | Covered today? |
 |---|---|---|
-| Agent call with `subagent_type: autopilot-…` | Claude | yes: guard + attestation + T07 gate |
-| Agent call that forks (no or non-Shopfloor `subagent_type`) | Claude | yes: the guard denies any name outside the `autopilot-…` regex |
+| Agent call with `subagent_type: shopfloor-…` | Claude | yes: guard + attestation + T07 gate |
+| Agent call that forks (no or non-Shopfloor `subagent_type`) | Claude | yes: the guard denies any name outside the `shopfloor-…` regex |
 | `/subtask`, `/fork` typed in chat | owner | **no** |
 
 So the gap is an **owner action**, not an orchestrator escape. Its real risk: the owner forks while a ticket is open, the fork edits the ticket's zone on the main model, and the routed agent's attestation still exists, so `ticket done` passes for work the routed model did not do.
@@ -38,7 +38,7 @@ So the gap is an **owner action**, not an orchestrator escape. Its real risk: th
 
 - 1 is honest and immediate.
 - 2 is cheap, independent of the guard, and fail-closed.
-- 3 is the only real block for the owner path, but it is worth building only if the live check shows `UserPromptSubmit` fires for `/subtask`. Probe: in `autopilot-t08-probe`, install a `UserPromptSubmit` hook that logs the payload, type `/subtask say hello`, check for a line.
+- 3 is the only real block for the owner path, but it is worth building only if the live check shows `UserPromptSubmit` fires for `/subtask`. Probe: in `shopfloor-t08-probe`, install a `UserPromptSubmit` hook that logs the payload, type `/subtask say hello`, check for a line.
 - 4 adds complexity for a weak guarantee: attestation proves the routed agent ran, not who typed each line.
 
 ## Live check (2026-10-29, desktop app, Claude Code 2.1.302)

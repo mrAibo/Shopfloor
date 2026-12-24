@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Посадка таска: проверка, коммит зоны, `done` — те же правила для `ap.py ticket NN land` и для другой программы.
 
-`land_ticket` — действие целиком (docs/autopilot/core-api.md), `land_to` — то же внутри команды. Здесь же запуск команд
+`land_ticket` — действие целиком (docs/shopfloor/core-api.md), `land_to` — то же внутри команды. Здесь же запуск команд
 из interfaces.md, подсчёт тестов и единственный коммит (`commit_paths`). Без печати и выхода, отказ — RunError.
 """
 
@@ -231,7 +231,7 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
     extra = split_paths(include)
     flying = [z for x in state.get("tickets") or [] if x["id"] != i and x.get("status") in ACTIVE_EXECUTOR
               for z in x.get("zone") or []]
-    allowed = [".autopilot", ".env.example"] + flying + split_paths(allow) + extra
+    allowed = [os.path.basename(base), ".env.example"] + flying + split_paths(allow) + extra
     current = porcelain(base)
     if current is None:
         red("вне зоны", "git не отвечает")
@@ -284,8 +284,8 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
     for line in review_signals(base, files, status)[:3]:
         notes.append("land %s: сигнал обхода — %s" % (i, line))
     try:
-        sha = commit_paths(base, files, message.strip(), ["Autopilot-Run: " + run_key(state.get("dir")),
-                                                          "Requirements: " + reqs, "Autopilot-Ticket: " + i])
+        sha = commit_paths(base, files, message.strip(), ["Shopfloor-Run: " + run_key(state.get("dir")),
+                                                          "Requirements: " + reqs, "Shopfloor-Ticket: " + i])
     except OSError as exc:
         red("коммит", "git отказал (%s)" % exc, "сбой машины, не кода: ticket %s fail --note \"git отказал\" и вопрос пользователю" % i)
     if sha is None:

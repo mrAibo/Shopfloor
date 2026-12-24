@@ -13,14 +13,14 @@ sys.path.insert(0, str(TOOLS))
 import claude_attest as attest
 
 PRE_INSIDE = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-              "agent_id": "a1", "agent_type": "autopilot-executor-01-calc",
+              "agent_id": "a1", "agent_type": "shopfloor-executor-01-calc",
               "effort": {"level": "low"}, "tool_input": {"command": "secret"}}
 POST_AGENT = {"hook_event_name": "PostToolUse", "tool_name": "Agent",
-              "tool_input": {"subagent_type": "autopilot-executor-01-calc", "prompt": "x"},
+              "tool_input": {"subagent_type": "shopfloor-executor-01-calc", "prompt": "x"},
               "tool_response": {"status": "completed", "agentId": "a1",
                                 "resolvedModel": "claude-haiku-5-5", "totalDurationMs": 1000}}
 STOP = {"hook_event_name": "SubagentStop", "agent_id": "a1",
-        "agent_type": "autopilot-executor-01-calc", "agent_transcript_path": "/t/a1.jsonl",
+        "agent_type": "shopfloor-executor-01-calc", "agent_transcript_path": "/t/a1.jsonl",
         "last_assistant_message": "private"}
 
 
@@ -29,7 +29,7 @@ class AttestTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.ap = self.root / ".autopilot"
+        self.ap = self.root / ".shopfloor"
         self.ap.mkdir()
         (self.ap / "state.js").write_text("window.STATE = {}", encoding="utf-8")
         self.log = self.ap / "attestations.jsonl"
@@ -38,7 +38,7 @@ class AttestTests(unittest.TestCase):
         import gate_sign
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name}):
             gate_sign.ensure_key()
             line = attest.record(PRE_INSIDE, self.root)
             self.assertNotIn("sig", line)  # state.js has no gateSigned mark
@@ -63,7 +63,7 @@ class AttestTests(unittest.TestCase):
         self.assertEqual(self.run_hook(PRE_INSIDE).returncode, 0)
         (line,) = self.lines()
         self.assertEqual(line["effort"], "low")
-        self.assertEqual(line["agent_type"], "autopilot-executor-01-calc")
+        self.assertEqual(line["agent_type"], "shopfloor-executor-01-calc")
         text = self.log.read_text(encoding="utf-8")
         self.assertNotIn("command", text)
         self.assertNotIn("secret", text)
@@ -72,7 +72,7 @@ class AttestTests(unittest.TestCase):
         self.assertEqual(self.run_hook(POST_AGENT).returncode, 0)
         (line,) = self.lines()
         self.assertEqual(line["resolved_model"], "claude-haiku-5-5")
-        self.assertEqual(line["agent_type"], "autopilot-executor-01-calc")
+        self.assertEqual(line["agent_type"], "shopfloor-executor-01-calc")
         self.assertEqual(line["agent_id"], "a1")
         self.assertEqual(line["status"], "completed")
         self.assertNotIn('"x"', self.log.read_text(encoding="utf-8"))
@@ -101,7 +101,7 @@ class AttestTests(unittest.TestCase):
         self.assertEqual(self.run_hook(POST_AGENT).returncode, 0)
         self.assertEqual([line["transcript_path"] for line in self.lines()], [None, None])
 
-    def test_non_autopilot_agent_ignored(self):
+    def test_non_shopfloor_agent_ignored(self):
         pre = dict(PRE_INSIDE, agent_type="Explore")
         self.assertEqual(self.run_hook(pre).returncode, 0)
         self.assertFalse(self.log.exists())
@@ -131,7 +131,7 @@ class AttestTests(unittest.TestCase):
         (row,) = rows
         self.assertEqual((row["k"], row["agent_type"], row["turns"], row["input"], row["output"],
                           row["cache_read"], row["cache_write"]),
-                         ("executor", "autopilot-executor-01-calc", 2, 20, 8, 100, 0))
+                         ("executor", "shopfloor-executor-01-calc", 2, 20, 8, 100, 0))
         self.assertEqual(len(self.lines()), 1)                    # аттестация записана как прежде
         self.assertNotIn("private", (self.ap / "run-log.jsonl").read_text(encoding="utf-8"))
 
@@ -145,27 +145,27 @@ class AttestTests(unittest.TestCase):
     def test_run_log_model_and_effort_come_from_the_agent_profile(self):
         agents = self.root / ".claude" / "agents"
         agents.mkdir(parents=True)
-        (agents / "autopilot-executor-01-calc.md").write_bytes(
-            b"---\nname: autopilot-executor-01-calc\nmodel: haiku\neffort: high\n---\nbody\n")
-        row = self.usage_row({"agent_type": "autopilot-executor-01-calc", "agent_id": "a1"})
+        (agents / "shopfloor-executor-01-calc.md").write_bytes(
+            b"---\nname: shopfloor-executor-01-calc\nmodel: haiku\neffort: high\n---\nbody\n")
+        row = self.usage_row({"agent_type": "shopfloor-executor-01-calc", "agent_id": "a1"})
         self.assertEqual((row["model"], row["effort"]), ("haiku", "high"))
 
     def test_run_log_model_falls_back_to_resolved_model_of_the_attestation(self):
         attest.record(PRE_INSIDE, self.root)                       # effort: low
         attest.record(POST_AGENT, self.root)                       # resolvedModel: claude-haiku-5-5
-        row = self.usage_row({"agent_type": "autopilot-executor-01-calc", "agent_id": "a1"})
+        row = self.usage_row({"agent_type": "shopfloor-executor-01-calc", "agent_id": "a1"})
         self.assertEqual((row["model"], row["effort"]), ("claude-haiku-5-5", "low"))
 
     def test_run_log_model_and_effort_stay_empty_without_any_evidence(self):
-        row = self.usage_row({"agent_type": "autopilot-executor-01-calc", "agent_id": "a1"})
+        row = self.usage_row({"agent_type": "shopfloor-executor-01-calc", "agent_id": "a1"})
         self.assertNotIn("model", row)
         self.assertNotIn("effort", row)
 
     def test_run_log_role_follows_the_profile_name(self):
         reply = json.dumps({"message": {"id": "a", "role": "assistant", "usage": {"input_tokens": 1}}})
-        names = {"autopilot-reviewer-x": "reviewer", "autopilot-explorer-x": "explorer",
-                 "autopilot-acceptance-x": "acceptance", "autopilot-executor-x": "executor",
-                 "autopilot-executor-repair-x": "executor", "foreign-x": "agent"}
+        names = {"shopfloor-reviewer-x": "reviewer", "shopfloor-explorer-x": "explorer",
+                 "shopfloor-acceptance-x": "acceptance", "shopfloor-executor-x": "executor",
+                 "shopfloor-executor-repair-x": "executor", "foreign-x": "agent"}
         for name in names:                         # хук чужое имя отсекает, log_usage роль всё равно «agent»
             stop = dict(self.stop_with_transcript([reply]), agent_type=name)
             attest.log_usage({"event": "SubagentStop", "agent_type": name,
@@ -197,7 +197,7 @@ class AttestTests(unittest.TestCase):
         ours = [(event, e["matcher"]) for event, entries in content["hooks"].items()
                 for e in entries if "claude_attest.py" in json.dumps(e)]
         self.assertEqual(sorted(ours), [("PostToolUse", "Agent"), ("PreToolUse", "*"),
-                                        ("SubagentStop", "autopilot-.*")])
+                                        ("SubagentStop", "shopfloor-.*")])
         self.assertEqual(len(content["hooks"]["PreToolUse"]), 2)  # unrelated hook kept
         inner = content["hooks"]["PostToolUse"][0]["hooks"][0]
         self.assertEqual(inner["command"], str(Path(sys.executable).resolve()))

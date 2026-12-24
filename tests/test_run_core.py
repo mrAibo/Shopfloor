@@ -24,7 +24,7 @@ MANIFEST = "| ID | Q | S | W | T |\n|---|---|---|---|---|\n| R01 | «один» 
 
 
 def project(root, status="open", **state):
-    base = Path(root) / ".autopilot"
+    base = Path(root) / ".shopfloor"
     (base / RUN / "tickets").mkdir(parents=True)
     (base / RUN / "manifest.md").write_text(MANIFEST % status, encoding="utf-8")
     state_io.write_state_file(str(base / "state.js"), dict({"slug": "demo", "dir": RUN}, **state))
@@ -91,7 +91,7 @@ class Core(unittest.TestCase):
             with run_core.locked(base):
                 self.assertEqual(code("plan", "t1", timeout=0), "busy")
             self.assertEqual(code("plan", "t1", where=root), "no-wait")
-            self.assertEqual(os.listdir(root), [".autopilot"])        # в папке без прогона state.lock не появился
+            self.assertEqual(os.listdir(root), [".shopfloor"])        # в папке без прогона state.lock не появился
             self.assertEqual((Path(base) / "state.js").read_bytes(), before)
 
 
@@ -141,7 +141,7 @@ class Moves(unittest.TestCase):
                      ["ticket", "01", "done", "--tests", "3/0", "--commit", sha[cli]], ["ticket", "02", "start"],
                      ["ticket", "02", "fail", "--note", "стоп"], ["ticket", "02", "reset", "--by-user", "давай ещё"]):
             r = subprocess.run([sys.executable, str(Path(cli) / "ap.py"), *args, "--no-serve"], capture_output=True,
-                               text=True, encoding="utf-8", env=dict(os.environ, AUTOPILOT_HOME=self.tmp.name))
+                               text=True, encoding="utf-8", env=dict(os.environ, SHOPFLOOR_HOME=self.tmp.name))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         run_moves.move_stage(core, "build")
         self.assertIsNone(run_core.status(core)["waiting"])              # работа пошла дальше — ожидание закрыто
@@ -212,7 +212,7 @@ class Life(Harness):
         cli.init()
         run_life.start_run(core.a, "repair-bot", title="Бот", skill_dir=test_ap.SKILL)
         self.assertEqual(self.shape(core.a), self.shape(cli.a))
-        self.assertIn(".autopilot/state.lock", (Path(core.root) / ".gitignore").read_text(encoding="utf-8"))
+        self.assertIn(".shopfloor/state.lock", (Path(core.root) / ".gitignore").read_text(encoding="utf-8"))
         before = (Path(core.a) / "state.js").read_bytes()
         self.refused(run_life.start_run, core.a, "second")                        # идёт прогон
         self.refused(run_life.start_run, core.a, "../x", force=True)
@@ -226,7 +226,7 @@ class Life(Harness):
         other = tempfile.mkdtemp(prefix="ap-core-")
         self.addCleanup(shutil.rmtree, other, True)
         shutil.copytree(h.root, other, dirs_exist_ok=True)
-        core = os.path.join(other, ".autopilot")
+        core = os.path.join(other, ".shopfloor")
         code, out = h.ap("finish", "--result", "готово")
         self.assertEqual(code, 0, out)
         run_life.finish_run(core, "готово")
@@ -266,7 +266,7 @@ class PlanAndLand(Harness):
     def project(self):
         h = self.harness()
         h.plan()
-        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .shopfloor/chk.py`\n" % sys.executable)
         self.check(h, self.CHECK)
         for key, value in (("user.name", "t"), ("user.email", "t@t")):
             h.git("config", key, value)
@@ -306,7 +306,7 @@ class PlanAndLand(Harness):
                          cli.manifest().replace(cli.state()["tickets"][0]["commit"], "SHA"))
         for h in (cli, core):
             self.assertEqual(h.git("log", "-1", "--format=%s", "--name-only").stdout.split(), ["T01:", "каркас", "src/core/a.py"])
-            self.assertIn("Autopilot-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
+            self.assertIn("Shopfloor-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
 
     def test_a_bad_plan_is_recorded_and_a_red_land_commits_nothing(self):
         h = self.project()
@@ -356,7 +356,7 @@ class PlanAndLand(Harness):
         self.assertEqual(h.state()["targetedLands"], ["01"])
         h.write("interfaces.md", "")
         self.assertIn("Полная проверка", str(self.refused(run_land.check_run, h.a)))      # не тупик молча, а что вписать
-        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .shopfloor/chk.py`\n" % sys.executable)
         self.check(h, self.CHECK)
         self.assertIn("3 тестов", run_land.check_run(h.a)[0])
         self.assertEqual((h.state()["targetedLands"], h.state()["tests"]), ([], {"passed": 3, "failed": 0}))

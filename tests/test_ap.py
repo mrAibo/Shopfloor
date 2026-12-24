@@ -1,7 +1,7 @@
-"""Тесты skills/shopfloor/tools/ap.py — учёта прогона Autopilot.
+"""Тесты skills/shopfloor/tools/ap.py — учёта прогона Shopfloor.
 
 Запуск из корня репозитория:  python3 -m unittest discover -s tests
-Каждый тест поднимает временный git-репозиторий с .autopilot/ и зовёт ap.py
+Каждый тест поднимает временный git-репозиторий с .shopfloor/ и зовёт ap.py
 как оркестратор — отдельным процессом, без сервера (--no-serve).
 """
 
@@ -59,11 +59,11 @@ class Run(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="ap-test-")
         self.git("init", "-q")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
-        self.a = os.path.join(self.root, ".autopilot")
+        self.a = os.path.join(self.root, ".shopfloor")
         os.makedirs(self.a)
         self.home = tempfile.mkdtemp(prefix="ap-home-")
         # Env (not just ap()) so controller subprocesses find the same key.
-        self._home_env = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": self.home})
+        self._home_env = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": self.home})
         self._home_env.start()
         shutil.copy(TEMPLATE, os.path.join(self.a, "dashboard.html"))
         shutil.copy(AP, os.path.join(self.a, "ap.py"))
@@ -87,7 +87,7 @@ class Run(unittest.TestCase):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True, encoding="utf-8")
 
     def ap(self, *args):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home)
         r = subprocess.run([sys.executable, os.path.join(self.a, "ap.py")] + list(args) + ["--no-serve"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=self.root)
         return r.returncode, r.stdout + ("\n[stderr] " + r.stderr[-2000:] if r.returncode and r.stderr else "")
@@ -220,10 +220,10 @@ class Run(unittest.TestCase):
         self.assertEqual([x["status"] for x in s["stages"]], ["active"] + ["pending"] * 7)
         self.assertRegex(s["startedAt"], r"T\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
         self.assertIn("в работе", read(os.path.join(self.a, "README.md")))
-        self.assertIn(".autopilot/serve.*", read(os.path.join(self.root, ".gitignore")))
-        self.assertIn(".autopilot/worktrees/", read(os.path.join(self.root, ".gitignore")))
-        self.assertIn(".autopilot/model-capabilities.json", read(os.path.join(self.root, ".gitignore")))
-        self.assertIn(".autopilot/history-cache.json", read(os.path.join(self.root, ".gitignore")))
+        self.assertIn(".shopfloor/serve.*", read(os.path.join(self.root, ".gitignore")))
+        self.assertIn(".shopfloor/worktrees/", read(os.path.join(self.root, ".gitignore")))
+        self.assertIn(".shopfloor/model-capabilities.json", read(os.path.join(self.root, ".gitignore")))
+        self.assertIn(".shopfloor/history-cache.json", read(os.path.join(self.root, ".gitignore")))
         self.assertIn("window.STATE={", read(os.path.join(self.a, "dashboard.html")))
 
     def test_init_records_skill_version(self):
@@ -624,7 +624,7 @@ class Run(unittest.TestCase):
         # ported from upstream f50d1b1: `coverage --help` used to record zeros and pass G2
         code, out = self.ap("--help")
         self.assertEqual(code, 0)
-        self.assertIn("Учёт прогона Autopilot", out)
+        self.assertIn("Учёт прогона Shopfloor", out)
         self.assertFalse(os.path.exists(os.path.join(self.a, "state.js")))
         self.init()
         self.ap("coverage", "found=2", "fixed=1", "deferred=0")
@@ -676,7 +676,7 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 0, out)
         route = self.state()["tickets"][0]["routing"]
         self.assertTrue(route["verified"])
-        self.assertIn("autopilot-executor-01-karkas", route["agentType"])
+        self.assertIn("shopfloor-executor-01-karkas", route["agentType"])
         self.assertTrue(os.path.isfile(os.path.join(self.root, route["agentFile"])))
         code, out = self.ap("ticket", "01", "start")
         self.assertEqual(code, 0, out)
@@ -709,7 +709,7 @@ class Run(unittest.TestCase):
         """Sign a hook line like claude_attest.py does in a gateSigned run."""
         if isinstance(line, str) or not self.state().get("gateSigned"):
             return line
-        with mock.patch.dict(os.environ, {"AUTOPILOT_HOME": self.home}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": self.home}):
             return dict(line, sig=gate_sign.sign(line))
 
     def attest(self, *lines):
@@ -756,8 +756,8 @@ class Run(unittest.TestCase):
         agent = self.routed_ticket()
         self.assert_blocked("attestations.jsonl")
         # Malformed lines and another agent's evidence are not evidence either.
-        self.attest("{", "[]", self.post("autopilot-executor-02-priem"),
-                    self.pre("autopilot-executor-02-priem"))
+        self.attest("{", "[]", self.post("shopfloor-executor-02-priem"),
+                    self.pre("shopfloor-executor-02-priem"))
         self.assert_blocked(agent)
 
     def test_strict_claude_done_blocked_on_wrong_model(self):
@@ -1047,7 +1047,7 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 0, output)
         route = self.state()["tickets"][0]["routing"]
         self.assertEqual(route["effort"], "medium")
-        self.assertEqual(route["policyFile"], ".autopilot/model-policy.json")
+        self.assertEqual(route["policyFile"], ".shopfloor/model-policy.json")
         self.assertEqual(len(route["policySha"]), 64)
         code, output = self.ap("ticket", "01", "start")
         self.assertEqual(code, 0, output)
@@ -1486,7 +1486,7 @@ class Run(unittest.TestCase):
         for role, (model, effort) in expected.items():
             with self.subTest(role=role):
                 agent = roles[role]
-                self.assertEqual(agent["agentType"], "autopilot-%s-%s" % (role, run_id))
+                self.assertEqual(agent["agentType"], "shopfloor-%s-%s" % (role, run_id))
                 self.assertEqual((agent["model"], agent["effort"]), (model, effort))
                 with open(os.path.join(self.root, agent["agentFile"]), "rb") as f:
                     self.assertEqual(hashlib.sha256(f.read()).hexdigest(), agent["profileSha"])
@@ -1510,9 +1510,9 @@ class Run(unittest.TestCase):
         self.assertNotIn("roleAgents", self.state())
         # два профиля таска + четыре постоянных лёгких, которые пишет `init` обычного прогона; ролей прогона нет
         self.assertEqual(sorted(os.listdir(os.path.join(self.root, ".claude", "agents"))),
-                         ["autopilot-acceptance.md", "autopilot-executor-01-karkas.md",
-                          "autopilot-executor-02-priem.md", "autopilot-executor.md",
-                          "autopilot-explorer.md", "autopilot-reviewer.md"])
+                         ["shopfloor-acceptance.md", "shopfloor-executor-01-karkas.md",
+                          "shopfloor-executor-02-priem.md", "shopfloor-executor.md",
+                          "shopfloor-explorer.md", "shopfloor-reviewer.md"])
 
     # ── strict Claude runs: one pre-registered repair executor for fix tickets (T17) ──
     def applied_strict_claude_plan(self):
@@ -1548,7 +1548,7 @@ class Run(unittest.TestCase):
         repair = state["repairAgent"]
         self.assertEqual(payload["repairAgent"], repair)
         run_id = state["dir"].replace("--wip", "")
-        self.assertEqual(repair["agentType"], "autopilot-executor-repair-" + run_id)
+        self.assertEqual(repair["agentType"], "shopfloor-executor-repair-" + run_id)
         self.assertEqual((repair["model"], repair["effort"]), ("sonnet", "high"))
         text = read(os.path.join(self.root, repair["agentFile"]))
         self.assertIn("tools: Read, Grep, Glob, Bash, Edit, Write\n", text)
@@ -1709,7 +1709,7 @@ class Run(unittest.TestCase):
             json.dump({"provider": "anthropic", "model_selection": True,
                        "models": {"haiku": ["low", "high"], "sonnet": ["medium", "high"]}}, out)
         conflict = os.path.join(self.root, ".claude", "agents",
-                                "autopilot-executor-02-priem.md")
+                                "shopfloor-executor-02-priem.md")
         os.makedirs(os.path.dirname(conflict), exist_ok=True)
         with open(conflict, "w", encoding="utf-8") as out:
             out.write("user-owned profile: do not overwrite")
@@ -1718,7 +1718,7 @@ class Run(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("профиль существует", output)
         self.assertFalse(os.path.exists(os.path.join(
-            self.root, ".claude", "agents", "autopilot-executor-01-karkas.md")))
+            self.root, ".claude", "agents", "shopfloor-executor-01-karkas.md")))
         with open(conflict, encoding="utf-8") as profile_file:
             self.assertEqual(profile_file.read(),
                              "user-owned profile: do not overwrite")
@@ -1771,7 +1771,7 @@ class Run(unittest.TestCase):
             self.assertEqual(code, 0, msg)
         self.attest_routes()
         self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Autopilot Controller Test")
+        self.git("config", "user.name", "Shopfloor Controller Test")
         os.makedirs(os.path.join(self.root, "src", "core"), exist_ok=True)
         os.makedirs(os.path.join(self.root, "src", "bot"), exist_ok=True)
         with open(os.path.join(self.root, "src", "core", "calc.py"), "w", encoding="utf-8") as f:
@@ -1880,7 +1880,7 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.attest_routes()
         self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Autopilot Test")
+        self.git("config", "user.name", "Shopfloor Test")
         os.makedirs(os.path.join(self.root, "src", "core"), exist_ok=True)
         with open(os.path.join(self.root, "src", "core", "calc.py"), "w", encoding="utf-8") as out:
             out.write("def add(a, b):\n    return a - b\n")
@@ -1931,18 +1931,18 @@ class Run(unittest.TestCase):
         self.plan(sequential=True)
         self.ap("tickets")
         self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Autopilot Cargo Test")
+        self.git("config", "user.name", "Shopfloor Cargo Test")
         src = os.path.join(self.root, "src", "core")
         os.makedirs(src, exist_ok=True)
         with open(os.path.join(src, "lib.rs"), "w", encoding="utf-8") as out:
             out.write("pub fn add(a: i32, b: i32) -> i32 { a - b }\n")
         with open(os.path.join(self.root, "Cargo.toml"), "w", encoding="utf-8") as out:
-            out.write('[package]\nname="autopilot_host_fixture"\nversion="0.1.0"\n'
+            out.write('[package]\nname="shopfloor_host_fixture"\nversion="0.1.0"\n'
                       'edition="2021"\n[lib]\npath="src/core/lib.rs"\n')
         tests = os.path.join(self.root, "tests")
         os.makedirs(tests, exist_ok=True)
         with open(os.path.join(tests, "smoke.rs"), "w", encoding="utf-8") as out:
-            out.write("use autopilot_host_fixture::add;\n"
+            out.write("use shopfloor_host_fixture::add;\n"
                       "#[test]\nfn test_add() { assert_eq!(add(2,3),5); }\n")
         generate = subprocess.run(
             ["cargo", "generate-lockfile", "--offline",
@@ -1981,7 +1981,7 @@ class Run(unittest.TestCase):
     def test_host_side_finalize_then_land_and_done(self):
         self.plan(isolated=True)
         self.ap("tickets")
-        self.git("config", "user.name", "Autopilot Test")
+        self.git("config", "user.name", "Shopfloor Test")
         self.git("config", "user.email", "test@example.invalid")
         self.git("add", ".gitignore")
         self.commit("bootstrap")
@@ -2009,7 +2009,7 @@ class Run(unittest.TestCase):
     def prepared_isolated_ticket(self):
         self.plan(isolated=True)
         self.ap("tickets")
-        self.git("config", "user.name", "Autopilot Test")
+        self.git("config", "user.name", "Shopfloor Test")
         self.git("config", "user.email", "test@example.invalid")
         with open(os.path.join(self.root, "test_calc.py"), "w", encoding="utf-8") as f:
             f.write("import unittest\n"
@@ -2091,7 +2091,7 @@ class Run(unittest.TestCase):
         self.assertTrue(self.state()["isolateTickets"])
         self.assertFalse(self.state()["strictRouting"])
         self.ap("tickets")
-        self.git("config", "user.name", "Autopilot Sequential Fixture")
+        self.git("config", "user.name", "Shopfloor Sequential Fixture")
         self.git("config", "user.email", "test@example.invalid")
         os.makedirs(os.path.join(self.root, "src", "core"), exist_ok=True)
         with open(os.path.join(self.root, "src", "core", "calc.py"), "w", encoding="utf-8") as f:
@@ -2778,7 +2778,7 @@ class Run(unittest.TestCase):
 
     def test_finish_with_forged_gate_record_ignores_by_user(self):
         self.ready_to_finish()
-        gate_sign.ensure_key()                                  # ключ в AUTOPILOT_HOME
+        gate_sign.ensure_key()                                  # ключ в SHOPFLOOR_HOME
         os.makedirs(os.path.dirname(self.record_file()), exist_ok=True)
         with open(self.record_file(), "w", encoding="utf-8") as f:
             f.write("не запись")
@@ -2817,7 +2817,7 @@ class Run(unittest.TestCase):
         self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
         tools = os.path.join(outside, "tools")
         shutil.copytree(os.path.join(SKILL, "tools"), tools, ignore=shutil.ignore_patterns("__pycache__"))
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home)
 
         def check():
             r = subprocess.run([sys.executable, os.path.join(tools, "ap.py"), "git-check"],
@@ -2896,7 +2896,7 @@ class Run(unittest.TestCase):
         self.assertTrue(note.startswith("! "), note)
         self.assertEqual(read(self.shared_attestations()), '{"ts": "1"}\n')
 
-    PERMANENT = ("autopilot-executor", "autopilot-reviewer", "autopilot-acceptance", "autopilot-explorer")
+    PERMANENT = ("shopfloor-executor", "shopfloor-reviewer", "shopfloor-acceptance", "shopfloor-explorer")
 
     def profile(self, name, folder=".claude/agents", ext=".md"):
         path = os.path.join(self.root, *folder.split("/"), name + ext)
@@ -2909,15 +2909,15 @@ class Run(unittest.TestCase):
         """Свои профили в state.js, постоянные, чужие, профили другого незавершённого прогона, сирота."""
         if claim:
             s = self.state()
-            s["tickets"][0]["routing"] = {"agentType": "autopilot-executor-01-mine",
-                                          "agentFile": ".claude/agents/autopilot-executor-01-mine.md"}
-            s["tickets"][1]["escalatedFrom"] = {"agentType": "autopilot-executor-02-shared"}
-            s["roleAgents"] = {"reviewer": {"agentType": "autopilot-reviewer-mine",
-                                            "agentFile": ".claude/agents/autopilot-reviewer-mine.md"}}
-            s["repairAgent"] = {"agentType": "autopilot-executor-fix-mine",
-                                "agentFile": ".codex/agents/autopilot-executor-fix-mine.toml"}
-            s["opusAgents"] = {"reviewer": "autopilot-reviewer-opus-mine",
-                               "repair": "autopilot-executor-01-link"}   # файл-ссылка, если ОС даёт её сделать
+            s["tickets"][0]["routing"] = {"agentType": "shopfloor-executor-01-mine",
+                                          "agentFile": ".claude/agents/shopfloor-executor-01-mine.md"}
+            s["tickets"][1]["escalatedFrom"] = {"agentType": "shopfloor-executor-02-shared"}
+            s["roleAgents"] = {"reviewer": {"agentType": "shopfloor-reviewer-mine",
+                                            "agentFile": ".claude/agents/shopfloor-reviewer-mine.md"}}
+            s["repairAgent"] = {"agentType": "shopfloor-executor-fix-mine",
+                                "agentFile": ".codex/agents/shopfloor-executor-fix-mine.toml"}
+            s["opusAgents"] = {"reviewer": "shopfloor-reviewer-opus-mine",
+                               "repair": "shopfloor-executor-01-link"}   # файл-ссылка, если ОС даёт её сделать
             with open(os.path.join(self.a, "state.js"), "w", encoding="utf-8") as f:
                 f.write("window.STATE =\n" + json.dumps(s, ensure_ascii=False))
         other = os.path.join(self.a, "2026-01-01-other--wip")
@@ -2925,22 +2925,22 @@ class Run(unittest.TestCase):
         with open(os.path.join(other, "state.js"), "w", encoding="utf-8") as f:
             f.write("window.STATE =\n" + json.dumps({
                 "dir": "2026-01-01-other--wip", "finishedAt": None,
-                "tickets": [{"id": "01", "routing": {"agentType": "autopilot-executor-02-shared"}},
-                            {"id": "02", "routing": {"agentType": "autopilot-executor-09-theirs"}}]}))
-        self.mine = [self.profile("autopilot-executor-01-mine"), self.profile("autopilot-reviewer-mine"),
-                     self.profile("autopilot-executor-fix-mine", ".codex/agents", ".toml"),
-                     self.profile("autopilot-reviewer-opus-mine"),
-                     self.profile("autopilot-executor-01-mine", ".codex/agents", ".toml")]
+                "tickets": [{"id": "01", "routing": {"agentType": "shopfloor-executor-02-shared"}},
+                            {"id": "02", "routing": {"agentType": "shopfloor-executor-09-theirs"}}]}))
+        self.mine = [self.profile("shopfloor-executor-01-mine"), self.profile("shopfloor-reviewer-mine"),
+                     self.profile("shopfloor-executor-fix-mine", ".codex/agents", ".toml"),
+                     self.profile("shopfloor-reviewer-opus-mine"),
+                     self.profile("shopfloor-executor-01-mine", ".codex/agents", ".toml")]
         self.kept = [self.profile(n) for n in self.PERMANENT] + [
-            self.profile("autopilot-executor-02-shared"), self.profile("autopilot-executor-09-theirs"),
+            self.profile("shopfloor-executor-02-shared"), self.profile("shopfloor-executor-09-theirs"),
             self.profile("my-own-helper"), self.profile("notes", ext=".txt"),
-            self.profile("autopilot-mine"), self.profile("autopilot-mine", ".codex/agents", ".toml")]   # чужое имя с префиксом
-        self.orphan = self.profile("autopilot-reviewer-orphan")
+            self.profile("shopfloor-mine"), self.profile("shopfloor-mine", ".codex/agents", ".toml")]   # чужое имя с префиксом
+        self.orphan = self.profile("shopfloor-reviewer-orphan")
         self.link = None
         outside = os.path.join(self.root, "outside.md")
         with open(outside, "w", encoding="utf-8") as f:
             f.write("keep\n")
-        link = os.path.join(self.root, ".claude", "agents", "autopilot-executor-01-link.md")
+        link = os.path.join(self.root, ".claude", "agents", "shopfloor-executor-01-link.md")
         try:
             os.symlink(outside, link)
             self.link = link
@@ -2967,18 +2967,18 @@ class Run(unittest.TestCase):
         everything = self.mine + self.kept + [self.orphan]
         code, out = self.ap("agents", "prune")
         self.assertEqual(code, 0, out)
-        self.assertIn("autopilot-reviewer-orphan.md", out)
-        self.assertNotIn("autopilot-executor-01-mine.md", out)    # прогон ещё идёт — его профили держатся
+        self.assertIn("shopfloor-reviewer-orphan.md", out)
+        self.assertNotIn("shopfloor-executor-01-mine.md", out)    # прогон ещё идёт — его профили держатся
         self.assertTrue(all(os.path.exists(p) for p in everything))
         code, out = self.ap("agents", "prune", "--apply")
         self.assertEqual(code, 0, out)
         self.assertFalse(os.path.exists(self.orphan))
         self.assertTrue(all(os.path.exists(p) for p in self.mine + self.kept))
         self.ap("finish", "--result", "готово")                   # после сдачи его профили — тоже мусор
-        self.profile("autopilot-reviewer-orphan")
+        self.profile("shopfloor-reviewer-orphan")
         code, out = self.ap("agents", "prune", "--apply")
         self.assertEqual(code, 0, out)
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".claude", "agents", "autopilot-reviewer-orphan.md")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".claude", "agents", "shopfloor-reviewer-orphan.md")))
         self.assertTrue(all(os.path.exists(p) for p in self.kept))
 
     def test_profile_delete_failure_is_a_note_not_a_crash(self):
@@ -3116,7 +3116,7 @@ class Run(unittest.TestCase):
         os.remove(os.path.join(self.a, "run_log.py"))
 
     def ap_stderr(self, *args):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home)
         r = subprocess.run([sys.executable, os.path.join(self.a, "ap.py")] + list(args) + ["--no-serve"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=self.root)
         return r.returncode, r.stdout, r.stderr
@@ -3167,12 +3167,12 @@ class Run(unittest.TestCase):
     def test_report_run_uses_last_row_with_a_run_and_ignores_rows_without(self):
         row = lambda **f: json.dumps(dict({"t": "2026-01-01T10:00:00+00:00", "k": "ticket", "act": "start"}, **f))
         self.write_journal(row(run="old-run", id="01"), row(run="new-run", id="02"),
-                           json.dumps({"k": "executor", "agent_type": "autopilot-executor-x", "turns": 9}))
+                           json.dumps({"k": "executor", "agent_type": "shopfloor-executor-x", "turns": 9}))
         code, out, _ = self.ap_stderr("report-run")
         self.assertEqual(code, 0)
         self.assertIn("new-run", out)
         self.assertNotIn("old-run", out)
-        self.assertNotIn("autopilot-executor-x", out)
+        self.assertNotIn("shopfloor-executor-x", out)
 
     def test_report_run_without_any_run_name_is_one_line(self):
         self.write_journal(json.dumps({"k": "ticket", "id": "01", "act": "start"}))
@@ -3181,7 +3181,7 @@ class Run(unittest.TestCase):
 
     def test_init_ignores_run_log_in_git(self):
         self.init()
-        self.assertIn(".autopilot/run-log*.jsonl", read(os.path.join(self.root, ".gitignore")).splitlines())
+        self.assertIn(".shopfloor/run-log*.jsonl", read(os.path.join(self.root, ".gitignore")).splitlines())
 
     # ── Opus: propose / approve / status и plan-models (подтверждение пользователя) ──
 
@@ -3313,7 +3313,7 @@ class Run(unittest.TestCase):
     TOKEN = "sk-" + "A1b2C3d4E5f6G7h8I9j0"
 
     def assert_token_nowhere(self, *outputs):
-        """Ключ не попал ни в вывод, ни в один файл .autopilot (state.js, журналы)."""
+        """Ключ не попал ни в вывод, ни в один файл .shopfloor (state.js, журналы)."""
         for folder, _, names in os.walk(self.a):
             for name in names:
                 with open(os.path.join(folder, name), "rb") as stream:
@@ -3385,7 +3385,7 @@ class Run(unittest.TestCase):
         self.assertIn("premium tier", by_id["02"]["routing"]["reason"])
         self.assertNotIn("premium", by_id["01"]["routing"]["reason"])
         run_id = state["dir"].replace("--wip", "")
-        agents = {"reviewer": "autopilot-reviewer-opus-" + run_id, "repair": "autopilot-executor-repair-opus-" + run_id}
+        agents = {"reviewer": "shopfloor-reviewer-opus-" + run_id, "repair": "shopfloor-executor-repair-opus-" + run_id}
         self.assertEqual(state["opusAgents"], agents)
         for name in agents.values():
             profile = read(os.path.join(self.root, ".claude", "agents", name + ".md"))
@@ -3542,7 +3542,7 @@ class Run(unittest.TestCase):
         skill = self.fake_skill()
         self.init()
         self.edit_state(skillDir=skill)
-        self.bump(skill, "ap.py", "retry_policy.py", "claude_attest.py")      # claude_attest.py в .autopilot/ нет
+        self.bump(skill, "ap.py", "retry_policy.py", "claude_attest.py")      # claude_attest.py в .shopfloor/ нет
         code, out = self.ap("upgrade-tools")
         self.assertEqual(code, 0, out)
         self.assertIn("retry_policy.py", out)
@@ -3659,7 +3659,7 @@ class Wave2Docs(unittest.TestCase):
             self.assertRegex(unreleased, r"\*\*" + r + r"\b")
 
     def test_bash_hook_failure_documented(self):
-        text = self.doc("docs", "autopilot", "claude-code.md")
+        text = self.doc("docs", "shopfloor", "claude-code.md")
         section = text[text.index("### Bash hook failure"):]
         for needle in ("onFailure", "block", "ap.py", ".claude/settings.json",
                        "owner", "$(...)", "eval", "git.exe"):

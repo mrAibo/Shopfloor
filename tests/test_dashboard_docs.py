@@ -6,7 +6,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "skills/shopfloor/phases/dashboard-template.html"
-DOC = ROOT / "docs/autopilot/dashboard-views.md"
+DOC = ROOT / "docs/shopfloor/dashboard-views.md"
 README = ROOT / "mockups/dashboard-2026/README.md"
 
 

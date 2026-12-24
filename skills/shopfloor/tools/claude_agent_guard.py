@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional Claude Code PreToolUse guard for Autopilot strict subagent routes.
+"""Optional Claude Code PreToolUse guard for Shopfloor strict subagent routes.
 
 Install with a project-local hook matching Agent|Task. Claude's SubagentStart
 hook cannot block a launch; this runs BEFORE tool execution instead.
@@ -39,11 +39,11 @@ def opus_approved(state, name):
         return False
     agents = state.get("opusAgents")  # the role must also fit the agent kind
     if isinstance(agents, dict) and any(
-            role in roles and agents.get(role) == name and name.startswith(prefix)
-            for role, prefix in (("reviewer", "autopilot-reviewer-"), ("repair", "autopilot-executor-"))
+            role in roles and agents.get(role) == name and name.startswith(tuple(p + kind for p in state_io.PREFIXES))
+            for role, kind in (("reviewer", "reviewer-"), ("repair", "executor-"))
     ) and gate_sign.verify({"opusAgents": agents, "run": run}, approval.get("agentsSig")):
         return True
-    if not name.startswith("autopilot-executor-"):
+    if not name.startswith(tuple(p + "executor-" for p in state_io.PREFIXES)):
         return False
     # Every ticket that routes to this profile must be approved, not just one of them:
     # the later route match could otherwise settle on an unapproved sibling.
@@ -53,7 +53,7 @@ def opus_approved(state, name):
 
 
 def read_state(root):
-    path = Path(root) / ".autopilot" / "state.js"
+    path = Path(root) / state_io.FOLDER / "state.js"
     try:
         return state_io.read_state_file(path)
     except state_io.StateError:
@@ -85,9 +85,9 @@ def is_protected(target, root):
     path = os.path.normcase(os.path.realpath(os.path.join(root, target)))
     if os.path.commonpath((path, real_root)) != real_root:
         return False
-    # casefold: .Autopilot and .AUTOPILOT are the same folder on macOS and Windows
+    # casefold: .Shopfloor and .SHOPFLOOR are the same folder on macOS and Windows
     parts = path[len(real_root):].strip("\\/").replace("\\", "/").casefold().split("/")
-    if parts[0] == ".autopilot":
+    if parts[0] in state_io.FOLDERS:
         # top-level .py files are the verifiers themselves (ap, guard, gate_sign, ...)
         return len(parts) == 2 and (parts[1] in (
             "state.js", "attestations.jsonl", "model-capabilities.json")
@@ -116,7 +116,7 @@ def write_decision(payload, root):
     target = args.get("file_path") or args.get("notebook_path") if isinstance(args, dict) else None
     if not isinstance(target, str) or not target:
         return True, "No file target"
-    # A subagent gets the same fence as its Bash (manifest, tickets, ~/.autopilot); the main session
+    # A subagent gets the same fence as its Bash (manifest, tickets, ~/.shopfloor); the main session
     # keeps the short list: it edits manifest.md itself.
     subagent = bool(payload.get("agent_id") or payload.get("agent_type"))
     try:
@@ -125,16 +125,16 @@ def write_decision(payload, root):
         return True, "Outside project"
     if not protected:
         return True, "Not a protected file"
-    if not (Path(root) / ".autopilot" / "state.js").exists():
-        return True, "No Autopilot run"
+    if not (Path(root) / state_io.FOLDER / "state.js").exists():
+        return True, "No Shopfloor run"
     state = read_state(root)
     if state is None:
-        return False, "Existing Autopilot state is unreadable or malformed"
+        return False, "Existing Shopfloor state is unreadable or malformed"
     forged = forged_run(state, root)
     if forged:
         return False, forged
     if state.get("strictRouting") and not state.get("finishedAt"):
-        return False, "Autopilot run files are protected in strict runs"
+        return False, "Shopfloor run files are protected in strict runs"
     return True, "No active strict run"
 
 
@@ -188,11 +188,11 @@ def git_denial(args):
     if (sub in ("stash", "reset")
             or (sub == "checkout" and ("--" in rest or any(a in WHOLE_TREE for a in rest)))
             or (sub == "restore" and any(a in WHOLE_TREE for a in rest))):
-        return "git %s is forbidden for Autopilot subagents (shared worktree index)" % sub
+        return "git %s is forbidden for Shopfloor subagents (shared worktree index)" % sub
     # -f / --force in any short cluster (-fd, -df, -xdf); -n and --dry-run stay allowed
     if sub == "clean" and any(a == "--force" or (a.startswith("-") and not a.startswith("--")
                                                  and "f" in a) for a in rest[1:]):
-        return "git clean --force is forbidden for Autopilot subagents (deletes untracked work)"
+        return "git clean --force is forbidden for Shopfloor subagents (deletes untracked work)"
     return None
 
 
@@ -237,11 +237,11 @@ VAR_ASSIGN = re.compile(r"[A-Za-z_]\w*=.*")
 CMD_C_RE = re.compile(r"(?:^|[\s\"'/\\])cmd(?:\.exe)?[\"']?\s+(?:/\S+\s+)*?/{1,2}[ck]\s+(.*)$", re.I | re.S)
 PS_C_RE = re.compile(r"(?:^|[\s\"'/\\])(?:powershell|pwsh)(?:\.exe)?[\"']?\s+(?:\S+\s+)*?-c(?:ommand)?\s+(.*)$",
                      re.I | re.S)
-DENY_WRITE = "writes to or cd into .autopilot/, ~/.autopilot/ and .claude/agents/ are forbidden for Autopilot subagents"
+DENY_WRITE = "writes to or cd into .shopfloor/, .autopilot/ (in the project or in the home folder) and .claude/agents/ are forbidden for Shopfloor subagents"
 
 
 def _is_protected_word(word):
-    """True when the word, as a path, is or lies inside .autopilot, or is .claude/agents.
+    """True when the word, as a path, is or lies inside .shopfloor or the older .autopilot, or is .claude/agents.
 
     Normalized first: backslashes, `//`, `./`, trailing dots, quotes, case; `a/..` counts as `a`
     (checked with and without collapsing `..`). `--opt=PATH`, `-Opt:PATH` and `-tPATH` are looked
@@ -256,11 +256,11 @@ def _is_protected_word(word):
         if not word.startswith("--") and len(word) > 2:
             candidates.append(word[2:])
     for value in candidates:
-        # a trailing `)` `}` `;` closes a subshell or block: `(rm -rf .autopilot)`
+        # a trailing `)` `}` `;` closes a subshell or block: `(rm -rf .shopfloor)`
         path = re.sub(r"/{2,}", "/", value.replace(chr(92), "/").strip("\"'").rstrip(");}").strip("\"'").casefold())
         for spelling in (path, posixpath.normpath(path)):
             parts = [p.rstrip(". ") for p in spelling.split("/")]
-            if ".autopilot" in parts or "autopilot_home" in spelling or any(
+            if any(f in parts for f in state_io.FOLDERS) or re.search("(?:shopfloor|autopilot)_home", spelling) or any(
                     a == ".claude" and b == "agents" for a, b in zip(parts, parts[1:])):
                 return True
     return False
@@ -332,7 +332,7 @@ def command_positions(words):
 def mask_quotes(part):
     """`part` with the blanks inside quoted strings and heredoc bodies made opaque (NUL).
 
-    The raw word pass splits on whitespace and would read `then copy .autopilot/x` inside a commit
+    The raw word pass splits on whitespace and would read `then copy .shopfloor/x` inside a commit
     message as a command. `$(...)` inside double quotes is not parsed (known,
     accepted limitation: `bash_gate` does not resolve substitutions). An unclosed quote
     masks nothing, so the unpaired-quote forms keep being refused.
@@ -377,15 +377,15 @@ HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n")
 
 
 def protected_path_denial(part, words):
-    """Reason to deny when one command part writes to .autopilot/, ~/.autopilot/ or .claude/agents/.
+    """Reason to deny when one command part writes to .shopfloor/, ~/.shopfloor/ or .claude/agents/.
 
     A write is a WRITE_VERBS command (or `sed -i`, `find -delete / -exec <write>`) in command
     position with a protected path among its arguments, a `cd` into one, or a `>` / `>>` redirect to
-    one. Words that merely mention a path (`grep copy .autopilot/ap.py`, a commit message) do not count.
+    one. Words that merely mention a path (`grep copy .shopfloor/ap.py`, a commit message) do not count.
     shortcut: globs (`~/.auto*`), variables (`$D/x`) and code in `python -c` are not seen; the hook
     runs before the shell expands anything.
     """
-    # shlex eats Windows backslashes (`C:\x\.autopilot` -> `C:x.autopilot`): look at the raw words too
+    # shlex eats Windows backslashes (`C:\x\.shopfloor` -> `C:x.shopfloor`): look at the raw words too
     for ws in (list(words), mask_quotes(part).replace(chr(92), "/").split()):
         for i in command_positions(ws):
             name, args = command_name(ws[i].lstrip("({")).removesuffix(".exe"), ws[i + 1:]
@@ -445,11 +445,11 @@ def _denial(command, depth):
 def bash_decision(command):
     """Pure check of one Bash command: deny git stash / reset / checkout -- / restore . / clean -f.
 
-    Also denies writes (cp, mv, rm, redirects, ...) naming .autopilot/, ~/.autopilot/ or .claude/agents/.
+    Also denies writes (cp, mv, rm, redirects, ...) naming .shopfloor/, ~/.shopfloor/ or .claude/agents/.
     Splits on ; && || | & and newlines outside quotes; program names match by file name
     (git, git.exe, any path, any case); `bash|sh|zsh|dash -c "<string>"` is checked recursively.
     shortcut: a command hidden in a script, `eval` or `$(...)` is not seen; documented in
-    docs/autopilot/claude-code.md.
+    docs/shopfloor/claude-code.md.
     Принятое ограничение (не чиним): `>|`, `case…esac`, `find -exec sh -c`, `perl -pi` и тела heredoc.
     """
     why = _denial(command, 0)
@@ -461,11 +461,11 @@ def bash_decision(command):
 def bash_gate(payload, root):
     if not (payload.get("agent_id") or payload.get("agent_type")):
         return True, "Main session"
-    if not (Path(root) / ".autopilot" / "state.js").exists():
-        return True, "No Autopilot run"
+    if not (Path(root) / state_io.FOLDER / "state.js").exists():
+        return True, "No Shopfloor run"
     state = read_state(root)
     if state is None:
-        return True, "No readable Autopilot state"
+        return True, "No readable Shopfloor state"
     forged = forged_run(state, root)
     if forged:
         return False, forged
@@ -484,25 +484,25 @@ def decision(payload, root):
         return bash_gate(payload, root)
     if payload.get("tool_name") not in ("Agent", "Task"):
         return True, "Not an agent invocation"
-    state_file = Path(root) / ".autopilot" / "state.js"
+    state_file = Path(root) / state_io.FOLDER / "state.js"
     if state_file.is_symlink():
-        return False, "Autopilot state may not be redirected"
-    # No run is a legitimate non-Autopilot Claude project. An existing but
+        return False, "Shopfloor state may not be redirected"
+    # No run is a legitimate non-Shopfloor Claude project. An existing but
     # unreadable/malformed run is NOT proof that strict routing is disabled.
     if not state_file.exists():
-        return True, "No Autopilot run"
+        return True, "No Shopfloor run"
     state = read_state(root)
     if state is None:
-        return False, "Existing Autopilot state is unreadable or malformed"
+        return False, "Existing Shopfloor state is unreadable or malformed"
     if not isinstance(state.get("tickets"), list):
-        return False, "Existing Autopilot state has no valid ticket ledger"
+        return False, "Existing Shopfloor state has no valid ticket ledger"
     strict = state.get("strictRouting")
     if strict is not None and not isinstance(strict, bool):
-        return False, "Autopilot strictRouting flag is malformed"
+        return False, "Shopfloor strictRouting flag is malformed"
     forged = forged_run(state, root)
     if forged:
         return False, forged
-    # Opt-in safeguard, active only during strict Autopilot flights.
+    # Opt-in safeguard, active only during strict Shopfloor flights.
     if not strict or state.get("finishedAt"):
         return True, "No active strict run"
     args = payload.get("tool_input")
@@ -510,16 +510,16 @@ def decision(payload, root):
         return False, "Missing subagent tool input"
     name = args.get("subagent_type")
     if not isinstance(name, str) or not re.fullmatch(
-            r"autopilot-(executor|reviewer|explorer|acceptance)-[a-z0-9-]{1,58}", name):
-        return False, "Only explicitly configured Autopilot agents are allowed"
+            r"(?:shopfloor|autopilot)-(executor|reviewer|explorer|acceptance)-[a-z0-9-]{1,58}", name):
+        return False, "Only explicitly configured Shopfloor agents are allowed"
     root = Path(root).resolve()
     agent = root / ".claude" / "agents" / (name + ".md")
     if not agent.is_file() or not str(agent.resolve()).startswith(str(root) + os.sep):
-        return False, "Autopilot agent profile missing or outside project"
+        return False, "Shopfloor agent profile missing or outside project"
     fields = parse_frontmatter(agent)
     if fields.get("name") != name:
         return False, "Agent profile name mismatch"
-    # Autopilot owns ticket worktrees (T12 option B); Claude's isolation would bypass them.
+    # Shopfloor owns ticket worktrees (T12 option B); Claude's isolation would bypass them.
     if fields.get("isolation") or args.get("isolation"):
         return False, "Claude worktree isolation is not allowed in strict runs"
     model, effort = fields.get("model"), fields.get("effort")
@@ -537,7 +537,7 @@ def decision(payload, root):
         return False, "Global Claude subagent model FORCE overrides pinned routes"
     if args.get("model") is not None and args["model"] != model:
         return False, "Explicit model overrides pinned profile"
-    caps_file = root / ".autopilot" / "model-capabilities.json"
+    caps_file = root / state_io.FOLDER / "model-capabilities.json"
     try:
         caps = json.loads(caps_file.read_text(encoding="utf-8"))
         advertised = caps.get("models")
@@ -560,7 +560,7 @@ def decision(payload, root):
             return False, "Advisory effort must not be pinned in profile"
     except (OSError, ValueError, AttributeError, TypeError):
         return False, "Host capability advertisement missing/invalid"
-    if name.startswith("autopilot-executor-"):
+    if name.startswith(tuple(p + "executor-" for p in state_io.PREFIXES)):
         tickets = state.get("tickets") or []
         repair = state.get("repairAgent")
         opus_agents = state.get("opusAgents")
@@ -578,7 +578,7 @@ def decision(payload, root):
                     r.get("effortEnforced", True) is effort_enforced and
                     (not effort_enforced or r.get("effort") == effort)]
         if len(matching) != 1:
-            return False, "Executor does not match an approved Autopilot task"
+            return False, "Executor does not match an approved Shopfloor task"
         status = gate_sign.run_status(state, root)
         if status != "unsigned":
             if gate_sign.load_key() is None:
@@ -631,7 +631,7 @@ def install_hook(root):
     hook = {"matcher": "Agent|Task", "hooks": [{
         "type": "command",
         "command": interpreter,                      # exec form: no shell, no PATH lookup
-        "args": ["${CLAUDE_PROJECT_DIR}/.autopilot/claude_agent_guard.py"],
+        "args": ["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % state_io.FOLDER],
         "onFailure": "block",                        # hook crash/timeout = deny (v2.1.295+)
     }]}
     permissions = content.setdefault("permissions", {})
@@ -654,8 +654,8 @@ def install_hook(root):
         inner = entry.get("hooks") if isinstance(entry, dict) else None
         return isinstance(inner, list) and any(
             isinstance(h, dict) and (
-                h.get("command") == "python .autopilot/claude_agent_guard.py"
-                or h.get("args") == hook["hooks"][0]["args"])
+                h.get("command") in ["python %s/claude_agent_guard.py" % f for f in state_io.FOLDERS]
+                or h.get("args") in [["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % f] for f in state_io.FOLDERS])
             for h in inner)
     current[:] = [e for e in current if not outdated(e)]
     current.extend((hook, write_hook, bash_hook))
@@ -681,18 +681,18 @@ def main():
         try:
             path, changed = install_hook(project)
         except (OSError, ValueError) as e:
-            print("Autopilot guard installation blocked: " + str(e), file=sys.stderr)
+            print("Shopfloor guard installation blocked: " + str(e), file=sys.stderr)
             return 2
         print(json.dumps({"hook": str(path), "installed": changed}, ensure_ascii=False))
         return 0
     try:
         payload = json.load(sys.stdin)
     except (ValueError, TypeError):
-        print("Autopilot guard: invalid hook JSON", file=sys.stderr)
+        print("Shopfloor guard: invalid hook JSON", file=sys.stderr)
         return 2
     ok, why = decision(payload, project_root(payload))
     if not ok:
-        print("Autopilot guard: " + why, file=sys.stderr)
+        print("Shopfloor guard: " + why, file=sys.stderr)
         return 2
     return 0
 

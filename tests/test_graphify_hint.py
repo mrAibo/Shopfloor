@@ -27,7 +27,7 @@ class GraphifyHint(unittest.TestCase):
         self.assertIn("uv tool install graphifyy", note)
         self.assertIn("без него всё работает как раньше", note)
         with self.which(True):
-            self.assertIn("graphify extract . --code-only --exclude .autopilot", self.ap.graphify_note())
+            self.assertIn("graphify extract . --code-only --exclude .shopfloor", self.ap.graphify_note())
             os.makedirs(os.path.join(self.root, "graphify-out"))
             open(os.path.join(self.root, "graphify-out", "graph.json"), "w").close()
             self.assertIsNone(self.ap.graphify_note())                 # карта есть — молчим
@@ -35,10 +35,10 @@ class GraphifyHint(unittest.TestCase):
     def test_gitignore_gets_graphify_out_only_when_installed(self):
         gi = os.path.join(self.root, ".gitignore")
         with self.which(False):
-            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".autopilot"))
+            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".shopfloor"))
         self.assertNotIn("graphify-out/", open(gi, encoding="utf-8").read())
         with self.which(True):
-            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".autopilot"))
+            self.ap.run_life.ensure_gitignore(os.path.join(self.root, ".shopfloor"))
         self.assertIn("graphify-out/", open(gi, encoding="utf-8").read().splitlines())
 
     def test_init_prints_the_hint_once(self):

@@ -8,13 +8,13 @@ Binding on you and on every subagent; it beats any finding that «would take two
 
 - **No edits, no commits, no stash, no installs, no network.** Reading the repository is the whole job. A finding is reported, never fixed.
 - **Never run `ap.py`** — not `init`, not any other command. An audit creates no run, no `state.js`, no dashboard, no agent profiles, no hooks; the strict guard (`claude_agent_guard.py`) acts only during an unfinished strict run, so it never sees an audit.
-- **The only file written** is the report, `.autopilot/audits/<YYYY-MM-DD>-audit.md` (create the folder; on a second audit the same day, `-2`). Nothing else: not `AGENTS.md`, not `PROGRESS.md`, not `.gitignore`, not memory.
+- **The only file written** is the report, `.shopfloor/audits/<YYYY-MM-DD>-audit.md` (create the folder; on a second audit the same day, `-2`). Nothing else: not `AGENTS.md`, not `PROGRESS.md`, not `.gitignore`, not memory.
 - **Subagents get read-only tools:** Read, Grep, Glob, and Bash only for commands that change nothing — `git log`, `git show`, `git blame`, `git ls-files`, `ls`, `wc`. No package managers, no build, no `npm audit`/`pip-audit` (network), no test runs of their own.
 - **Secrets:** a hard-coded key is a finding by file:line and kind (`STRIPE_SECRET_KEY`-style name), **never its value** — the redaction gate in `phases/1-manifest.md` runs over the report before it is written.
 
 ## 1. Before anything
 
-Read `.autopilot/state.js` if it exists. `finishedAt` is `null`, or the file is unreadable → **an unfinished run is here: do not start.** One line: «Здесь незаконченная сборка Autopilot — аудит её не трогает. Напиши `/shopfloor`, чтобы продолжить её, или закончи её сначала.» A finished run or no `state.js` → go on.
+Read `.shopfloor/state.js` if it exists. `finishedAt` is `null`, or the file is unreadable → **an unfinished run is here: do not start.** One line: «Здесь незаконченная сборка Shopfloor — аудит её не трогает. Напиши `/shopfloor`, чтобы продолжить её, или закончи её сначала.» A finished run or no `state.js` → go on.
 
 Record `git status --porcelain` (in a repository) — §6 compares against it.
 
@@ -22,7 +22,7 @@ Then one opening block, in the user's language, a hint and not a question:
 
 ```
 Аудит: только чтение — ничего в проекте не меняю, не коммичу и не ставлю. Фокус: <фокус | весь проект>.
-Отчёт будет в .autopilot/audits/<YYYY-MM-DD>-audit.md.
+Отчёт будет в .shopfloor/audits/<YYYY-MM-DD>-audit.md.
 Основной расход — модель этого чата; для аудита хватает Sonnet (`/model`).
 ```
 
@@ -38,7 +38,7 @@ Lenses: **correctness & edge cases** · **security** · **performance under real
 
 **Scale to the project** — calibration, not a target: small (under ~5k lines) → 3 explorers with merged lenses (correctness+security · tests+performance · dead code+docs+dependencies); medium → 5; large (over ~50k) → 7, one lens each, each told which top-level zones matter most. A **focus** keeps only the lenses it names (plus correctness, which every audit needs); the rest go to «Что не проверялось».
 
-**Route on the cheap tier**, never the main session's model: the `cheap` profile of `tools/model_router.py` (Anthropic `haiku`/`low`, OpenAI `gpt-6-luna`/`low`; restricted models never). Claude Code: the `Explore` agent (no Edit/Write tools) with `model` and `effort` set explicitly, all in **one message, in the background**; no `autopilot-…` profiles, no `isolation`. Codex: the cheap route with a read-only sandbox where the host offers one. If the host cannot select the cheap model for a subagent, do not let the workers inherit an expensive model quietly: say so in one line and work the lenses yourself, one at a time, at the small-project scale.
+**Route on the cheap tier**, never the main session's model: the `cheap` profile of `tools/model_router.py` (Anthropic `haiku`/`low`, OpenAI `gpt-6-luna`/`low`; restricted models never). Claude Code: the `Explore` agent (no Edit/Write tools) with `model` and `effort` set explicitly, all in **one message, in the background**; no `shopfloor-…` profiles, no `isolation`. Codex: the cheap route with a read-only sandbox where the host offers one. If the host cannot select the cheap model for a subagent, do not let the workers inherit an expensive model quietly: say so in one line and work the lenses yourself, one at a time, at the small-project scale.
 
 Each explorer gets, by path: **`prompts/audit.md`** (`skillDir` = this skill's folder), section «Разведчик», required reading; its lens(es) and the focus; your recon lines and the test result line, pasted; the zones to start from. Its return is capped there: **at most 12 findings, 25 lines, 2,500 characters** — a longer block is not read, ask again in one line.
 
@@ -48,14 +48,14 @@ When every explorer is back: **one fresh subagent** on the `strong` profile (Ant
 
 ## 5. The report
 
-Write `.autopilot/audits/<YYYY-MM-DD>-audit.md` from the verifier's return, in the user's language. Ids and checkbox lines exactly as below — the build reads `- [x] **A01**` (`phases/1-manifest.md`). Findings `A01…` numbered through all priorities; ideas `I01…`; every item a `- [ ]`.
+Write `.shopfloor/audits/<YYYY-MM-DD>-audit.md` from the verifier's return, in the user's language. Ids and checkbox lines exactly as below — the build reads `- [x] **A01**` (`phases/1-manifest.md`). Findings `A01…` numbered through all priorities; ideas `I01…`; every item a `- [ ]`.
 
 ```markdown
 # Аудит <проект> — <YYYY-MM-DD>
 
 > Только чтение: в проекте ничего не менялось. Фокус: <фокус | весь проект>.
 > Разведчиков: <N> (<линзы>), находок: <M>, подтверждено проверяющим: <K>. Тесты: <результат | не запускались — почему>.
-> Чтобы починить: отметь `[x]` то, что чинить, и напиши `/shopfloor .autopilot/audits/<файл>`. Неотмеченное в сборку не попадёт.
+> Чтобы починить: отметь `[x]` то, что чинить, и напиши `/shopfloor .shopfloor/audits/<файл>`. Неотмеченное в сборку не попадёт.
 
 ## Сводка
 
@@ -89,6 +89,6 @@ A priority with nothing in it says «нет». **Critical** — data loss, a sec
 
 Then one short message: the counts per priority, the top one or two findings in a line each, the report path, and the bridge:
 
-«Отметь `[x]` находки, которые чинить, и напиши `/shopfloor .autopilot/audits/<файл>` — сборка возьмёт в работу только отмеченное. Для экономии: план на сильной модели, сборка — в новом чате на Sonnet (обычные два прохода).»
+«Отметь `[x]` находки, которые чинить, и напиши `/shopfloor .shopfloor/audits/<файл>` — сборка возьмёт в работу только отмеченное. Для экономии: план на сильной модели, сборка — в новом чате на Sonnet (обычные два прохода).»
 
 The report is not committed — it is the owner's to tick; the build's plan commit carries it.

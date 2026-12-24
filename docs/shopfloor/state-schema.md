@@ -16,7 +16,7 @@ Rules:
   removed. There is deliberately no JSON Schema dependency: the validator lives in
   `state_io.ensure_schema_version` and grows with the first breaking change.
 - `state.spendLedger` is a bounded snapshot of `run-log.jsonl`, not a second spend source; see
-  `docs/autopilot/measuring-cost.md`.
+  `docs/shopfloor/measuring-cost.md`.
 - `state.planFact` (optional, additive; absent in older runs): `{items: [{id: "T02.1", ticket, text,
   status: "сделано"|"частично"|"не сделано", evidence}], done, total}`, written by
   `ap.py plan-fact record` (an item without evidence is `не сделано`); the dashboard shows

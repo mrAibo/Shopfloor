@@ -10,8 +10,8 @@ When either is red, the executor gets **one** message, not two: `ap.py ticket NN
 
 ## A silent agent
 
-An agent is stuck by silence, not by age: no output and no steps for `AUTOPILOT_SILENCE_SECONDS` (default 600). Run `ap.py silence` while agents work; exit code 3 lists the quiet ones. `ap.py` never stops anyone: stop the agent with `TaskStop`, then `ticket NN retry` as usual. `ap.py stage` also warns in chat when a stage has run longer than 60 minutes; the warning is a prompt to look, not a verdict.
+An agent is stuck by silence, not by age: no output and no steps for `SHOPFLOOR_SILENCE_SECONDS` (default 600). Run `ap.py silence` while agents work; exit code 3 lists the quiet ones. `ap.py` never stops anyone: stop the agent with `TaskStop`, then `ticket NN retry` as usual. `ap.py stage` also warns in chat when a stage has run longer than 60 minutes; the warning is a prompt to look, not a verdict.
 
 ## Dependencies in a worktree
 
-`worktree NN prepare` copies `node_modules` when the lock files match byte for byte (see `docs/autopilot/worktrees.md`); the last line says `copied` or `skipped: <why>`. Skipped is the old path: the executor installs what it needs.
+`worktree NN prepare` copies `node_modules` when the lock files match byte for byte (see `docs/shopfloor/worktrees.md`); the last line says `copied` or `skipped: <why>`. Skipped is the old path: the executor installs what it needs.

@@ -42,8 +42,8 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["preview"]["model"], "gpt-6-luna")
         self.assertEqual(result["preview"]["effort"], "low")
         self.assertEqual(result["preview"]["recorded_remaining_tokens"], 20000)
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
-        self.assertFalse((self.root / ".autopilot" / "controller.lock").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "controller.lock").exists())
         paid.assert_not_called()
 
     def test_requires_exact_matching_paid_approval(self):
@@ -53,7 +53,7 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(gui_bridge.BridgeError):
             gui_bridge.bridge(self.root, "01", execute=True, approval="02",
                               executable=Path(sys.executable))
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
 
     def test_one_paid_call_receipt_and_no_automatic_acceptance(self):
         reply = {"status": "ready-for-review", "worker_commit": "abcdef1234",
@@ -158,7 +158,7 @@ class BridgeTests(unittest.TestCase):
         with patch.object(codex_dispatch, "run_once", return_value={
               "status": "failed", "usage_recorded": False}) as paid:
             self.execute()
-        value=(self.root / ".autopilot/gui-dispatch/01.json").read_text(encoding="utf-8")
+        value=(self.root / ".shopfloor/gui-dispatch/01.json").read_text(encoding="utf-8")
         self.assertNotIn("Update README safely", value)
         self.assertNotIn("developer_instructions", value)
         paid.assert_called_once()
@@ -189,8 +189,8 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(result["provider_budget_hard_cap"])
         self.assertTrue(result["current_catalog_model_effort"])
         query.assert_called_once()
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
-        self.assertFalse((self.root / ".autopilot" / "controller.lock").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "controller.lock").exists())
 
     def test_runtime_doctor_rejects_stale_catalog_without_attempt_receipt(self):
         with patch.object(gui_bridge.codex_capabilities, "discover",
@@ -198,7 +198,7 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(gui_bridge.BridgeError, "CURRENT"):
                 gui_bridge.runtime_doctor(self.root, "01",
                                           executable=sys.executable, timeout=60)
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
 
     def test_runtime_doctor_rejects_unknown_binary_without_attempt_receipt(self):
         import subprocess
@@ -215,7 +215,7 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(gui_bridge.BridgeError, "recognized Codex CLI"):
                 gui_bridge.runtime_doctor(self.root, "01",
                                           executable=sys.executable, timeout=60)
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
 
     def test_runtime_doctor_cli_refuses_execute_together(self):
         from io import StringIO
@@ -227,7 +227,7 @@ class BridgeTests(unittest.TestCase):
             result = gui_bridge.main(args)
         self.assertEqual(result, 2)
         self.assertEqual(json.loads(buf.getvalue())["status"], "blocked")
-        self.assertFalse((self.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.root / ".shopfloor" / "gui-dispatch").exists())
 
     def test_cli_dry_run_and_protected_execute(self):
         with patch.object(sys, "argv", ["gui_bridge.py", "--root", str(self.root),

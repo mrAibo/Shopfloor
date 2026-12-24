@@ -43,7 +43,7 @@ python3 tools/measure-run.py "$HOME/Documents/VScode/Shopfloor 2 test"
 ```
 
 1. **Total and per-role shares** against the table above. Expected: review + repair well below 26%, orchestrator below 37%.
-2. **Time**, from the run's dashboard (`.autopilot/dashboard.html`): "in progress" against 110 minutes.
+2. **Time**, from the run's dashboard (`.shopfloor/dashboard.html`): "in progress" against 110 minutes.
 3. **Quality**: the "Blind acceptance" block on the dashboard and the "Open questions" section of the report: how many requirements were confirmed and how many discrepancies.
 4. **Did the rules fire**: pre-commit review only for the foundation and risky tasks; follow-up requests carried only blocking items; `state.js` was not hand-edited (no Edit on `state.js` in the orchestrator log); one review of the whole branch at the end.
 

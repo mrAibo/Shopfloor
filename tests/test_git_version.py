@@ -1,4 +1,4 @@
-"""R19: `doctor` печатает версию git и предупреждает ниже 2.22 (трейлер Autopilot-Ticket); `--git-text` подменяет `git --version`."""
+"""R19: `doctor` печатает версию git и предупреждает ниже 2.22 (трейлер Shopfloor-Ticket); `--git-text` подменяет `git --version`."""
 import os
 import shutil
 import subprocess
@@ -16,7 +16,7 @@ class DoctorGit(unittest.TestCase):
         subprocess.run(["git", "-C", self.root, "init", "-q"], check=True)
 
     def doctor(self, git_text):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", CLAUDE_CONFIG_DIR=self.root)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", CLAUDE_CONFIG_DIR=self.root)
         r = subprocess.run([sys.executable, AP, "doctor", "--text", "2.1.320", "--git-text", git_text],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=self.root)
         return r.returncode, r.stdout

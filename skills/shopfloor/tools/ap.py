@@ -1,72 +1,73 @@
 #!/usr/bin/env python3
-"""Учёт прогона Autopilot: состояние, дашборд, сервер — одной командой на событие.
+"""Учёт прогона Shopfloor: состояние, дашборд, сервер — одной командой на событие.
 
-Агент не правит .autopilot/state.js руками. Каждое событие прогона — один вызов:
+Агент не правит .shopfloor/state.js руками. Каждое событие прогона — один вызов:
 
-    python3 .autopilot/ap.py init --slug S --title "…" --mode semi --depth normal \\
-                                  --memory-file AGENTS.md --memory-owner autopilot --skill-dir /abs
-    python3 .autopilot/ap.py stage spec                 # открыть этап (прошлые закроются сами)
-    python3 .autopilot/ap.py stage briefing skip --note "полный автомат — самобрифинг"
-    python3 .autopilot/ap.py set tier=T2 baseCommit=a1b2c3d
-    python3 .autopilot/ap.py tickets                    # опубликовать таски из <dir>/tickets/*.md
-    python3 .autopilot/ap.py check-plan                 # гейт G3: трасса манифест ↔ таски
-    python3 .autopilot/ap.py ticket 02 03 start         # волна ушла (зависимости — в done или review; done ждёт только done)
-    python3 .autopilot/ap.py ticket 02 review
-    python3 .autopilot/ap.py ticket 02 repair --note "пустой адрес проходит — R01.1"
-    python3 .autopilot/ap.py ticket 02 done --tests 34/0 --commit a1b2c3d
-    python3 .autopilot/ap.py ticket 03 retry | fail --note "…" | reset
-    python3 .autopilot/ap.py ticket 03 retry --cause tests --escalate   # Haiku-таск после 1-го дозапроса -> Sonnet, один раз
-    python3 .autopilot/ap.py ticket 03 reset --by-user "<цитата>"   # упавший таск — только по словам пользователя
-    python3 .autopilot/ap.py git-check                  # может ли git писать здесь (до init и брифинга)
-    python3 .autopilot/ap.py ticket 02 accept-edit --note "…"   # осознанная правка сданного таска
-    python3 .autopilot/ap.py claude-version [--text "2.1.302"]  # версия Claude Code (до init)
-    python3 .autopilot/ap.py opus propose               # где Opus уместен (только печать)
-    python3 .autopilot/ap.py opus approve --tickets 03,05 --roles repair,reviewer --by-user "<цитата>"
-    python3 .autopilot/ap.py opus status                # что пользователь подтвердил, подпись верна?
-    python3 .autopilot/ap.py agent-for reviewer --diff-lines 3500   # какого агента звать: Opus или обычного
-    python3 .autopilot/ap.py agent-for repair
-    python3 .autopilot/ap.py plan-fact list | record --verdict "T02.1 | сделано | файл:строка" … | show   # план -> факт, «план: N из M»
-    python3 .autopilot/ap.py check-review-report --file ФАЙЛ   # пункты чек-листа без ответа (код 1)
-    python3 .autopilot/ap.py check-bypass [РЕВИЗИЯ..РЕВИЗИЯ]   # добавленные skip/xfail/--no-verify, удалённые assert
-    python3 .autopilot/ap.py blocker confirm --id B01 --verdict confirmed|not-confirmed --quote "…"   # второй проход
-    python3 .autopilot/ap.py agents install-user --by-user "<цитата>" | --decline   # лёгкие профили в папку настроек Claude Code (один раз)
-    python3 .autopilot/ap.py agents prune [--apply]     # профили autopilot-* сданных прогонов: без --apply только список
-    python3 .autopilot/ap.py chore test-count           # генератор из interfaces.md («Команды-генераторы»): запуск и коммит только его файлов
-    python3 .autopilot/ap.py ticket 03 land --message "T03: приём заявки" --requirements R01,R02 [--zone a/,b/]   # вне зоны, полная проверка, коммит зоны, done
-    python3 .autopilot/ap.py ticket 03 land --include a/x.py,b/   # land: дописать файлы вне зоны к коммиту (отдельно от --allow)
-    python3 .autopilot/ap.py ticket 03 redproof --command "…"   # bug: красный тест до правки (код ≠ 0)
-    python3 .autopilot/ap.py ticket 03 baseline --command "…"   # refactor: зелёные тесты до правок (код 0)
-    python3 .autopilot/ap.py ticket 03 bundle           # сводка для исполнителя: упавшая проверка, блокеры, замечания
-    python3 .autopilot/ap.py handoff [--tokens N]        # после коммита плана: код 3 — остановиться, продолжить в новом чате; 0 — идти дальше; 1 — резюме потеряло бы данные
-    python3 .autopilot/ap.py silence [--limit СЕК] [--transcript ПУТЬ]   # тихие агенты (код 3); нет журнала — код 1
-    python3 .autopilot/ap.py lessons candidates | add … | show | drop N | check   # уроки сборок в .autopilot/lessons.md
-    python3 .autopilot/ap.py doc-check                  # имена ap.py <cmd> и --flag из CHANGELOG (Unreleased) и ADR прогона есть в ap.py; код 1 при расхождении
-    python3 .autopilot/ap.py profile refresh            # .autopilot/profile.md: команды проекта
-    python3 .autopilot/ap.py init --kind quick|bug|task|refactor …   # вид работы (init --kind)
-    python3 "<skillDir>/tools/ap.py" bootstrap --project .   # поставить инструменты и дашборд в .autopilot/ (из папки навыка); печатает skillDir
+    python3 .shopfloor/ap.py init --slug S --title "…" --mode semi --depth normal \\
+                                  --memory-file AGENTS.md --memory-owner shopfloor --skill-dir /abs
+    python3 .shopfloor/ap.py stage spec                 # открыть этап (прошлые закроются сами)
+    python3 .shopfloor/ap.py stage briefing skip --note "полный автомат — самобрифинг"
+    python3 .shopfloor/ap.py set tier=T2 baseCommit=a1b2c3d
+    python3 .shopfloor/ap.py tickets                    # опубликовать таски из <dir>/tickets/*.md
+    python3 .shopfloor/ap.py check-plan                 # гейт G3: трасса манифест ↔ таски
+    python3 .shopfloor/ap.py ticket 02 03 start         # волна ушла (зависимости — в done или review; done ждёт только done)
+    python3 .shopfloor/ap.py ticket 02 review
+    python3 .shopfloor/ap.py ticket 02 repair --note "пустой адрес проходит — R01.1"
+    python3 .shopfloor/ap.py ticket 02 done --tests 34/0 --commit a1b2c3d
+    python3 .shopfloor/ap.py ticket 03 retry | fail --note "…" | reset
+    python3 .shopfloor/ap.py ticket 03 retry --cause tests --escalate   # Haiku-таск после 1-го дозапроса -> Sonnet, один раз
+    python3 .shopfloor/ap.py ticket 03 reset --by-user "<цитата>"   # упавший таск — только по словам пользователя
+    python3 .shopfloor/ap.py git-check                  # может ли git писать здесь (до init и брифинга)
+    python3 .shopfloor/ap.py ticket 02 accept-edit --note "…"   # осознанная правка сданного таска
+    python3 .shopfloor/ap.py claude-version [--text "2.1.302"]  # версия Claude Code (до init)
+    python3 .shopfloor/ap.py opus propose               # где Opus уместен (только печать)
+    python3 .shopfloor/ap.py opus approve --tickets 03,05 --roles repair,reviewer --by-user "<цитата>"
+    python3 .shopfloor/ap.py opus status                # что пользователь подтвердил, подпись верна?
+    python3 .shopfloor/ap.py agent-for reviewer --diff-lines 3500   # какого агента звать: Opus или обычного
+    python3 .shopfloor/ap.py agent-for repair
+    python3 .shopfloor/ap.py plan-fact list | record --verdict "T02.1 | сделано | файл:строка" … | show   # план -> факт, «план: N из M»
+    python3 .shopfloor/ap.py check-review-report --file ФАЙЛ   # пункты чек-листа без ответа (код 1)
+    python3 .shopfloor/ap.py check-bypass [РЕВИЗИЯ..РЕВИЗИЯ]   # добавленные skip/xfail/--no-verify, удалённые assert
+    python3 .shopfloor/ap.py blocker confirm --id B01 --verdict confirmed|not-confirmed --quote "…"   # второй проход
+    python3 .shopfloor/ap.py agents install-user --by-user "<цитата>" | --decline   # лёгкие профили в папку настроек Claude Code (один раз)
+    python3 .shopfloor/ap.py agents prune [--apply]     # профили shopfloor-* сданных прогонов: без --apply только список
+    python3 .shopfloor/ap.py chore test-count           # генератор из interfaces.md («Команды-генераторы»): запуск и коммит только его файлов
+    python3 .shopfloor/ap.py ticket 03 land --message "T03: приём заявки" --requirements R01,R02 [--zone a/,b/]   # вне зоны, полная проверка, коммит зоны, done
+    python3 .shopfloor/ap.py ticket 03 land --include a/x.py,b/   # land: дописать файлы вне зоны к коммиту (отдельно от --allow)
+    python3 .shopfloor/ap.py ticket 03 redproof --command "…"   # bug: красный тест до правки (код ≠ 0)
+    python3 .shopfloor/ap.py ticket 03 baseline --command "…"   # refactor: зелёные тесты до правок (код 0)
+    python3 .shopfloor/ap.py ticket 03 bundle           # сводка для исполнителя: упавшая проверка, блокеры, замечания
+    python3 .shopfloor/ap.py handoff [--tokens N]        # после коммита плана: код 3 — остановиться, продолжить в новом чате; 0 — идти дальше; 1 — резюме потеряло бы данные
+    python3 .shopfloor/ap.py silence [--limit СЕК] [--transcript ПУТЬ]   # тихие агенты (код 3); нет журнала — код 1
+    python3 .shopfloor/ap.py lessons candidates | add … | show | drop N | check   # уроки сборок в .shopfloor/lessons.md
+    python3 .shopfloor/ap.py doc-check                  # имена ap.py <cmd> и --flag из CHANGELOG (Unreleased) и ADR прогона есть в ap.py; код 1 при расхождении
+    python3 .shopfloor/ap.py profile refresh            # .shopfloor/profile.md: команды проекта
+    python3 .shopfloor/ap.py init --kind quick|bug|task|refactor …   # вид работы (init --kind)
+    python3 "<skillDir>/tools/ap.py" bootstrap --project .   # поставить инструменты и дашборд в .shopfloor/ (из папки навыка); печатает skillDir
+    python3 "<skillDir>/tools/ap.py" migrate --project .     # старый проект: .autopilot/ → .shopfloor/, архив, ключ, память, хуки (из папки навыка)
     python3 "<skillDir>/tools/ap.py" doctor             # git-check, версия Claude Code, advisorModel, repo_doctor — строка на проверку
-    python3 .autopilot/ap.py url                        # адрес дашборда с токеном — только эта команда (в чат не вставлять)
-    python3 .autopilot/ap.py upgrade-tools              # обновить .autopilot/*.py из навыка (init и stage делают сами)
-    python3 .autopilot/ap.py stage build done | fail --note "…"
-    python3 .autopilot/ap.py add concerns "src/notify.ts:40 — два формата даты"
-    python3 .autopilot/ap.py remove concerns "src/notify.ts:40"   # исправлено или снято ревью: текст или его часть
-    python3 .autopilot/ap.py add debt.emptyEnv TELEGRAM_BOT_TOKEN
-    python3 .autopilot/ap.py coverage found=2 fixed=1 deferred=1 --item "R07 — отложено: …"
-    python3 .autopilot/ap.py add report "Два формата даты в уведомлениях — оставлено"
-    python3 .autopilot/ap.py blind checked=12 matched=11 --mismatch "R07 — статус не виден"
-    python3 .autopilot/ap.py tests 34/0                 # последний полный прогон
-    python3 .autopilot/ap.py ask briefing --note "три вопроса в чате"   # ждём пользователя (briefing|spec|plan|accept|action|stop)
-    python3 .autopilot/ap.py answered                   # ответил (stage/ticket закрывают сами)
-    python3 .autopilot/ap.py await [--timeout 300]      # ждать ответ из чата или с кнопки дашборда: код 0 — ответ (JSON), 3 — нет ответа, 4 — не ждём
-    python3 .autopilot/ap.py finish --result "Бот принимает заявки и пишет их в таблицу"
-    python3 .autopilot/ap.py finish --result "…" --by-user "<цитата>"   # сдать с оговорками — только словами пользователя
-    python3 .autopilot/ap.py reopen                     # второй бриф в сданном прогоне
-    python3 .autopilot/ap.py commits                    # коммиты сданных тасков ещё в истории?
-    python3 .autopilot/ap.py status                     # состояние прогона одним JSON для другой программы (только чтение)
-    python3 .autopilot/ap.py report-run [--share]       # свод журнала прогона (run-log.jsonl)
-    python3 .autopilot/ap.py spend-orchestrator [--transcript PATH]   # расход главной сессии в run-log.jsonl (finish делает сам)
-    python3 .autopilot/ap.py spend-subagents [--transcript PATH]      # расход субагентов из журналов Claude Code (finish делает сам)
-    python3 .autopilot/ap.py                            # просто синхронизировать
+    python3 .shopfloor/ap.py url                        # адрес дашборда с токеном — только эта команда (в чат не вставлять)
+    python3 .shopfloor/ap.py upgrade-tools              # обновить .shopfloor/*.py из навыка (init и stage делают сами)
+    python3 .shopfloor/ap.py stage build done | fail --note "…"
+    python3 .shopfloor/ap.py add concerns "src/notify.ts:40 — два формата даты"
+    python3 .shopfloor/ap.py remove concerns "src/notify.ts:40"   # исправлено или снято ревью: текст или его часть
+    python3 .shopfloor/ap.py add debt.emptyEnv TELEGRAM_BOT_TOKEN
+    python3 .shopfloor/ap.py coverage found=2 fixed=1 deferred=1 --item "R07 — отложено: …"
+    python3 .shopfloor/ap.py add report "Два формата даты в уведомлениях — оставлено"
+    python3 .shopfloor/ap.py blind checked=12 matched=11 --mismatch "R07 — статус не виден"
+    python3 .shopfloor/ap.py tests 34/0                 # последний полный прогон
+    python3 .shopfloor/ap.py ask briefing --note "три вопроса в чате"   # ждём пользователя (briefing|spec|plan|accept|action|stop)
+    python3 .shopfloor/ap.py answered                   # ответил (stage/ticket закрывают сами)
+    python3 .shopfloor/ap.py await [--timeout 300]      # ждать ответ из чата или с кнопки дашборда: код 0 — ответ (JSON), 3 — нет ответа, 4 — не ждём
+    python3 .shopfloor/ap.py finish --result "Бот принимает заявки и пишет их в таблицу"
+    python3 .shopfloor/ap.py finish --result "…" --by-user "<цитата>"   # сдать с оговорками — только словами пользователя
+    python3 .shopfloor/ap.py reopen                     # второй бриф в сданном прогоне
+    python3 .shopfloor/ap.py commits                    # коммиты сданных тасков ещё в истории?
+    python3 .shopfloor/ap.py status                     # состояние прогона одним JSON для другой программы (только чтение)
+    python3 .shopfloor/ap.py report-run [--share]       # свод журнала прогона (run-log.jsonl)
+    python3 .shopfloor/ap.py spend-orchestrator [--transcript PATH]   # расход главной сессии в run-log.jsonl (finish делает сам)
+    python3 .shopfloor/ap.py spend-subagents [--transcript PATH]      # расход субагентов из журналов Claude Code (finish делает сам)
+    python3 .shopfloor/ap.py                            # просто синхронизировать
 
 После каждой команды: updatedAt = сейчас (и метка в журнале beats), строка в ленте log,
 счётчики и список требований — из manifest.md, гейты G1–G4 — из событий, которые их решают,
@@ -134,7 +135,7 @@ for _s in (sys.stdout, sys.stderr):                       # cp1251-консол�
 if RUN_LOG_WARNING:
     print(RUN_LOG_WARNING, file=sys.stderr)
 
-A = os.path.dirname(os.path.abspath(__file__))          # .autopilot этого проекта
+A = os.path.dirname(os.path.abspath(__file__))          # .shopfloor этого проекта
 ROOT = os.path.dirname(A)
 STATE = os.path.join(A, "state.js")
 PAGE = os.path.join(A, "dashboard.html")
@@ -143,8 +144,8 @@ LOG = os.path.join(A, "serve.log")
 TOKEN_FILE = "serve.token"
 # Карта кода graphify (по желанию): исполнитель спрашивает её до Read/Grep (prompts/executor.md); без неё — как раньше.
 GRAPHIFY_GRAPH = os.path.join("graphify-out", "graph.json")
-# Без .autopilot/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
-GRAPHIFY_BUILD = "graphify extract . --code-only --exclude .autopilot"
+# Без .shopfloor/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
+GRAPHIFY_BUILD = "graphify extract . --code-only --exclude " + state_io.FOLDER
 
 
 def graphify_note():
@@ -437,9 +438,9 @@ PING_PATH = "/.ap-ping"        # вне OPEN_PAGES и без `?t=`: ответ �
 
 
 def ping_digest(token, port, nonce):
-    """Ответ сервера на PING_PATH: hex hmac-sha256 с ключом-токеном от «autopilot-ping|<порт>|<nonce>». Токен по сети не уходит;
+    """Ответ сервера на PING_PATH: hex hmac-sha256 с ключом-токеном от «shopfloor-ping|<порт>|<nonce>». Токен по сети не уходит;
     порт внутри — чтобы ответ одного сервера не годился чужому на другом порту, nonce клиента — чтобы записанный ответ не переиграть."""
-    return hmac.new(token.encode(), ("autopilot-ping|%d|%s" % (port, nonce)).encode(), hashlib.sha256).hexdigest()
+    return hmac.new(token.encode(), ("shopfloor-ping|%d|%s" % (port, nonce)).encode(), hashlib.sha256).hexdigest()
 
 
 PING_NONCE = re.compile(r"[0-9A-Za-z_-]{16,128}")
@@ -699,8 +700,8 @@ def stop_later():
 
 def check_update(state):
     """Строка, если на GitHub навык новее. Без сети — молчит.
-    AUTOPILOT_NO_UPDATE_CHECK=1 выключает."""
-    if os.environ.get("AUTOPILOT_NO_UPDATE_CHECK"):
+    SHOPFLOOR_NO_UPDATE_CHECK=1 выключает."""
+    if state_io.env("NO_UPDATE_CHECK"):
         return None
     skill = state.get("skillDir") or ""
     try:
@@ -780,7 +781,7 @@ NOT_PINNED = ("skillDir не совпадает с зафиксированны�
 
 
 def upgrade_tools(state, auto=False):
-    """Копирует из `skillDir/tools/` в `.autopilot/` отличающиеся и новые `.py`; ap.py — в конце команды.
+    """Копирует из `skillDir/tools/` в `.shopfloor/` отличающиеся и новые `.py`; ap.py — в конце команды.
     Возвращает имена. Ручной вызов отказывает, пока таск в работе; auto (init, stage) молча пропускает.
     Подписанный прогон берёт только skillDir, зафиксированный при init; сбой записи не оставляет половину обновления."""
     src = os.path.join(state.get("skillDir") or "", "tools")
@@ -804,7 +805,7 @@ def upgrade_tools(state, auto=False):
                 continue
             with open(new, "rb") as f2:
                 data = f2.read()
-            if os.path.isfile(old):                   # нового файла навыка в .autopilot/ ещё нет — он тоже доезжает
+            if os.path.isfile(old):                   # нового файла навыка в .shopfloor/ ещё нет — он тоже доезжает
                 with open(old, "rb") as f1:
                     if f1.read() == data:
                         continue
@@ -846,7 +847,7 @@ def upgrade_note(state):
 
 
 def refresh_dashboard(state):
-    """Копия `.autopilot/dashboard.html` отстала от шаблона навыка — обновить через dashboard_upgrade.upgrade.
+    """Копия `.shopfloor/dashboard.html` отстала от шаблона навыка — обновить через dashboard_upgrade.upgrade.
     Возвращает одну строку для печати: что обновлено или почему нет; пусто — копия актуальна. Не исключение."""
     template = os.path.join(state.get("skillDir") or "", "phases", "dashboard-template.html")
     if not state.get("skillDir") or not os.path.isfile(template):
@@ -859,7 +860,7 @@ def refresh_dashboard(state):
                 return ""
         try:
             import dashboard_upgrade
-        except ImportError:                       # в .autopilot/ нет dashboard_upgrade.py (харнесс, старая установка)
+        except ImportError:                       # в .shopfloor/ нет dashboard_upgrade.py (харнесс, старая установка)
             if not skill_dir_trusted(state):
                 return "! дашборд не обновлён из шаблона: " + NOT_PINNED
             spec = importlib.util.spec_from_file_location(
@@ -906,8 +907,7 @@ def claude_config_dir():
 
 
 def user_profiles_file():
-    home = os.environ.get("AUTOPILOT_HOME", "").strip()
-    return os.path.join(home or os.path.join(os.path.expanduser("~"), ".autopilot"), "user-profiles")
+    return os.path.join(state_io.home(), "user-profiles")
 
 
 def user_profiles_answer():
@@ -1025,7 +1025,7 @@ ROLE_SCORES = {
     "explorer": {"algorithm": 0, "coupling": 0, "uncertainty": 0,
                  "context": 0, "testing": 0, "risk": 0},
 }
-ROLE_BRIEF = """# Autopilot role agents of this run
+ROLE_BRIEF = """# Shopfloor role agents of this run
 
 One profile per role, shared by the whole run. The orchestrator's launch prompt
 names the task, the files to read and the limits; follow it.
@@ -1035,7 +1035,7 @@ names the task, the files to read and the limits; follow it.
 - explorer: read-only reading tasks (coverage reader, memory and ADR drafts);
   return text, write nothing.
 """
-REPAIR_BRIEF = """# Autopilot repair executor of this run
+REPAIR_BRIEF = """# Shopfloor repair executor of this run
 
 One executor profile for every fix ticket (F1, F2, …) the whole-branch review
 creates; registered in Phase 4 because Claude Code sees only agents that existed
@@ -1106,7 +1106,7 @@ def cmd_agent_for(state, pos, opt):
     if not name:
         if state.get("strictRouting") is True or state.get("gateMark") is not None:
             die("agent-for: профиль роли %s не зарегистрирован — `plan-models --apply` в строгом Claude-прогоне" % role)
-        name = "autopilot-reviewer" if role == "reviewer" else "autopilot-executor"   # обычный прогон: постоянные профили
+        name = state_io.PREFIX + ("reviewer" if role == "reviewer" else "executor")   # обычный прогон: постоянные профили
     return name
 
 
@@ -1138,7 +1138,7 @@ def opus_sig(state, tickets, roles):
     except ImportError:                      # харнесс без gate_sign: подписывать нечем
         pass
     if strict:
-        die("строгий прогон не принимает Opus без подписи: нет ключа ~/.autopilot/gate.key "
+        die("строгий прогон не принимает Opus без подписи: нет ключа ~/.shopfloor/gate.key "
             "(или gate_sign.py) — запусти init заново или восстанови ключ")
     return None
 
@@ -1297,7 +1297,7 @@ def cmd_plan_models(state, opt):
             role_brief = os.path.join(run_dir(state), "roles", run_name + ".md")
             repair_brief = os.path.join(run_dir(state), "roles",
                                         "repair-" + run_name[:51].rstrip("-") + ".md")
-            # Names `autopilot-reviewer-opus-<run>` / `autopilot-executor-repair-opus-<run>`; the slug stays within 58.
+            # Names `shopfloor-reviewer-opus-<run>` / `shopfloor-executor-repair-opus-<run>`; the slug stays within 58.
             opus_reviewer_brief = os.path.join(run_dir(state), "roles", "opus-" + run_name[:53].rstrip("-") + ".md")
             opus_repair_brief = os.path.join(run_dir(state), "roles",
                                              "repair-opus-" + run_name[:46].rstrip("-") + ".md")
@@ -1488,7 +1488,7 @@ def cmd_chore(state, pos):
         print("chore %s: нечего коммитить — объявленные файлы не изменились" % name)
         return 0
     try:
-        sha = commit_paths(A, changed, "chore: " + name, ["Autopilot-Run: " + run_key(state.get("dir"))])
+        sha = commit_paths(A, changed, "chore: " + name, ["Shopfloor-Run: " + run_key(state.get("dir"))])
     except OSError as exc:
         return refuse("%s: коммит не удался (%s)" % (name, exc))
     if sha is None:
@@ -1574,7 +1574,7 @@ def cmd_bundle(state, pos):
 def cmd_handoff(state, opt):
     """`handoff [--tokens N]`: после коммита плана решает, останавливать ли цикл ради нового чата (ADR 0034).
     Только чтение. Код 3 — контекст выше порога и новый чат продолжит без потерь; 0 — идти дальше; 1 — резюме
-    потеряло бы данные (нет `baseCommit`, плана, коммита плана в истории или `.autopilot/` не закоммичен)."""
+    потеряло бы данные (нет `baseCommit`, плана, коммита плана в истории или `.shopfloor/` не закоммичен)."""
     tickets = state.get("tickets") or []
     problems = []
     if opt.get("tokens") is not None and not (isinstance(opt["tokens"], str) and re.fullmatch(r"[0-9]+", opt["tokens"])):
@@ -1593,7 +1593,7 @@ def cmd_handoff(state, opt):
     if any(t.get("status") not in ("pending", None) for t in tickets):
         return _handoff_say(0, "сборка уже началась — новый чат не нужен, продолжаем здесь")
     try:
-        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", ".autopilot"],
+        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", state_io.FOLDER],
                                capture_output=True, text=True).stdout.splitlines()
     except OSError:
         dirty = []
@@ -1603,12 +1603,12 @@ def cmd_handoff(state, opt):
            "run-log.jsonl", "history-cache.json"}
     dirty = [x for x in dirty if os.path.basename(x[3:].strip().strip('"').replace("\\", "/")) not in own]
     if dirty:
-        problems.append("не закоммичено в .autopilot/: %s" % dirty[0][3:].strip())
+        problems.append("не закоммичено в %s/: %s" % (state_io.FOLDER, dirty[0][3:].strip()))
     if problems:
         return _handoff_say(1, "резюме потеряло бы данные: " + "; ".join(problems))
     if state.get("strictRouting") or len(tickets) < 2:
         return _handoff_say(0, "строгий прогон (там свой обязательный шаг) или один таск — продолжаем здесь")
-    raw = os.environ.get("AUTOPILOT_CONTEXT_HINT", "").strip()
+    raw = state_io.env("CONTEXT_HINT")
     limit = int(raw) if re.fullmatch(r"[0-9]+", raw) else CONTEXT_HINT
     try:
         n = int(opt["tokens"]) if opt.get("tokens") is not None else last_context_tokens()
@@ -1666,7 +1666,7 @@ def lessons_path():
 
 
 def cmd_lessons(state, pos, opt):
-    """`lessons candidates|add|show|drop|check` — только `.autopilot/lessons.md` (и `.seen` рядом)."""
+    """`lessons candidates|add|show|drop|check` — только `.shopfloor/lessons.md` (и `.seen` рядом)."""
     import lessons
     act, args = (pos[0] if pos else ""), pos[1:]
     path = lessons_path()
@@ -1679,7 +1679,7 @@ def cmd_lessons(state, pos, opt):
         return 0
     if act == "add" and args:
         refused = lessons.add(path, args, int(opt["max"]) if str(opt.get("max", "")).isdigit() else lessons.DEFAULT_MAX)
-        print("\n".join("отказ — " + r for r in refused) or "уроки записаны: .autopilot/lessons.md")
+        print("\n".join("отказ — " + r for r in refused) or "уроки записаны: .shopfloor/lessons.md")
         return 1 if refused else 0
     if act == "show":
         print(lessons.render(path) or "уроков нет")
@@ -1709,7 +1709,7 @@ def cmd_profile(state, pos):
         changed = lessons.refresh_profile(ROOT, full_check_command(A, state))
     except OSError as exc:
         die("profile: не записан (%s)" % type(exc).__name__)
-    print("профиль: записан .autopilot/profile.md" if changed else "профиль: без изменений")
+    print("профиль: записан .shopfloor/profile.md" if changed else "профиль: без изменений")
 
 
 def lessons_note():
@@ -1719,7 +1719,7 @@ def lessons_note():
             n = sum(1 for x in f if x.startswith("- "))
     except OSError:
         return None
-    return "уроки: %d строк (.autopilot/lessons.md, читать вместе с profile.md)" % n if n else None
+    return "уроки: %d строк (.shopfloor/lessons.md, читать вместе с profile.md)" % n if n else None
 
 
 def cmd_worktree(state, pos, opt):
@@ -2096,10 +2096,10 @@ def profile_refs(state):
 
 
 def profile_files(names=None):
-    """Файлы профилей `autopilot-<роль>-<имя>` в `.claude/agents` и `.codex/agents`: не ссылки, не четыре постоянных;
+    """Файлы профилей `shopfloor-<роль>-<имя>` в `.claude/agents` и `.codex/agents`: не ссылки, не четыре постоянных;
     `names` — только эти имена. Больше ничего не возвращается, значит, больше ничего и не удалят."""
     import agent_profiles
-    permanent = {"autopilot-" + r for r in agent_profiles.PERMANENT_ROLES}
+    permanent = {p + r for p in state_io.PREFIXES for r in agent_profiles.PERMANENT_ROLES}
     found = []
     for rel, ext in PROFILE_DIRS:
         folder = os.path.join(ROOT, *rel.split("/"))
@@ -2111,7 +2111,7 @@ def profile_files(names=None):
             continue
         for e in entries:
             stem = e.name[:-len(ext)] if e.name.endswith(ext) else ""
-            if (re.fullmatch(r"autopilot-(?:%s)-[A-Za-z0-9._-]+" % "|".join(agent_profiles.PERMANENT_ROLES), stem)
+            if (re.fullmatch(r"(?:shopfloor|autopilot)-(?:%s)-[A-Za-z0-9._-]+" % "|".join(agent_profiles.PERMANENT_ROLES), stem)
                     and stem.lower() not in permanent
                     and not e.is_symlink() and e.is_file(follow_symlinks=False)
                     and (names is None or stem in names)):
@@ -2163,7 +2163,7 @@ def remove_run_profiles(state):
 
 
 def cmd_agents_prune(opt):
-    """`agents prune [--apply]`: профили `autopilot-*`, на которые не ссылается ни один незавершённый прогон."""
+    """`agents prune [--apply]`: профили `shopfloor-*`, на которые не ссылается ни один незавершённый прогон."""
     state = read_state()
     own = run_key((state or {}).get("dir"))
     keep, unreadable = unfinished_profile_refs(own)
@@ -2193,7 +2193,7 @@ def cmd_finish(state, opt):
     try:
         import lessons
         if lessons.refresh_profile(ROOT, full_check_command(A, state)):
-            notes.append("профиль проекта обновлён: .autopilot/profile.md")
+            notes.append("профиль проекта обновлён: .shopfloor/profile.md")
     except OSError:
         pass
     try:
@@ -2299,7 +2299,7 @@ def cmd_claude_version(opt):
 
 def cmd_doctor(opt):
     """`doctor`: git-check, версия Claude Code, advisorModel, сводка repo_doctor — по строке на проверку,
-    проект — текущая папка. Код 2 только там, где сборку останавливали и раньше: Git не пишет, версия ниже минимума."""
+    проект — текущая папка. Код 2: Git не пишет, версия ниже минимума, проект не перенесён в `.shopfloor/`."""
     def git():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -2318,7 +2318,7 @@ def cmd_doctor(opt):
             return "git: версия не определена", 0
         line = "git: версия %s.%s" % m.groups()
         if (int(m[1]), int(m[2])) < (2, 22):
-            line += "\ngit ниже 2.22: трейлер Autopilot-Ticket не поддерживается — обнови git"
+            line += "\ngit ниже 2.22: трейлер Shopfloor-Ticket не поддерживается — обнови git"
         return line, 0
 
     def version():
@@ -2351,6 +2351,10 @@ def cmd_doctor(opt):
         return ("repo_doctor: готов" if report["status"] == "ready"
                 else "repo_doctor: блокеры — " + ", ".join(report["blockers"])), 0
     worst = 0
+    old_folder = state_io.unmigrated(os.getcwd())
+    if old_folder:
+        print("папка сборок: " + old_folder)
+        worst = 2
     for check in (git, git_ver, version, advisor, repo):
         try:
             line, code = check()
@@ -2361,8 +2365,35 @@ def cmd_doctor(opt):
     return worst
 
 
+def stop_server_of(folder):
+    """Погасить сервер дашборда, запущенный из `folder` (на Windows он держит файлы и не даёт переименовать папку)."""
+    script, stopped = _norm(os.path.join(folder, "ap.py")), False
+    for pid, cmd in processes():
+        c = cmd.replace("\\", "/")
+        if script in (c.lower() if WIN else c) and re.search(r"\s--serve\s+\d+", c):
+            kill(pid)
+            stopped = True
+    if stopped:
+        time.sleep(0.5)
+
+
+def cmd_migrate(opt):
+    """`migrate [--project .]` из папки навыка: `.autopilot/` → `.shopfloor/` одной командой (migrate.py, docs/adr/0037)."""
+    import migrate
+    if state_io.NAME == state_io.OLD_NAME or not os.path.isfile(os.path.join(os.path.dirname(A), "SKILL.md")):
+        die('migrate запускается из папки навыка: python3 "<skillDir>/tools/ap.py" migrate --project .')
+    project = os.path.abspath(opt["project"] if isinstance(opt.get("project"), str) else ".")
+    try:
+        with refusals():
+            notes = migrate.move(project, stop_server_of, lambda: cmd_bootstrap({"project": project}))
+    except OSError as exc:
+        die("migrate: не записано (%s); повтори команду — перенос продолжится" % exc)
+    print("\n".join(notes))
+    return 0
+
+
 def cmd_bootstrap(opt):
-    """`bootstrap [--project .]` из папки навыка: все `.py` из tools/ и дашборд -> `<проект>/.autopilot/`, `index.html`;
+    """`bootstrap [--project .]` из папки навыка: все `.py` из tools/ и дашборд -> `<проект>/.shopfloor/`, `index.html`;
     печатает skillDir. Идемпотентна, `state.lock` не берёт. Подписанный прогон с другим skillDir и таск в работе — отказ."""
     global A, ROOT, PAGE
     tools = os.path.dirname(os.path.abspath(__file__))
@@ -2373,7 +2404,10 @@ def cmd_bootstrap(opt):
     project = os.path.abspath(opt["project"] if isinstance(opt.get("project"), str) else ".")
     if not os.path.isdir(project):
         die("bootstrap: нет папки проекта " + project)
-    dest = os.path.join(project, ".autopilot")
+    old_folder = state_io.unmigrated(project)
+    if old_folder:
+        die("bootstrap: " + old_folder)
+    dest = os.path.join(project, state_io.FOLDER)
     A, ROOT, PAGE = dest, project, os.path.join(dest, "dashboard.html")
     state = None
     if os.path.isfile(os.path.join(dest, "state.js")):
@@ -2437,11 +2471,11 @@ HISTORY_KEPT = 20
 HISTORY_CACHE = "history-cache.json"
 UNKNOWN_MODEL = "не указана"
 RUN_DIR_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:--wip)?")
-EXEC_TICKET = re.compile(r"autopilot-executor-(?:(\d+)|f(\d+))-")
+EXEC_TICKET = re.compile(r"(?:shopfloor|autopilot)-executor-(?:(\d+)|f(\d+))-")
 
 
 def executor_ticket(agent_type):
-    """Номер таска из имени профиля `autopilot-executor-<NN|F<n>>-…`; у ремонтника и ревьюера его нет."""
+    """Номер таска из имени профиля `shopfloor-executor-<NN|F<n>>-…`; у ремонтника и ревьюера его нет."""
     m = EXEC_TICKET.match(agent_type) if isinstance(agent_type, str) else None
     return (m.group(1) or "F" + m.group(2)) if m else None
 
@@ -2556,9 +2590,9 @@ def last_context_tokens(transcript=None):
 
 
 def context_hint():
-    """Одна строка `↑`, если контекст главной сессии выше порога (`AUTOPILOT_CONTEXT_HINT`, по умолчанию
+    """Одна строка `↑`, если контекст главной сессии выше порога (`SHOPFLOOR_CONTEXT_HINT`, по умолчанию
     150000, 0 выключает); иначе пустая строка. Подсказка, не вопрос: журнала нет — строки нет."""
-    raw = os.environ.get("AUTOPILOT_CONTEXT_HINT", "").strip()
+    raw = state_io.env("CONTEXT_HINT")
     limit = int(raw) if re.fullmatch(r"[0-9]+", raw) else CONTEXT_HINT
     n = last_context_tokens() if limit > 0 else None
     if n is None or n <= limit:
@@ -2721,7 +2755,7 @@ def compute_history(records, current):
 
 
 def log_failures():
-    """Сколько строк журнала не записано: число в `.autopilot/run-log.fail`, нет файла — 0."""
+    """Сколько строк журнала не записано: число в `.shopfloor/run-log.fail`, нет файла — 0."""
     try:
         with open(RUN_LOG_FAIL, encoding="utf-8") as f:
             return max(0, int(f.read().strip()))
@@ -2865,7 +2899,7 @@ def main():
             except OSError as exc:
                 die("upgrade-tools: инструменты не обновлены (%s)" % exc)
             finish_self_upgrade()
-            print("обновлено: " + ", ".join(done) if done else "инструменты в .autopilot/ уже совпадают с навыком")
+            print("обновлено: " + ", ".join(done) if done else "инструменты в .shopfloor/ уже совпадают с навыком")
             return                                    # state.js не трогаем
         if cmd not in ("", "sync", "commits"):
             # Время события ставится до команды: ей самой и ленте нужна одна метка.
@@ -3184,7 +3218,7 @@ def cmd_report_run(argv):
         return 0
     records, unreadable = run_log.read_all_stats(A)
     if not records:
-        print("журнал прогона пуст: .autopilot/run-log.jsonl ещё не создан")
+        print("журнал прогона пуст: .shopfloor/run-log.jsonl ещё не создан")
         return 0
     runs = [r["run"] for r in records if isinstance(r.get("run"), str) and r["run"]]
     if not runs:
@@ -3208,10 +3242,10 @@ if __name__ == "__main__":
         sys.exit(cmd_status(sys.argv[2:]))                        # без state.lock: только чтение
     elif sys.argv[1:2] == ["await"] and "--help" not in sys.argv:
         sys.exit(cmd_await(parse_args(sys.argv[2:])[1]))          # без state.lock: ждёт долго и state.js не пишет
-    elif sys.argv[1:2] in (["bootstrap"], ["doctor"]) and "--help" not in sys.argv:
+    elif sys.argv[1:2] in (["bootstrap"], ["doctor"], ["migrate"]) and "--help" not in sys.argv:
         # из папки навыка: без state.lock (иначе он появится в tools/ навыка) и без state.js проекта
         _opt = parse_args(sys.argv[2:])[1]
-        sys.exit(cmd_bootstrap(_opt) if sys.argv[1] == "bootstrap" else cmd_doctor(_opt))
+        sys.exit({"bootstrap": cmd_bootstrap, "doctor": cmd_doctor, "migrate": cmd_migrate}[sys.argv[1]](_opt))
     else:
         with locked_state():
             main()

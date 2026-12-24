@@ -2,8 +2,8 @@
 """Начало и сдача прогона — те же правила для `ap.py` и для другой программы.
 
 `start_run`, `finish_run`, `reopen_run` — одно действие целиком: блокировка, проверка, запись
-(docs/autopilot/core-api.md). `start_to`, `finish_to`, `reopen_to` — то же внутри команд `ap.py`. Без печати и выхода,
-`base` — папка `.autopilot`, отказ — RunError.
+(docs/shopfloor/core-api.md). `start_to`, `finish_to`, `reopen_to` — то же внутри команд `ap.py`. Без печати и выхода,
+`base` — папка `.shopfloor`, отказ — RunError.
 """
 
 import datetime as dt
@@ -34,9 +34,9 @@ README_TEXT = """# Как читать эту папку
   - `manifest.md` — список требований и что с каждым стало.
   - `spec.md` — спецификация. `tickets/` — таски, на которые разбита сборка.
 - `PROGRESS.md` — что осталось после последней сборки: не доделано, известные баги,
-  о чём договорились. Мелкие правки без автопилота дописываются сюда же.
+  о чём договорились. Мелкие правки без Shopfloor дописываются сюда же.
 
-Если сборка прервалась — скажи агенту «продолжи автопилот», он поднимет состояние отсюда.
+Если сборка прервалась — скажи агенту «продолжи сборку» (или по-старому «продолжи автопилот»), он поднимет состояние отсюда.
 
 ## Прогоны
 
@@ -88,14 +88,10 @@ def ensure_gitignore(base):
             text = f.read()
     except OSError:
         text = ""
-    entries = [".autopilot/serve.*", ".autopilot/serve.token", ".autopilot/state.lock",
-               ".autopilot/run-log.fail",
-               ".autopilot/dispatch-*.lock", ".autopilot/controller.lock",
-               ".autopilot/gui-dispatch/",
-               ".autopilot/__pycache__/", ".autopilot/run-log*.jsonl",
-               ".autopilot/worktrees/", ".autopilot/model-capabilities.json",
-               ".autopilot/history-cache.json",
-               ".claude/agents/autopilot-*.md", ".codex/agents/autopilot-*.toml"]
+    entries = [state_io.FOLDER + "/" + n for n in (
+        "serve.*", "serve.token", "state.lock", "run-log.fail", "dispatch-*.lock", "controller.lock", "gui-dispatch/",
+        "__pycache__/", "run-log*.jsonl", "worktrees/", "model-capabilities.json", "history-cache.json")]
+    entries += [".claude/agents/%s*.md" % state_io.PREFIX, ".codex/agents/%s*.toml" % state_io.PREFIX]
     if shutil.which("graphify"):
         entries.append("graphify-out/")               # карта кода — не в коммит и не «грязь» для land
     existing = {line.strip() for line in text.splitlines()}
@@ -123,7 +119,7 @@ def fresh_state(a):
         "isolateTickets": bool(a.get("isolated-tickets") or a.get("sequential-host")),
         "briefFile": a.get("brief-file"),
         "memoryFile": a.get("memory-file") or "AGENTS.md",
-        "memoryOwner": a.get("memory-owner") or "autopilot",
+        "memoryOwner": a.get("memory-owner") or "shopfloor",
         "skillDir": a.get("skill-dir"), "baseCommit": None,
         "startedAt": t, "updatedAt": t, "finishedAt": None,
         "stages": [{"id": "preflight", "status": "active", "startedAt": t}]
@@ -139,8 +135,8 @@ def fresh_state(a):
 
 
 def archive_old_state(base, old):
-    """Старый state.js уходит в папку его прогона, а без неё — в .autopilot/archive/.
-    Существующий файл не затирается: к имени добавляется -2, -3. Возвращает путь от .autopilot."""
+    """Старый state.js уходит в папку его прогона, а без неё — в .shopfloor/archive/.
+    Существующий файл не затирается: к имени добавляется -2, -3. Возвращает путь от .shopfloor."""
     if old.get("dir") and os.path.isdir(os.path.join(base, old["dir"])):
         folder, name = old["dir"], "state.js"
     else:
@@ -242,7 +238,7 @@ def landing_problems(base, state):
 
 
 def archive_attestations(base, state):
-    """`finish`: строки общего `.autopilot/attestations.jsonl` — в `<папка прогона>/attestations.jsonl` (дописью, как есть:
+    """`finish`: строки общего `.shopfloor/attestations.jsonl` — в `<папка прогона>/attestations.jsonl` (дописью, как есть:
     подписи верны), общий файл начинается заново. Сбой — строка `!`, `finish` не падает."""
     src, dst_dir = os.path.join(base, "attestations.jsonl"), os.path.join(base, state.get("dir") or "")
     try:
@@ -266,6 +262,9 @@ def start_to(base, opt):
     if opt.get("sequential-host") and opt.get("strict-routing"):
         raise RunError("init: --sequential-host и --strict-routing несовместимы; "
                        "нет подтверждения нативного субагента")
+    old_folder = state_io.unmigrated(os.path.dirname(base))
+    if old_folder:
+        raise RunError(old_folder)
     if not opt.get("slug"):
         raise RunError("init требует --slug")
     if "kind" in opt:
@@ -307,7 +306,7 @@ def start_to(base, opt):
     save(base, state)
     ensure_gitignore(base)
     register_row(base, state, "в работе", None)
-    notes.append("папка прогона: .autopilot/%s" % state["dir"])
+    notes.append("папка прогона: %s/%s" % (state_io.FOLDER, state["dir"]))
     return state, notes
 
 
@@ -381,7 +380,7 @@ def finish_to(base, state, result=None, by_user=None):
             notes.append("! папка %s уже есть — оставляю %s" % (new, d))
         elif git_mv(base, d, new):
             state["dir"] = new
-            notes.append("папка прогона: .autopilot/%s" % new)
+            notes.append("папка прогона: %s/%s" % (state_io.FOLDER, new))
         else:
             notes.append("! не смог переименовать %s — оставляю как есть" % d)
     state["finishedAt"] = t

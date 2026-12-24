@@ -579,7 +579,7 @@ class RiskWordTests(unittest.TestCase):
 class ScaleTableMatchesRouter(unittest.TestCase):
     """The class x risk x zone table in the docs equals what the router returns on the same inputs."""
     ROOT = SRC.parents[3]
-    DOCS = ("docs/autopilot/model-routing.md", "README.md", "README.ru.md", "README.de.md")
+    DOCS = ("docs/shopfloor/model-routing.md", "README.md", "README.ru.md", "README.de.md")
     ZONES = {"code": "src/app.py", "sensitive": "src/auth/login.py", "docs": "docs/guide.md"}
     # The English and German READMEs translate the class and risk values the planner writes in Russian.
     CLASS = {"mechanical": "механический", "ordinary": "обычный", "complex": "сложный",

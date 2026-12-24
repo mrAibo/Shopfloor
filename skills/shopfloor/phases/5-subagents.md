@@ -10,7 +10,7 @@ Then read `5-host-claude.md` if running in Claude Code, `5-host-codex.md` if in 
 
 Never two tickets in one context — accumulated context is what breaks long sessions. At T0 the one ticket goes to one executor like any other.
 
-**You dispatch; you do not build.** Your keyboard reaches `.autopilot/**`, the memory files, `.gitignore`, `.env.example`, and git (`add`, `commit`, `status`, `--stat` — never the diff). Every other file is written by someone whose context dies with the ticket. This is rule 5, and it beats «тут две строки» and «исполнитель не смог, доделаю сам»: a diff you read at ticket 02 is still in your never-refreshed context at ticket 08.
+**You dispatch; you do not build.** Your keyboard reaches `.shopfloor/**`, the memory files, `.gitignore`, `.env.example`, and git (`add`, `commit`, `status`, `--stat` — never the diff). Every other file is written by someone whose context dies with the ticket. This is rule 5, and it beats «тут две строки» and «исполнитель не смог, доделаю сам»: a diff you read at ticket 02 is still in your never-refreshed context at ticket 08.
 
 ## What an executor gets — paths, not contents
 
@@ -28,20 +28,20 @@ Never two tickets in one context — accumulated context is what breaks long ses
 | its zone, and what it must not touch | zones of tickets flying beside it included |
 | credentials | variable **names**, never a value |
 
-**Ordinary Claude Code run: the executor is `autopilot-executor`**, with the ticket's `model` and `effort` passed in the call every time — the profile carries neither, and without them it takes the main session's model. «Agent type not found» → `general-purpose`, one line to the user, never a stop (`5-host-claude.md`).
+**Ordinary Claude Code run: the executor is `shopfloor-executor`**, with the ticket's `model` and `effort` passed in the call every time — the profile carries neither, and without them it takes the main session's model. «Agent type not found» → `general-purpose`, one line to the user, never a stop (`5-host-claude.md`).
 
 Never paste what it can read: that pays twice and stays in your context. Every rule the executor must follow travels in its prompt or in `prompts/executor.md` — a rule only in a phase file does not exist for the one writing the code.
 
 **Strict routing, isolated tickets, host controller:** read `5-strict.md` before the first ticket — test evidence, route and profile checks before every spawn, controller, worktree lifecycle. An ordinary run takes each ticket's model and effort from `plan-models` (Phase 4).
 
-OpenAI default: Luna for cheap/balanced, Sol for strong; Anthropic default: Haiku for cheap, Sonnet for balanced/strong. Restricted Astra/Fable never spawn automatically; the main session's model must not leak into subagents. If this host cannot independently choose the model or provide verified capabilities, **stop delegation and report the blocker**. A retry on a stronger model needs a new approved route — the one exception is a Haiku ticket back with red tests after its first retry: `ap.py ticket NN retry --cause tests --escalate` moves it once to the registered Sonnet executor (`docs/autopilot/retry-policy.md`); missing dependencies, access or ambiguous requirements are not model-strength failures.
+OpenAI default: Luna for cheap/balanced, Sol for strong; Anthropic default: Haiku for cheap, Sonnet for balanced/strong. Restricted Astra/Fable never spawn automatically; the main session's model must not leak into subagents. If this host cannot independently choose the model or provide verified capabilities, **stop delegation and report the blocker**. A retry on a stronger model needs a new approved route — the one exception is a Haiku ticket back with red tests after its first retry: `ap.py ticket NN retry --cause tests --escalate` moves it once to the registered Sonnet executor (`docs/shopfloor/retry-policy.md`); missing dependencies, access or ambiguous requirements are not model-strength failures.
 
 **Dependencies.** Ticket 01 installs everything the spec's «Решения по реализации» names. A later ticket needing something else returns `BLOCKED` with its name; if it fits a decision already made, add it to «Решения» and relaunch that ticket with permission to install exactly that — the manifest and lock files join its commit — and fly nothing else that installs meanwhile.
 
 
 ## Waves
 
-**Before each wave, read the scheduler JSON:** `python .autopilot/ap.py schedule --max-parallel 2`. It weighs dependencies, zone overlaps, in-flight executors, checkout reservations, verified routing and the token threshold. Follow each `selected[]` object's `action` (route/prepare/start); never assume the scheduler spawned an agent. `selected[].cwd` is the required executor cwd for prepared isolated tasks. After an agent lands, call `schedule` again to refill only free capacity. Never launch a task whose `blocked[]` entry lists unresolved dependencies, overlaps or budget limits.
+**Before each wave, read the scheduler JSON:** `python .shopfloor/ap.py schedule --max-parallel 2`. It weighs dependencies, zone overlaps, in-flight executors, checkout reservations, verified routing and the token threshold. Follow each `selected[]` object's `action` (route/prepare/start); never assume the scheduler spawned an agent. `selected[].cwd` is the required executor cwd for prepared isolated tasks. After an agent lands, call `schedule` again to refill only free capacity. Never launch a task whose `blocked[]` entry lists unresolved dependencies, overlaps or budget limits.
 
 **Launch a whole wave in one message, one subagent call per ticket, in the background** — two calls in two messages run serially and throw the planned parallelism away.
 
@@ -70,10 +70,10 @@ In this order:
 3. **Land it — one call:**
 
    ```bash
-   python3 .autopilot/ap.py ticket 03 land --message "T03: приём заявки" --requirements R01,R02
+   python3 .shopfloor/ap.py ticket 03 land --message "T03: приём заявки" --requirements R01,R02
    ```
 
-   In order: nothing changed outside the ticket's zone (`.autopilot/`, `.env.example` and zones still in flight excepted; `--allow path` for a file that is not the ticket's), the full check from `interfaces.md` («Полная проверка») with its tests counted, one commit of only the zone with the `Autopilot-Run` and `Requirements` trailers, then `ticket 03 done --tests N/F --commit SHA`. One commit per ticket is the user's rollback points; the trailers make history searchable (`git log --grep="R02"`; `Autopilot-Run` is the run folder without `--wip`). `--zone a/,b/` replaces the zone of the ticket file; `--placeholder R05` for each row reported as a stub. Success is up to five lines; compare its count with the contract — a `DONE` that added criteria and no tests is a дозапрос. A red step — a file outside the zone, a red check, zero tests, an output it cannot count, nothing to commit — is one to three lines, exit code 2 and no commit: a stray file is a дозапрос (put it back or say why), red goes to `phases/5-repair.md` and nothing is repaired by you. An isolated run refuses: it keeps `worktree NN verify`, `finalize`, `land`, then `ticket NN done`.
+   In order: nothing changed outside the ticket's zone (`.shopfloor/`, `.env.example` and zones still in flight excepted; `--allow path` for a file that is not the ticket's), the full check from `interfaces.md` («Полная проверка») with its tests counted, one commit of only the zone with the `Shopfloor-Run` and `Requirements` trailers, then `ticket 03 done --tests N/F --commit SHA`. One commit per ticket is the user's rollback points; the trailers make history searchable (`git log --grep="R02"`; `Shopfloor-Run` is the run folder without `--wip`). `--zone a/,b/` replaces the zone of the ticket file; `--placeholder R05` for each row reported as a stub. Success is up to five lines; compare its count with the contract — a `DONE` that added criteria and no tests is a дозапрос. A red step — a file outside the zone, a red check, zero tests, an output it cannot count, nothing to commit — is one to three lines, exit code 2 and no commit: a stray file is a дозапрос (put it back or say why), red goes to `phases/5-repair.md` and nothing is repaired by you. An isolated run refuses: it keeps `worktree NN verify`, `finalize`, `land`, then `ticket NN done`.
 4. **Point review, if the ticket says `Ревью: да`**, or the contract reports one of its requirements as not done: `ap.py ticket NN review`, the reviewer in the background, and straight on to the next step and wave (`phases/6-review.md`). Its `BLOCKING` lines go to `phases/5-repair.md`.
 5. **The ledger.** Each stub → `ap.py add debt.placeholders`; each new variable → `add debt.emptyEnv NAME`; each `A##` that reached the code → `add additions`; each craft `CONCERNS` line → `add concerns`. Project memory only if something was discovered (`phases/9-memory.md`, Moment 2) — most tickets add nothing.
 6. **One plain line to the user**: «Бот принимает заявки — 3 из 8 готово».

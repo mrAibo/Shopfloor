@@ -24,7 +24,7 @@ def caps(model, *efforts):
 
 class RiskByZoneTests(unittest.TestCase):
     def test_docs_zone_ignores_risky_words(self):
-        text = ticket(["README.md", "docs/autopilot/run-log.md"],
+        text = ticket(["README.md", "docs/shopfloor/run-log.md"],
                       "Опиши подписи, author, session, token и ключ в документации.")
         self.assertEqual(router.assess_ticket(text)["risk"], 0)
 

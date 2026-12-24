@@ -18,9 +18,9 @@ class WorktreeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.git(self.root, "init", "-q")
-        self.git(self.root, "config", "user.name", "Autopilot Test")
+        self.git(self.root, "config", "user.name", "Shopfloor Test")
         self.git(self.root, "config", "user.email", "test@example.invalid")
-        (self.root / ".gitignore").write_text(".autopilot/worktrees/\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text(".shopfloor/worktrees/\n", encoding="utf-8")
         (self.root / "app.txt").write_text("original\n", encoding="utf-8")
         self.git(self.root, "add", ".gitignore", "app.txt")
         self.git(self.root, "commit", "-qm", "baseline")
@@ -171,13 +171,13 @@ class WorktreeTests(unittest.TestCase):
         return path
 
     def test_land_rejects_commit_outside_zone_or_in_protected_dirs(self):
-        for n, name in enumerate((".claude/settings.json", ".autopilot/state.js",
+        for n, name in enumerate((".claude/settings.json", ".shopfloor/state.js",
                                   ".CLAUDE/settings.json", "other.txt")):
             ticket = "2%d" % n
             self.commit_in_worktree(ticket, "app.txt", name)
             with self.subTest(path=name):
                 with self.assertRaisesRegex(worktrees.WorktreeError, "Unsafe worker path|outside declared"):
-                    worktrees.land(self.root, ticket, self.base, ["app.txt", ".claude/", ".autopilot/"])
+                    worktrees.land(self.root, ticket, self.base, ["app.txt", ".claude/", ".shopfloor/"])
             self.assertEqual(self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base)
 
     def test_land_accepts_dir_zone_and_requires_a_zone(self):

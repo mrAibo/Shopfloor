@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HMAC signing of strict-run gate records (routing, attestations, test evidence).
 
-The key lives in the user's home (~/.autopilot/gate.key, or $AUTOPILOT_HOME),
+The key lives in the user's home (~/.shopfloor/gate.key, or $SHOPFLOOR_HOME),
 outside the project, so editing project files cannot forge a signature. On Windows
 the key is wrapped with DPAPI (`dpapi:` + base64), so the file alone is useless to
 another user; elsewhere it is a 0600 file. Neither protects against a process that
@@ -25,19 +25,29 @@ import time
 import state_io
 
 MISSING_KEY_MESSAGE = ("нет ключа подписи, запусти init заново "
-                       "или восстанови ~/.autopilot/gate.key")
+                       "или восстанови ~/.shopfloor/gate.key")
 
 
 def key_path():
-    home = os.environ.get("AUTOPILOT_HOME", "").strip()
-    return (Path(home) if home else Path.home() / ".autopilot") / "gate.key"
+    return state_io.home() / "gate.key"
+
+
+def adopt_old_key():
+    """Один ключ на компьютер: нет нового — скопировать читаемый старый (`~/.autopilot`), сам старый не трогать.
+    Байты копируются как есть: блок `dpapi:` читается тем же пользователем. → скопирован ли."""
+    old = state_io.home(state_io.OLD_NAME) / "gate.key"
+    if key_path().exists() or old == key_path() or _stored_key(old)[2] is not None:
+        return False
+    key_path().parent.mkdir(parents=True, exist_ok=True)
+    _create_key_atomically(key_path(), old.read_bytes())
+    return True
 
 
 DPAPI_PREFIX = b"dpapi:"
 KEY_UNREADABLE_MESSAGE = (
     "ключ подписи не читается: нет доступа, файл повреждён, защищён DPAPI другого пользователя "
     "или компьютера (блок dpapi: — не сам ключ), либо это не 32-байтный ключ; восстанови прежний "
-    "~/.autopilot/gate.key, либо удали файл и запусти init заново "
+    "~/.shopfloor/gate.key, либо удали файл и запусти init заново "
     "(старые подписи этим ключом проверяться не будут)")
 IS_WINDOWS = os.name == "nt"
 _KEY_SIZE = 32
@@ -197,6 +207,8 @@ def ensure_key():
     """
     path = key_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not state_io.env("HOME") or state_io.env("HOME", state_io.OLD_NAME):  # своя папка ключа сама старую не ищет
+        adopt_old_key()
     for _ in range(3):
         try:
             size = path.stat().st_size
@@ -246,13 +258,13 @@ def ensure_key():
                   "от убитого процесса, удали её" % (path, _claim_path(path)))
 
 
-def _stored_key():
+def _stored_key(path=None):
     """(stored bytes, raw key bytes or None, problem): problem is None, "missing" or "unreadable".
 
     A `dpapi:` block is never returned as the key, and a plain file must be exactly 32 bytes.
     """
     try:
-        stored = key_path().read_bytes()
+        stored = (path or key_path()).read_bytes()
     except FileNotFoundError:
         return b"", None, "missing"
     except OSError:

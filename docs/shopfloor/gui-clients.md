@@ -48,7 +48,7 @@ window-size argument. The probe also checks scroll widths, main sections,
 model/recovery content, navigation-rail breakpoint, labeled buttons and
 small-label foreground contrast against inset panels (at least 4.5:1).
 A default screenshot artifact stores wide/narrow/mobile/mobile-dark captures
-for the Linux CI run; optional `AUTOPILOT_SCREENSHOT_DIR` saves local PNGs.
+for the Linux CI run; optional `SHOPFLOOR_SCREENSHOT_DIR` saves local PNGs.
 
 The four checked cases are desktop RU/light, 460 RU/dark, 390 EN/light and
 390 EN/dark. These **synthetic browser checks do not prove** real GUI host
@@ -60,7 +60,7 @@ development server, npm installs or additional Python dependencies.
 
 When the tested GUI cannot select its native named agent, an authorized
 Codex GUI workflow may use local terminal tools to invoke
-`.autopilot/gui_bridge.py --root . --ticket NN` for a **read-only**
+`.shopfloor/gui_bridge.py --root . --ticket NN` for a **read-only**
 preview. **Actual `--execute --approve-ticket NN` is disabled by the
 fail-closed spend guard** until real provider-side per-call enforcement can
 be independently verified. The historical research prototype has a pinned
@@ -99,7 +99,7 @@ For this development checkout, first check the repository is clean, then use `gi
 ## Owner's actual graphical Codex named-agent test (2026-10-25)
 
 The owner opened the disposable Codex project and issued the exact read-only
-`autopilot-explorer-smoke` request from a new **graphical Codex session**.
+`shopfloor-explorer-smoke` request from a new **graphical Codex session**.
 Screenshot evidence shows the GUI responding (in Russian) that its subagent
 creation interface cannot select the named profile from `.codex/agents/`.
 The on-screen verification table confirms: child agent **No**, profile
@@ -133,14 +133,14 @@ nine account-visible models. GPT-6 Sol/Luna report multi_agent_version=v2;
 GPT-5.6 Luna reports v1. These are catalog claims, not executed sessions.
 
 A clean synthetic, read-only Git fixture with one exact
-.codex/agents/autopilot-explorer-smoke.toml named profile pinned to GPT-6
+.codex/agents/shopfloor-explorer-smoke.toml named profile pinned to GPT-6
 Luna / Low was tested using the GUI's **bundled executable in CLI mode**.
 Parent GPT-6 Sol / Low replied NAMED_AGENT_UNAVAILABLE without a native
 child event despite exit 0 (18,729 input, 12,928 cached, 78 output tokens;
 6.3 seconds). The GPT-5.6 Luna / Low V1 parent likewise spawned no
 child (16,838 input, 11,392 cached, 54 output tokens; 4.7 seconds).
 Neither test modified any file or used a real project. The disposable
-fixture lives under user TEMP/autopilot-native-gui-agent-smoke-20261025.
+fixture lives under user TEMP/shopfloor-native-gui-agent-smoke-20261025.
 
 The new codex_native_agents.py validates native catalog and profile pins
 and fails closed if model or effort is unavailable, V2 cannot choose a
@@ -157,10 +157,10 @@ Claude Code CLI command was found, so Claude Code GUI/CLI is also unverified.
 On the current Windows machine, resolved `codex debug models` (not `--bundled`) advertises the **actual CLI account-visible model IDs and Effort values**. The project's `codex_capabilities.py` can export these:
 
 ```powershell
-py -3 .autopilot/codex_capabilities.py --root . --write
+py -3 .shopfloor/codex_capabilities.py --root . --write
 ```
 
-Only after `ap.py init` created `.autopilot`. This writes `.autopilot/model-capabilities.json` and blocks a conflicting existing provider unless explicitly refreshed. It makes no model calls. **This catalog is the CLI's**; desktop users should verify the selected model with their GUI host too. It does not certify actual inference model IDs or charges.
+Only after `ap.py init` created `.shopfloor`. This writes `.shopfloor/model-capabilities.json` and blocks a conflicting existing provider unless explicitly refreshed. It makes no model calls. **This catalog is the CLI's**; desktop users should verify the selected model with their GUI host too. It does not certify actual inference model IDs or charges.
 
 ## Refresh already-generated project Dashboards
 
@@ -168,7 +168,7 @@ Project Dashboards are **copies** of the skill template, not Junctions. The inst
 
     py -3 <REPO_DIR>\skills\shopfloor\tools\dashboard_upgrade.py --project <OTHER_PROJECT_DIR>
 
-The standalone upgrader requires a valid existing .autopilot/state.js, refuses mismatched project identity, backs up the old Dashboard under the user's temporary directory, and atomically replaces only the HTML while embedding the current snapshot. Reload the browser tab. It never changes an active application or task ledger. This was confirmed on the synthetic test suite and the real WEG_HomeManager local Dashboard (rev 41, two tickets) with a successful headless Chrome DOM read.
+The standalone upgrader requires a valid existing .shopfloor/state.js, refuses mismatched project identity, backs up the old Dashboard under the user's temporary directory, and atomically replaces only the HTML while embedding the current snapshot. Reload the browser tab. It never changes an active application or task ledger. This was confirmed on the synthetic test suite and the real WEG_HomeManager local Dashboard (rev 41, two tickets) with a successful headless Chrome DOM read.
 
 ## Explicit single-session host fallback
 
@@ -177,7 +177,7 @@ A **new** run may choose [`--sequential-host`](sequential-host.md) when the name
 ## Expected GUI user journey
 
 1. Open the target project in the existing Codex/Claude Code graphical application.
-2. Confirm the `autopilot` skill is visible (not a Windows text-file placeholder), then invoke `/shopfloor` or the host-supported skill selector. Restart a session if the host caches skills.
+2. Confirm the `shopfloor` skill is visible (not a Windows text-file placeholder), then invoke `/shopfloor` or the host-supported skill selector. Restart a session if the host caches skills.
 3. Run project preflight. Select manual or strict execution modes; use the host's **own** model picker and approval flow.
 4. Shopfloor manages specification, tasks, scheduler, detached Git worktrees and dashboard through project files. The GUI agent executes the approved actions using its native tools.
 5. Native named subagents must be discovered in the host session with the approved model/effort. If not, choose the explicit [`--sequential-host` workflow](sequential-host.md) only after reviewing host model/effort and subscription exposure; **never silently inherit a costly parent model or claim verified child dispatch**.

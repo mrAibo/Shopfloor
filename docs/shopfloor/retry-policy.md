@@ -13,14 +13,14 @@ host-verified model route.
 No agent is started by the triage tool. It emits a recommendation, not a purchase:
 
 \`\`\`bash
-python .autopilot/retry_policy.py --kind tests --retries 0 --repairs 0
-python .autopilot/retry_policy.py --text "Permission denied"
+python .shopfloor/retry_policy.py --kind tests --retries 0 --repairs 0
+python .shopfloor/retry_policy.py --text "Permission denied"
 \`\`\`
 
 The running ledger can record a diagnosed retry:
 
 \`\`\`bash
-python .autopilot/ap.py ticket 03 retry --cause tests
+python .shopfloor/ap.py ticket 03 retry --cause tests
 \`\`\`
 
 In strict routing mode \`--cause\` is required, and the previously verified
@@ -35,7 +35,7 @@ is processed locally and not persisted, but process arguments may be logged by O
 The ledger stores only category/advice, not raw failure output.
 
 `--cause` is required for strict routing; `retry_policy.py` is copied into
-the project's `.autopilot` bootstrap alongside `ap.py`, `model_router.py`
+the project's `.shopfloor` bootstrap alongside `ap.py`, `model_router.py`
 and `worktrees.py`. The CLI allows a diagnosed `tests` repair or a tracked
 `unknown` investigation without silently escalating the model. For reasoning
 failures, first replan and explicitly reroute (no automatic Opus/Astra/Fable).
@@ -48,7 +48,7 @@ accepted by the project owner (audit item I12) because cheap Haiku tickets are n
 widen without a safety net:
 
 ```bash
-python3 .autopilot/ap.py ticket 03 retry --cause tests --escalate
+python3 .shopfloor/ap.py ticket 03 retry --cause tests --escalate
 ```
 
 It is allowed only when **all** hold (`retry_policy.escalation_allowed(model, retries, cause)`):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, provider-aware model routing for Autopilot task executors.
+"""Fail-closed, provider-aware model routing for Shopfloor task executors.
 
 This module does NOT launch agents. The host must verify the proposed model and
 effort against its capabilities and dispatch exactly that verified choice.

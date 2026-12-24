@@ -90,7 +90,7 @@ class CommitPathsRename(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "init")
         self.ap = load_ap()
-        self.ap.A = os.path.join(self.root, ".autopilot")
+        self.ap.A = os.path.join(self.root, ".shopfloor")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True,
@@ -184,9 +184,9 @@ class CommitPathsRename(unittest.TestCase):
 
     def test_a_plain_path_commits_only_itself_and_nothing_to_commit_is_none(self):
         self.put("a.txt", "changed\n")
-        self.assertTrue(self.ap.commit_paths(self.ap.A, ["a.txt"], "plain", ["Autopilot-Run: r"]))
+        self.assertTrue(self.ap.commit_paths(self.ap.A, ["a.txt"], "plain", ["Shopfloor-Run: r"]))
         self.assertEqual(self.changed_by_head(), ["M\ta.txt"])
-        self.assertIn("Autopilot-Run: r", self.git("log", "-1", "--format=%B"))
+        self.assertIn("Shopfloor-Run: r", self.git("log", "-1", "--format=%B"))
         self.assertIsNone(self.ap.commit_paths(self.ap.A, ["a.txt"], "again", []))
 
 

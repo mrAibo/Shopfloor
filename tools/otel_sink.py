@@ -1,7 +1,7 @@
 """Local OTLP/HTTP-JSON sink: appends every POST body to <dir>/<signal>.jsonl.
 
 Usage: python otel_sink.py --dir otel [--port 4318]   (binds 127.0.0.1 only, stdlib only)
-Point Claude Code at it with OTEL_EXPORTER_OTLP_PROTOCOL=http/json (see docs/autopilot/measuring-cost.md).
+Point Claude Code at it with OTEL_EXPORTER_OTLP_PROTOCOL=http/json (see docs/shopfloor/measuring-cost.md).
 """
 import argparse
 import json

@@ -19,22 +19,22 @@ NORMAL_PATH_LIMIT = 194500
 EXTRACTED = {"4-plan-strict.md": "4-plan.md", "4-plan-opus.md": "4-plan.md",
              "5-strict.md": "5-subagents.md", "5-sequential-host.md": "5-subagents.md"}
 
-# (файл, sha256 строки, её начало): строки, вынесенные из 4-plan.md и 5-subagents.md версии до таска.
+# (файл, sha256 строки, её начало): строки, вынесенные из 4-plan.md и 5-subagents.md версии до таска; имена — новые (docs/adr/0037).
 MOVED_LINES = [
-    ('4-plan-strict.md', '3fccfb9a2a01ed1b61bd27ca5876ba2c2307c17464df9c6ef0771f2910334849', '- The applied route is an authorized **c'),
+    ('4-plan-strict.md', '8221e669f88056bbe1514a5fce576976d62c506a5c639952a2dd320db9e0ce0c', '- The applied route is an authorized **c'),
     ('4-plan-strict.md', 'beb00227264636af196b42ed906a1f7d32044aa21d977ddc6c0263216b21385c', '## Strict Claude Code run — register the'),
     ('4-plan-strict.md', '481fe8d04dd9bfc52886d8b4dcb787835253a84831b5a0fb2755cf71120fadfc', 'Claude Code reads `.claude/agents/` and '),
-    ('4-plan-strict.md', '262b67450225970ae7b753b462d3455535070914cf3c23591b34afa8a3755aec', '1. Write `.autopilot/model-capabilities.'),
-    ('4-plan-strict.md', 'f530a94a099fc52339e8c5087f1bb0086f052dd4f54c9f6ee79be0203a9be0e4', '2. Both hooks: `python3 .autopilot/claud'),
+    ('4-plan-strict.md', '7fe5cac930a655d87e3cdeb416d34fce60380dd146bf97987328bf3c2d87a6bb', '1. Write `.shopfloor/model-capabilities.'),
+    ('4-plan-strict.md', '7d90d437ea8fe8a1838f2b52e601798f14235613adc3f423545215d1d195d362', '2. Both hooks: `python3 .shopfloor/claud'),
     ('4-plan-strict.md', '5be85912698963684d69165367f27753447639d791336e6ee288f74eafb99506', '3. No new commit — `.claude/` and the ro'),
     ('4-plan-strict.md', 'dcd7b12e2e92507104fc2fefc9864efbb4ef71cd6e7cabd1e0edf491e47b4add', '   «Агенты сборки зарегистрированы, но C'),
     ('4-plan-strict.md', '34f5cb87527f8f7fbd6e6e95091c9c200a35efe0c923d2decd742b99983533bf', 'In every mode, full included, this is a '),
-    ('4-plan-opus.md', '3de380f291b48124030e884739a66e380db59cce923fd7c7491f7a6f137ab4d7', "- **Opus is the user's call, never the r"),
-    ('5-sequential-host.md', '650c2562b8da4fb859a16e8f1f6485c2eb197d1aca66bc9885e48d70a0df391e', '**Explicit R03 exception when native nam'),
-    ('5-strict.md', 'be79651ddd63d3c16ad44043391bb29bc64b3410734b692344a16b162f43d1ec', '**Strict isolated test evidence (mandato'),
-    ('5-strict.md', '6d63f75cfb3c3581b973d0763a3f733a859c4a2a415158c3cbd4a92740e3200c', '**Provider-neutral model routing (mandat'),
-    ('5-strict.md', '5420b10aba0d996cd6f488c6da314440eb178eb7f2d1550b9b5a40c7c5b3a9f9', '**Bounded safe host controller (availabl'),
-    ('5-strict.md', '6268e2f49752c6af482a0c88c96da4c9332a832f766f85f30f69367f0af22ff3', '**Isolated checkout lifecycle (opt-in, e'),
+    ('4-plan-opus.md', '5a4a02bffbb6cf493918ffc3eb4e9eef9c26d6fe573154d4841f9f4357b39627', "- **Opus is the user's call, never the r"),
+    ('5-sequential-host.md', 'd74433e43b9dd70d5a25e6a4bfdd1cec64dd82ffb96910b3b0870d63214a9cfe', '**Explicit R03 exception when native nam'),
+    ('5-strict.md', 'd5c8a6efaad721644e143e42f6e76fb12fff8a50610de17126a91b296b99e2a0', '**Strict isolated test evidence (mandato'),
+    ('5-strict.md', 'ae4d1136c42d774453ec1b427861c99a29918c1380f9faa2a72c9e53e840c560', '**Provider-neutral model routing (mandat'),
+    ('5-strict.md', '4c83cd86ddfbc19e50cb91e3d420267b089e422849e0d356526bd06dbe9b2c06', '**Bounded safe host controller (availabl'),
+    ('5-strict.md', '42f8aa9c7cf212593b3cb8626ee4e3ec330288feb567773a3b3122f8847026da', '**Isolated checkout lifecycle (opt-in, e'),
 ]
 
 

@@ -36,7 +36,7 @@ It works on its own: nothing else to install.
 - **Faster to a working result.** You dictate once and answer only the questions the idea really forks on. Independent tasks run side by side; you don't read specs or code.
 - **Tokens go where they matter.** Each task gets a model and effort sized to its difficulty: a cheap model for routine work, a strong one only where it pays. A fresh, short context per task is cheaper than one long session, because every step re-reads everything before it. `ap.py budget` caps the spend and `measure-run.py` shows what it actually was.
 
-What is *not* claimed: there is no measured "X% fewer tokens" figure. The extra review stages cost tokens too. What is measured, and what is not, is in [measuring-cost.md](docs/autopilot/measuring-cost.md).
+What is *not* claimed: there is no measured "X% fewer tokens" figure. The extra review stages cost tokens too. What is measured, and what is not, is in [measuring-cost.md](docs/shopfloor/measuring-cost.md).
 
 ### Without and with Shopfloor
 
@@ -52,7 +52,7 @@ What is *not* claimed: there is no measured "X% fewer tokens" figure. The extra 
 
 ### What you get
 
-- [Requirements that don't get lost, and gaps thought through](#two-things-autopilot-does-differently)
+- [Requirements that don't get lost, and gaps thought through](#two-things-shopfloor-does-differently)
 - [Four modes and a depth dial](#four-modes): how much you are asked, and how much is thought through for you
 - [A dashboard that opens by itself](#progress-is-always-visible)
 - [A project that remembers itself](#the-project-remembers-itself)
@@ -74,7 +74,12 @@ What is *not* claimed: there is no measured "X% fewer tokens" figure. The extra 
 
 **Already-running projects:** the current Dashboard 3.1 is a copied HTML
 file; it does not automatically update inside existing projects.
-[Refresh it safely](docs/autopilot/gui-clients.md) without resetting tasks.
+[Refresh it safely](docs/shopfloor/gui-clients.md) without resetting tasks.
+
+**Projects started under the old name (`.autopilot/`):** finish the current build, update the skill, then run
+`python3 "<skill folder>/tools/ap.py" migrate --project .` in the project. It moves the folder with the archive of builds,
+fixes the names in the project memory, `.gitignore`, hooks and agent profiles, and copies the signing key to `~/.shopfloor/`.
+The old key stays, so projects you have not moved keep working ([details](docs/adr/0037-shopfloor-folder-names.md)).
 
 **What is ready:** the original skill stages, requirement gates,
 model-routing policy, Dashboard, Git isolation and trusted tests.
@@ -83,10 +88,10 @@ GUI session and benchmarked savings. (Claude Code is qualified in the desktop
 app and the terminal CLI; see the 2.4.0 note above.)
 The optional Codex CLI path does **not** currently launch paid models.
 
-See [scope and optional components](docs/autopilot/scope-and-labs.md), [test details](docs/history/STATUS.md) and
-[host-side tools](docs/autopilot/controller.md).
+See [scope and optional components](docs/shopfloor/scope-and-labs.md), [test details](docs/history/STATUS.md) and
+[host-side tools](docs/shopfloor/controller.md).
 
-For measured 2.2 vs 2.3 results, see the [reproducible offline R06 benchmark](docs/autopilot/r06-offline-benchmark.md). It measures host-only Git/CLI checks with no model calls. **2.2 vs 2.3 AI token savings have not been established**; what the main-session model and ticket routing save is measured in [measuring-cost.md](docs/autopilot/measuring-cost.md).
+For measured 2.2 vs 2.3 results, see the [reproducible offline R06 benchmark](docs/shopfloor/r06-offline-benchmark.md). It measures host-only Git/CLI checks with no model calls. **2.2 vs 2.3 AI token savings have not been established**; what the main-session model and ticket routing save is measured in [measuring-cost.md](docs/shopfloor/measuring-cost.md).
 
 ## Status and limits
 
@@ -94,21 +99,21 @@ Everything below is release status and known limits; the installation steps foll
 
 > **Development status and handoff:** [STATUS.md](docs/history/STATUS.md) records the merged main checkpoint, current validation, unresolved blockers and resume instructions.
 
-> **Post-release Cargo test gate:** [Trusted offline Cargo integration tests](docs/autopilot/trusted-cargo-tests.md) are supported on current development `main` for restricted dependency-free standalone Rust crates, with a baseline-pinned test/manifest/lock, independent host rerun and no arbitrary commands. This does **not** modify the published Python-only `v2.3.0` tag or imply a sandbox.
+> **Post-release Cargo test gate:** [Trusted offline Cargo integration tests](docs/shopfloor/trusted-cargo-tests.md) are supported on current development `main` for restricted dependency-free standalone Rust crates, with a baseline-pinned test/manifest/lock, independent host rerun and no arbitrary commands. This does **not** modify the published Python-only `v2.3.0` tag or imply a sandbox.
 
-> **Existing-project Git preflight:** [read-only repository diagnostic](docs/autopilot/repository-preflight.md) identifies basic Git isolation blockers without changing files or disclosing filenames. This is project-independent Shopfloor functionality.
+> **Existing-project Git preflight:** [read-only repository diagnostic](docs/shopfloor/repository-preflight.md) identifies basic Git isolation blockers without changing files or disclosing filenames. This is project-independent Shopfloor functionality.
 
-> **Model-only routing (post-2.3 change):** If a host can genuinely enforce the named agent's model but cannot set effort, `effort_selection:false` allows profiles without an effort field. The displayed effort is only advisory. Model/name/host checks remain mandatory; Codex GUI native agent support is **not** unlocked by this change. See [model routing](docs/autopilot/model-routing.md).
+> **Model-only routing (post-2.3 change):** If a host can genuinely enforce the named agent's model but cannot set effort, `effort_selection:false` allows profiles without an effort field. The displayed effort is only advisory. Model/name/host checks remain mandatory; Codex GUI native agent support is **not** unlocked by this change. See [model routing](docs/shopfloor/model-routing.md).
 
-> **Automatic model choice during planning:** `ap.py plan-models` selects model and reasoning Effort **per ticket** by complexity/risk. `--apply` registers all profiles only with host-supported capabilities. See [adaptive routing](docs/autopilot/model-routing.md). This does not attest actual GUI execution.
+> **Automatic model choice during planning:** `ap.py plan-models` selects model and reasoning Effort **per ticket** by complexity/risk. `--apply` registers all profiles only with host-supported capabilities. See [adaptive routing](docs/shopfloor/model-routing.md). This does not attest actual GUI execution.
 
-> **Safe sequential fallback:** [One-ticket host-verified mode](docs/autopilot/sequential-host.md) uses real Git worktrees and independent tests when named GUI subagents are unavailable. This does not verify the current GUI model/Effort or token billing. If Codex stopped on a not-yet-started run because of the subagent check, `py -3 .autopilot/ap.py execution sequential-host --no-serve` switches it without `init`. It needs a verified Git baseline; the published 2.3.0 accepts Python unittest, and later development added a bounded Cargo test adapter.
+> **Safe sequential fallback:** [One-ticket host-verified mode](docs/shopfloor/sequential-host.md) uses real Git worktrees and independent tests when named GUI subagents are unavailable. This does not verify the current GUI model/Effort or token billing. If Codex stopped on a not-yet-started run because of the subagent check, `py -3 .shopfloor/ap.py execution sequential-host --no-serve` switches it without `init`. It needs a verified Git baseline; the published 2.3.0 accepts Python unittest, and later development added a bounded Cargo test adapter.
 
-> **Release qualification:** [R01–R06 evidence and scoped 2.3.0 support](docs/autopilot/release-readiness.md) — Codex sequential host mode is released; native GUI named-agent/model enforcement remain unverified; Claude Code strict routing is stable in 2.4.0 (desktop app and terminal CLI).
+> **Release qualification:** [R01–R06 evidence and scoped 2.3.0 support](docs/shopfloor/release-readiness.md) — Codex sequential host mode is released; native GUI named-agent/model enforcement remain unverified; Claude Code strict routing is stable in 2.4.0 (desktop app and terminal CLI).
 
-> **Shopfloor 2.3.0 — Codex limited release.** Supported workflow: explicit [sequential-host](docs/autopilot/sequential-host.md) with one Git-isolated ticket at a time and independent host Python unittest verification. **Not included:** guaranteed native Codex GUI named subagents, enforced GUI model/Effort, verified subscription billing, or automatic CLI/API inference. See [release scope](docs/autopilot/release-readiness.md), [STATUS.md](docs/history/STATUS.md), and [brief.md](brief.md).
+> **Shopfloor 2.3.0 — Codex limited release.** Supported workflow: explicit [sequential-host](docs/shopfloor/sequential-host.md) with one Git-isolated ticket at a time and independent host Python unittest verification. **Not included:** guaranteed native Codex GUI named subagents, enforced GUI model/Effort, verified subscription billing, or automatic CLI/API inference. See [release scope](docs/shopfloor/release-readiness.md), [STATUS.md](docs/history/STATUS.md), and [brief.md](brief.md).
 
-> **Shopfloor 2.4.0 — Claude Code.** Claude Code on a subscription is supported in strict routing mode and qualified live in the desktop app and in the terminal CLI (headless `claude -p`): see [claude-code.md](docs/autopilot/claude-code.md) and the [qualification results](docs/autopilot/claude-qualification.md). Known limits:
+> **Shopfloor 2.4.0 — Claude Code.** Claude Code on a subscription is supported in strict routing mode and qualified live in the desktop app and in the terminal CLI (headless `claude -p`): see [claude-code.md](docs/shopfloor/claude-code.md) and the [qualification results](docs/shopfloor/claude-qualification.md). Known limits:
 > - parallel tickets are live-tested only with `--isolated-tickets` (Shopfloor-owned worktrees); in a shared tree run them one at a time;
 > - do not use `/subtask` or `/fork` during strict tickets;
 > - a custom `ANTHROPIC_BASE_URL`/`ANTHROPIC_MODEL` router changes what runs and what attestation sees.
@@ -197,7 +202,7 @@ Terminal: `claude --model opus` (or `sonnet`) → `/shopfloor …`; then a new `
 /shopfloor deep docs/idea.md but no card payments
 ```
 
-The agent reads the file and takes its contents as the task; your file stays untouched, and a copy goes into `.autopilot/` — that copy is what the result is checked against at the end. Words written after the path are added to the same task.
+The agent reads the file and takes its contents as the task; your file stays untouched, and a copy goes into `.shopfloor/` — that copy is what the result is checked against at the end. Words written after the path are added to the same task.
 
 After that, all you do is answer a few questions at the very beginning.
 
@@ -205,7 +210,7 @@ The agent's first reply tells you which mode it's in and what other modes there 
 
 ```
 Mode: semi-auto · depth: normal — I'll only ask what the task leaves undecided, then build the rest myself.
-Dashboard is open and refreshes itself. To open it in a browser: `python3 .autopilot/ap.py url` prints the address
+Dashboard is open and refreshes itself. To open it in a browser: `python3 .shopfloor/ap.py url` prints the address
 Project memory — AGENTS.md (+ CLAUDE.md pointing to it).
 
 You can switch at any time, just say:
@@ -223,8 +228,8 @@ Questions come in **rounds**: several at once, numbered, each with the answer th
 |---|---|---|
 | **Build a new project** | Empty folder, Sonnet (Opus for a big/fuzzy idea): `/shopfloor <idea>` or `/shopfloor brief.md`, answer the questions | New chat, Sonnet: `/shopfloor` |
 | **Add a feature to an existing project** | Project root, Sonnet: `/shopfloor add CSV export, keep the API and data` | New chat, Sonnet: `/shopfloor` |
-| **Find problems in a project** | Project root, Sonnet: `/shopfloor audit` (or `audit: security`) — read-only, writes `.autopilot/audits/<date>-audit.md` | — |
-| **Fix what the audit found** | Tick `[x]` the findings in the report, then `/shopfloor .autopilot/audits/<date>-audit.md` | New chat, Sonnet: `/shopfloor` |
+| **Find problems in a project** | Project root, Sonnet: `/shopfloor audit` (or `audit: security`) — read-only, writes `.shopfloor/audits/<date>-audit.md` | — |
+| **Fix what the audit found** | Tick `[x]` the findings in the report, then `/shopfloor .shopfloor/audits/<date>-audit.md` | New chat, Sonnet: `/shopfloor` |
 | **Continue after a break or a crashed chat** | — | New chat in the same folder: `/shopfloor` — it resumes where it stopped |
 
 In **Codex** every scenario is one pass: there is no second chat. Watch progress on the dashboard the agent opens itself; at the end you get a report in plain words.
@@ -251,14 +256,14 @@ and plans only the missing work. It does not delete, overwrite, stash,
 reset or commit your uncommitted changes. It must ask before destructive
 actions or changes outside the agreed scope.
 
-If the project already has an `.autopilot/` folder, the agent checks
-`.autopilot/state.js` **before** deciding whether to start a new run.
+If the project already has an `.shopfloor/` folder, the agent checks
+`.shopfloor/state.js` **before** deciding whether to start a new run.
 A completed run stays in the history; a new feature can start a new run.
 To extend the **same completed run** rather than create a separate one,
 the skill has a documented `reopen` path. Neither case calls for
 rebuilding the project from scratch.
 
-> **Audit an existing project.** `/shopfloor audit` (or `/shopfloor audit: security and performance`) reads the project and writes one report to `.autopilot/audits/<date>-audit.md`, and changes nothing else: no edits, commits, installs or network access. Cheap parallel explorers each check one area (correctness, security, performance, tests, dead code, docs, dependencies), and one stronger reviewer keeps only findings it can confirm in the code with a concrete failure scenario. Each finding has an id (`A01`…) and a checkbox. Tick what to fix, then run `/shopfloor .autopilot/audits/<file>.md`: the build takes only the ticked items. Details: [docs/autopilot/audit.md](docs/autopilot/audit.md).
+> **Audit an existing project.** `/shopfloor audit` (or `/shopfloor audit: security and performance`) reads the project and writes one report to `.shopfloor/audits/<date>-audit.md`, and changes nothing else: no edits, commits, installs or network access. Cheap parallel explorers each check one area (correctness, security, performance, tests, dead code, docs, dependencies), and one stronger reviewer keeps only findings it can confirm in the code with a concrete failure scenario. Each finding has an id (`A01`…) and a checkbox. Tick what to fix, then run `/shopfloor .shopfloor/audits/<file>.md`: the build takes only the ticked items. Details: [docs/shopfloor/audit.md](docs/shopfloor/audit.md).
 
 ## Resume when an agent or chat is interrupted
 
@@ -273,12 +278,12 @@ new agent session and enter:
 The project agent—not the user—then follows
 [`phases/0-resume.md`](skills/shopfloor/phases/0-resume.md):
 
-1. Identify the unfinished run from `.autopilot/state.js`; read the
+1. Identify the unfinished run from `.shopfloor/state.js`; read the
    project's memory (`AGENTS.md` / `CLAUDE.md`), its manifest, dated
    `*-brief.md` files, interfaces, tickets and current phase. Read
-   `.autopilot/PROGRESS.md` as additional context, not as a substitute
+   `.shopfloor/PROGRESS.md` as additional context, not as a substitute
    for the current state. **Do not start `init` again.**
-2. Run `git status --short --branch` and `python3 .autopilot/ap.py commits`. Verify that
+2. Run `git status --short --branch` and `python3 .shopfloor/ap.py commits`. Verify that
    completed tasks still have their actual commits. Inspect interrupted
    tasks and their pending worktrees/diffs before resetting a task's status.
    Do not discard, blindly accept or automatically commit unfinished code.
@@ -292,14 +297,14 @@ The project agent—not the user—then follows
 
 If another live session already owns the run, the agent must **stop rather
 than run two writers** against the same `state.js`. Don't delete
-`.autopilot/`, edit `state.js` by hand, or run `git reset --hard` to
+`.shopfloor/`, edit `state.js` by hand, or run `git reset --hard` to
 "fix" a resume. An agent that cannot access the project files must say so
 instead of pretending to have resumed.
 
 This is **resume of an unfinished run**; for *new work after a finished
 run* use the preceding section. Read the detailed
 [preflight decision table](skills/shopfloor/phases/0-preflight.md)
-and [worktree recovery rules](docs/autopilot/worktrees.md).
+and [worktree recovery rules](docs/shopfloor/worktrees.md).
 
 ---
 
@@ -384,7 +389,7 @@ At maximum depth one requirement from the brief unfolds into several worked-out 
 
 ## Progress is always visible
 
-`.autopilot/dashboard.html` **opens by itself** at the very start of the build — nothing to find or launch. If the agent can show a page inside its own window (for example, the side pane in the Claude app), the dashboard opens there and everything stays in one window; otherwise in your browser. In a narrow pane next to the chat it gets denser: the same blocks, without the giant numbers. Works offline. While the build runs, the page pulls fresh numbers every ten seconds — without reloading, so your scroll position and selected text stay put; the ⟳ arrow at the top refreshes at once. Next to it are the theme (light / dark) and language (RU / EN) switches; until you touch the theme, the dashboard follows your system.
+`.shopfloor/dashboard.html` **opens by itself** at the very start of the build — nothing to find or launch. If the agent can show a page inside its own window (for example, the side pane in the Claude app), the dashboard opens there and everything stays in one window; otherwise in your browser. In a narrow pane next to the chat it gets denser: the same blocks, without the giant numbers. Works offline. While the build runs, the page pulls fresh numbers every ten seconds — without reloading, so your scroll position and selected text stay put; the ⟳ arrow at the top refreshes at once. Next to it are the theme (light / dark) and language (RU / EN) switches; until you touch the theme, the dashboard follows your system.
 
 **The header — what's happening, in one sentence.** Blue: the build is running — "2 of 6 tickets done, 3 more in progress", which tickets are being written, which are in review, and how long until done including review and acceptance. Orange: **the build is waiting for you** — briefing questions, your "ok" on the spec in manual mode, a decision before an irreversible step; the browser tab says "● Waiting for you", and the build clock is stopped meanwhile. Green: done — what you now have and what you need to do to run it for real. Under the sentence — eight stages from preflight to acceptance: passed, current, skipped.
 
@@ -470,8 +475,8 @@ The other end has a limit too. Every step of an agent re-reads its whole context
 
 ### Spending less
 
-- **Main session model.** For ordinary work, just start `/shopfloor` on Sonnet. Opus is worth it only for a complex or fuzzy idea, and then in three steps: (1) start `/shopfloor` on Opus and let it run through briefing, spec and plan; (2) when the plan is ready, open a **new chat in the same folder** with Sonnet selected (desktop app: model picker; CLI: `claude --model sonnet`, or `/model sonnet` before typing); (3) type `/shopfloor` there — the run resumes at the build from the files in `.autopilot/`, and the new chat starts with a small context. Leave the old chat idle. Shopfloor offers this at the end of the plan phase. In a strict Claude Code run the new chat is **required**, even on Sonnet: the build agents Shopfloor registers at the end of the plan are visible to Claude Code only in a new session, so the plan chat stops there. The main conversation lives through the whole run and re-reads its growing context at every step, so it is the biggest cost. In one small measured run (3 tickets, Claude desktop app, OpenTelemetry estimate) the main session on Opus was about 1.40 USD and all three subagents together about 0.054 USD, roughly 96 % of the estimate; a second run (2 tickets, terminal CLI, Opus) came to about 1.20 USD. These are `cost.usage` estimates, not subscription charges, from two small runs; larger projects shift the share toward subagents. An A/B of the same 3-ticket run with the main session on **Sonnet** came to about 0.68 USD instead of about 1.45 USD on Opus — about 53 % less. Details: [measuring-cost.md](docs/autopilot/measuring-cost.md).
-- **Budget.** `python3 .autopilot/ap.py budget --tokens N` stops new tickets from starting once the known input and output tokens reach N.
+- **Main session model.** For ordinary work, just start `/shopfloor` on Sonnet. Opus is worth it only for a complex or fuzzy idea, and then in three steps: (1) start `/shopfloor` on Opus and let it run through briefing, spec and plan; (2) when the plan is ready, open a **new chat in the same folder** with Sonnet selected (desktop app: model picker; CLI: `claude --model sonnet`, or `/model sonnet` before typing); (3) type `/shopfloor` there — the run resumes at the build from the files in `.shopfloor/`, and the new chat starts with a small context. Leave the old chat idle. Shopfloor offers this at the end of the plan phase. In a strict Claude Code run the new chat is **required**, even on Sonnet: the build agents Shopfloor registers at the end of the plan are visible to Claude Code only in a new session, so the plan chat stops there. The main conversation lives through the whole run and re-reads its growing context at every step, so it is the biggest cost. In one small measured run (3 tickets, Claude desktop app, OpenTelemetry estimate) the main session on Opus was about 1.40 USD and all three subagents together about 0.054 USD, roughly 96 % of the estimate; a second run (2 tickets, terminal CLI, Opus) came to about 1.20 USD. These are `cost.usage` estimates, not subscription charges, from two small runs; larger projects shift the share toward subagents. An A/B of the same 3-ticket run with the main session on **Sonnet** came to about 0.68 USD instead of about 1.45 USD on Opus — about 53 % less. Details: [measuring-cost.md](docs/shopfloor/measuring-cost.md).
+- **Budget.** `python3 .shopfloor/ap.py budget --tokens N` stops new tickets from starting once the known input and output tokens reach N.
 - **Measure.** `python3 skills/shopfloor/tools/measure-run.py <project dir>` reads the Claude Code logs; the dashboard shows token usage too.
 - **Keep tasks big.** Don't ask for a review after every task, and avoid parallel runs in one shared tree: they cost more than they save.
 - Model routing applies to subagents only, not to the model you chose for the main session.
@@ -563,7 +568,7 @@ Update the Shopfloor skill to the latest version. Run in the terminal:
 npx skills update shopfloor -g
 
 If it says everything is up to date but the version is still old, reinstall:
-npx skills remove autopilot -g -y && npx skills add mrAibo/Shopfloor --skill shopfloor -g -y -a <put yourself here: claude-code, cursor, codex>
+npx skills remove shopfloor -g -y && npx skills add mrAibo/Shopfloor --skill shopfloor -g -y -a <put yourself here: claude-code, cursor, codex>
 
 When you're done, tell me in one line what was updated and remind me to restart the session.
 ```
@@ -575,13 +580,13 @@ npx skills list
 ```
 
 ```bash
-npx skills remove autopilot -g
+npx skills remove shopfloor -g
 ```
 
 **If the skill behaves like an old version.** `update` compares the source version, not the files on disk: if the local copy was edited or got corrupted, it says "everything is up to date" and does nothing. The fix is a reinstall:
 
 ```bash
-npx skills remove autopilot -g -y && npx skills add mrAibo/Shopfloor --skill shopfloor -g -y -a claude-code
+npx skills remove shopfloor -g -y && npx skills add mrAibo/Shopfloor --skill shopfloor -g -y -a claude-code
 ```
 
 For the agent to see the new version, **restart the session** — skills are loaded at startup.
@@ -590,7 +595,7 @@ For the agent to see the new version, **restart the session** — skills are loa
 
 At the start of every build Shopfloor compares its version with this repository and, if a new one is out, tells you in one line, with the command to update. What changed is in [CHANGELOG.md](CHANGELOG.md). The skill never updates in the middle of a build.
 
-The check is one request to GitHub per build, sending no data at all; without internet it stays silent. To turn it off: the environment variable `AUTOPILOT_NO_UPDATE_CHECK=1`.
+The check is one request to GitHub per build, sending no data at all; without internet it stays silent. To turn it off: the environment variable `SHOPFLOOR_NO_UPDATE_CHECK=1`.
 
 ---
 
@@ -627,7 +632,7 @@ skills/shopfloor/
 └── tools/
     └── ap.py                   build bookkeeping: state, dashboard, server — one command per event
 
-docs/autopilot/design.md         ← why it's built this way, with measurements
+docs/shopfloor/design.md         ← why it's built this way, with measurements
 tools/measure-run.py             ← measuring a real run from Claude Code logs
 CHANGELOG.md                     ← what's new, by version
 ```

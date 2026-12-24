@@ -4,13 +4,15 @@ import glob
 import os
 import time
 
+import state_io
+
 DEFAULT_LIMIT = 600
 
 
 def limit_from_env():
-    """Срок молчания в секундах из AUTOPILOT_SILENCE_SECONDS; не число или ≤ 0 — по умолчанию."""
+    """Срок молчания в секундах из SHOPFLOOR_SILENCE_SECONDS; не число или ≤ 0 — по умолчанию."""
     try:
-        value = int(os.environ.get("AUTOPILOT_SILENCE_SECONDS", ""))
+        value = int(state_io.env("SILENCE_SECONDS"))
     except ValueError:
         return DEFAULT_LIMIT
     return value if value > 0 else DEFAULT_LIMIT

@@ -75,4 +75,4 @@ benefit**.
    experimental research milestones. Keep `2.3.0-dev` until then.
 
 For historical implementation detail see [STATUS.md](../history/STATUS.md)
-and the individual `docs/autopilot/` research reports.
+and the individual `docs/shopfloor/` research reports.

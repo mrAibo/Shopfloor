@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safe one-step host-side lifecycle controller for strict isolated Autopilot.
+"""Safe one-step host-side lifecycle controller for strict isolated Shopfloor.
 
 Default: read-only plan. --advance applies ONE permitted state transition.
 No model invocation: an executor must be deliberately launched separately
@@ -26,15 +26,15 @@ class ControllerError(ValueError):
 
 
 def read_state(root):
-    state_file = root / ".autopilot" / "state.js"
+    state_file = root / state_io.FOLDER / "state.js"
     if state_file.is_symlink() or not state_file.is_file():
-        raise ControllerError("Missing or redirected Autopilot state.js")
+        raise ControllerError("Missing or redirected Shopfloor state.js")
     try:
         data = state_io.read_state_file(state_file)
     except state_io.StateError as exc:
-        raise ControllerError("Malformed Autopilot state.js") from exc
+        raise ControllerError("Malformed Shopfloor state.js") from exc
     if not isinstance(data.get("tickets"), list):
-        raise ControllerError("Invalid Autopilot state")
+        raise ControllerError("Invalid Shopfloor state")
     return data
 
 
@@ -52,7 +52,7 @@ def safe_zone_list(ticket):
                 any(p in ("", ".", "..") for p in pieces) or
                 any(c in name for c in "*?[]:" + chr(0)) or
                 name == ".git" or name.startswith(".git/") or
-                name == ".autopilot" or name.startswith(".autopilot/")):
+                pieces[0] in state_io.FOLDERS):
             return False
     return True
 
@@ -154,7 +154,7 @@ def decision(root, state, suite=None):
 @contextmanager
 def controller_lock(root):
     """OS-owned interprocess lock; file stays permanently for Windows inode safety."""
-    path = root / ".autopilot" / "controller.lock"
+    path = root / state_io.FOLDER / "controller.lock"
     with path.open("a+b") as handle:
         handle.seek(0)
         if not handle.read(1):
@@ -209,9 +209,9 @@ def advance(root, suite=None, *, execute=False):
     root = Path(root).resolve()
     if worktrees.repository(root) != root:
         raise ControllerError("Expected Git repository root")
-    ap = root / ".autopilot" / "ap.py"
+    ap = root / state_io.FOLDER / "ap.py"
     if not ap.is_file() or ap.is_symlink():
-        raise ControllerError("Project Autopilot ap.py missing or redirected")
+        raise ControllerError("Project Shopfloor ap.py missing or redirected")
     if not execute:
         # Truly read-only planning does not even create the controller lock.
         step = decision(root, read_state(root), suite)

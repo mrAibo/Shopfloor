@@ -19,6 +19,7 @@ import tempfile
 import tomllib
 
 import process_containment
+import state_io
 import worktrees
 
 
@@ -105,7 +106,7 @@ def checked_suite(target, suite):
     parts = suite.replace("\\", "/").split("/")
     if any(part in (".", "..", "") for part in parts):
         raise EvidenceError("Test module path may not escape worktree")
-    if parts[0] in (".git", ".autopilot"):
+    if parts[0] in (".git",) + state_io.FOLDERS:
         raise EvidenceError("Internal metadata cannot be a test suite")
     test_path = Path(target) / suite
     if (not test_path.is_file() or test_path.is_symlink()
@@ -192,7 +193,7 @@ def run_cargo(target, suite, timeout):
     env["CARGO_NET_OFFLINE"] = "true"
     env["CARGO_TERM_COLOR"] = "never"
     try:
-        with tempfile.TemporaryDirectory(prefix="autopilot-cargo-") as build:
+        with tempfile.TemporaryDirectory(prefix="shopfloor-cargo-") as build:
             env["CARGO_HOME"] = str(Path(build) / "cargo-home")
             env["CARGO_TARGET_DIR"] = str(Path(build) / "target")
             result = process_containment.run_contained(

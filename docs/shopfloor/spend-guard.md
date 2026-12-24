@@ -33,14 +33,14 @@ before the live call.
 
 ## Read-only usage audit
 
-After Phase 0 has copied `spend_guard.py` into `.autopilot`:
+After Phase 0 has copied `spend_guard.py` into `.shopfloor`:
 
 ```powershell
-py -3 .autopilot/spend_guard.py --root . --ticket 01
+py -3 .shopfloor/spend_guard.py --root . --ticket 01
 ```
 
-This inspects the local `.autopilot/state.js` usage ledger and
-`.autopilot/gui-dispatch/NN.json` receipt, **without creating a
+This inspects the local `.shopfloor/state.js` usage ledger and
+`.shopfloor/gui-dispatch/NN.json` receipt, **without creating a
 dispatch receipt or sending an AI request**. It reports input/output,
 cached-input subset, total recorded tokens, soft threshold, overage,
 attempt status, whether any worker commit is recorded and uncertainty.
@@ -54,7 +54,7 @@ all run-wide tokens belong to that one ticket.
 Read-only `gui_bridge.py --check-runtime` still checks the real CLI,
 fresh account-visible model catalog and supported flags, but the doctor
 says `execution_permitted:false`; capability discovery is not spending
-authorization. Pre-existing project-local `.autopilot` copies must be
+authorization. Pre-existing project-local `.shopfloor` copies must be
 refreshed from the installed skill together with the new `spend_guard.py`
 dependency; a missing dependency must fail rather than falling back
 to unguarded execution.
