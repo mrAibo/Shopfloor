@@ -28,6 +28,7 @@ from typing import NamedTuple
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / "skills" / "shopfloor"
 sys.path.insert(0, str(SKILL / "tools"))
+import agent_profiles  # noqa: E402
 import process_containment  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
@@ -637,6 +638,7 @@ def build_run(repo, skill, env):
             raise Fail("подготовка: ap.py %s: %s" % (args[0], last_line(err or out)))
     ap(skill / "tools" / "ap.py", "bootstrap", "--project", str(repo))
     run_life.start_run(str(base), "probe-accept", title="Проба приёмки", skill_dir=str(skill))
+    agent_profiles.install_permanent(repo)                    # их ставит `ap.py init`, ядро — нет; без них нет ревьюера
     state = run_core.read(str(base))
     run = base / state["dir"]
     write(run / ("%s-brief.md" % state["startedAt"][:10]),

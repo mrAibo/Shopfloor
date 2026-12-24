@@ -567,6 +567,19 @@ class Probe(unittest.TestCase):
         self.assertEqual((rows["д"][0], rows["ж"][0]), (probe.FAIL, probe.OK))
         self.assertIn("сбой пробы: OSError: диск", rows["д"][1])
 
+    def test_the_built_run_has_the_role_profiles(self):
+        build, seen = probe.build_run, []
+
+        def spy(repo, *args):
+            result = build(repo, *args)
+            seen.extend(p.stem for p in (repo / ".claude" / "agents").glob("*.md"))
+            return result
+        with mock.patch.object(probe, "build_run", side_effect=spy):
+            rows = self.run_probe("--execute", "--only", "д")[1]
+        self.assertEqual(rows["д"][0], probe.OK, rows["д"][1])
+        self.assertEqual(sorted(seen), ["shopfloor-acceptance", "shopfloor-executor", "shopfloor-explorer",
+                                        "shopfloor-reviewer"])
+
     def test_console_without_cyrillic_does_not_break(self):
         code = "import sys; sys.path.insert(0, %r); import probe; sys.exit(probe.main([], report=%r))" % (
             str(ROOT / "ide"), str(self.report))
