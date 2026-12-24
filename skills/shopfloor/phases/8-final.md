@@ -37,7 +37,8 @@ It receives every `*-brief.md` in `dir`, oldest first, **whole, `## Дополн
 >
 > По каждому требованию из брифа: реализовано / частично / нет — и одна строка,
 > где это видно. Выполнено формально, а по сути не работает (данные
-> сохраняются, но пользователю не показываются) — «частично».
+> сохраняются, но пользователю не показываются) — «частично». Не смог проверить
+> запуском — «не подтверждено» и что помешало.
 >
 > Отдельно верни **команды, которыми ты поднимал проект, и их результат** — дословно:
 > их ждёт агент, который пишет память проекта.
@@ -50,14 +51,17 @@ It receives every `*-brief.md` in `dir`, oldest first, **whole, `## Дополн
 |---|---|---|
 | `done` | реализовано | agreed |
 | `done` | **частично / нет** | 🔴 **drift** — the manifest is wrong. A ticket, or a line in the report; never an edit of your own |
+| `done` | **не подтверждено** | 🔴 — the rule below |
 | `placeholder` | частично | expected — confirm the stub is visible, not an invented fact |
 | `dropped` / `deferred` | нет | expected — in the report as not built |
 | `deferred` / `placeholder` row, or a spec line under «Вне рамок» | частично / нет | **known**, not 🔴: into the report as known, no round 2 for it |
 | — | реализовано, но не из брифа | scope that grew without a parent — reported |
 
+**Not confirmed by the checker = not `matched`.** A `done` requirement the checker answered «не подтверждено» (it could not launch the project) is a 🔴 `--mismatch`, whatever your own run or test shows. If only the launch was blocked, there is no `F2`: round 2 goes to a fresh checker, told how to launch. Still not confirmed → it stays in `--mismatch`, and «Что нужно от тебя» gets a line: what is unconfirmed and what blocked the launch.
+
 **At most two rounds, and no third look.** Round 1 is this acceptance. A 🔴 goes to one round of fixes (the G2-style fix tickets, `F2`), then **one** re-check by a fresh blind checker, then the report. `ap.py` counts the rounds (`blindRounds`, cap `BLIND_ROUNDS = 2`) and refuses a third `blind`. In the brief's words: «один круг исправлений, потом отчёт, третьего взгляда нет». What is still 🔴 after round 2 goes to the report as it is, in «Открытые вопросы». Judge by the brief, not by the spec.
 
-**Round 2 asks only about the mismatches.** A fresh checker again — never the one of round 1 — that still does not see `spec.md`, `manifest.md` or the tickets. It gets the brief files **whole** and the repository as in round 1, plus **the list of the requirements round 1 answered «частично» or «нет», in the brief's own words** (not manifest ids). Its prompt is the round-1 prompt up to the cloning paragraph, and in place of the per-requirement paragraphs it says:
+**Round 2 asks only about the mismatches.** A fresh checker again — never the one of round 1 — that still does not see `spec.md`, `manifest.md` or the tickets. It gets the brief files **whole** and the repository as in round 1, plus **the list of the requirements round 1 answered «частично» or «нет» or «не подтверждено», in the brief's own words** (not manifest ids). Its prompt is the round-1 prompt up to the cloning paragraph, and in place of the per-requirement paragraphs it says:
 
 > Это повторная проверка. Склонируй репозиторий заново во временную папку — новый
 > клон, не тот, что был в прошлый раз, — поставь зависимости с нуля и **пройди
@@ -65,7 +69,8 @@ It receives every `*-brief.md` in `dir`, oldest first, **whole, `## Дополн
 > нет в списке ниже: назови его первым пунктом.
 >
 > Затем проверь **только** эти требования из брифа, в его словах: <список>.
-> По каждому — реализовано / частично / нет и одна строка, где это видно.
+> По каждому — реализовано / частично / нет и одна строка, где это видно;
+> не смог проверить запуском — «не подтверждено» и что помешало.
 > Остальное не перепроверяй и не оценивай. Не открывай `.shopfloor/`, не вызывай
 > скиллы, ничего не отправляй наружу — как и раньше.
 
@@ -89,7 +94,7 @@ Run the check once more first, truncated, and record it — `ap.py tests N/M`. T
 |---|---|
 | Решения, принятые за тебя *(full: first in the report)* | `manifest.md` — every `ASSUMPTION` |
 | Готово | **the blind checker's verdict**, not the manifest's `done` rows |
-| Что нужно от тебя | `placeholder` rows + `state.js` → `debt` |
+| Что нужно от тебя | `placeholder` rows + `state.js` → `debt` + what the blind checker could not launch |
 | Что не вошло | `deferred` and `dropped` rows, with their quotes |
 | Что я добавил сверх заказанного | `state.js` → `additions`, checked against the spec's `A##` |
 | Что пошло не по плану | every `D##` row, every failed ticket |

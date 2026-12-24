@@ -14,7 +14,8 @@ NORMAL_PATH = (["SKILL.md"]
                + ["prompts/executor.md", "prompts/review.md"])
 # Фактический размер после переноса (окончания строк LF) + 5 %; до переноса было 191 540 байт.
 # 194500 → 196000: правило о `No verified host capabilities` дословно в пяти файлах (test_blocked_route_rule.py).
-NORMAL_PATH_LIMIT = 196000
+# 196000 → 197200: правило «не подтверждено приёмщиком — не `matched`» в 8-final.md.
+NORMAL_PATH_LIMIT = 197200
 
 # Файл-получатель -> основной файл фазы, который обязан на него ссылаться.
 EXTRACTED = {"4-plan-strict.md": "4-plan.md", "4-plan-opus.md": "4-plan.md",
@@ -104,6 +105,19 @@ class Digests(unittest.TestCase):
         for n in self.NAMES:
             for cmd in set(re.findall(rb"ap\.py ([a-z][a-z-]+)", read("phases", "short", n + ".md"))):
                 self.assertIn(b"ap.py " + cmd, pool, "%s: команды %s нет в фазах" % (n, cmd.decode()))
+
+    def test_unconfirmed_by_the_blind_checker_is_the_same_rule_in_both_texts(self):
+        """G4: ответ «не подтверждено» — расхождение, свой прогон оркестратора его не заменяет."""
+        start = "**Not confirmed by the checker = not `matched`.**"
+        end = "what blocked the launch."
+        full, digest = (read(*p).decode("utf-8") for p in (("phases", "8-final.md"), ("phases", "short", "8-final.md")))
+        for text in (full, digest):
+            self.assertEqual(text.count(start), 1)
+        rule = full[full.index(start):full.index(end) + len(end)]
+        self.assertIn(rule, digest)
+        for part in ("`--mismatch`", "whatever your own run or test shows", "fresh checker", "«Что нужно от тебя»"):
+            self.assertIn(part, rule)
+        self.assertEqual(full.count("«не подтверждено» и что помешало"), 2, "ответ предлагают оба промпта приёмщика")
 
     def test_skill_md_makes_digests_the_default(self):
         s = read("SKILL.md").decode("utf-8")
