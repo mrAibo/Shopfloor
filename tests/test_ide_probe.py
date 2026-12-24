@@ -1,0 +1,417 @@
+"""ide/probe.py на поддельных claude, codex и dsh: настоящие программы тестом не ищутся и не запускаются."""
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ide"))
+import probe  # noqa: E402
+
+PROGRAMS = ("claude", "codex", "dsh")
+MEASURE = probe.measure
+
+FAKE = r'''
+import json, os, subprocess, sys, time, uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, TOOLS)
+import run_core, run_life
+
+PLAN = json.loads((HERE / "scenario.json").read_text(encoding="utf-8"))
+name, args = sys.argv[1], sys.argv[2:]
+cwd = Path.cwd()
+item = cwd.parent.name
+bad = PLAN.get({"dsh": "a", "codex": "v"}.get(name, item))
+
+
+def log(**row):
+    with open(HERE / "calls.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(dict(row, name=name)) + "\n")
+
+
+def option(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+def emit(**event):
+    sys.stdout.buffer.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+    sys.stdout.flush()
+
+
+def receive():
+    line = sys.stdin.buffer.readline()
+    if not line:
+        sys.exit(0)
+    return json.loads(line.decode("utf-8"))
+
+
+def ask(tool, data):
+    rid = str(uuid.uuid4())
+    emit(type="control_request", request_id=rid, request={"subtype": "can_use_tool", "tool_name": tool, "input": data})
+    while True:
+        message = receive()
+        if message["type"] == "control_response" and message["response"]["request_id"] == rid:
+            return message["response"]["response"]
+
+
+def question(text, *labels):
+    reply = ask("AskUserQuestion", {"questions": [{"question": text, "options": [{"label": x} for x in labels]}]})
+    return reply.get("updatedInput", {}).get("answers", {}).get(text, "")
+
+
+def tool_use(number, tool, data):
+    emit(type="assistant", message={"content": [{"type": "tool_use", "id": number, "name": tool, "input": data}]})
+
+
+def result(subtype="success", total=0.01, models=None):
+    emit(type="result", subtype=subtype, session_id=SESSION, total_cost_usd=total, usage={"output_tokens": 1},
+         modelUsage=models or {})
+
+
+def wait(kind, since):
+    with run_core.change(str(cwd / ".shopfloor")) as state:
+        state["waiting"] = {"kind": kind, "since": since, "note": None}
+
+
+def planning(n):
+    base = cwd / ".shopfloor"
+    if n == 1:
+        base.mkdir()
+        run_life.start_run(str(base), "fake-plan", mode="manual")
+        if bad != "noquestion":
+            question("Где хранить?", "JSON", "SQLite")
+        if bad != "noquestion":
+            wait("briefing", "b-1")
+            return result()
+    with run_core.change(str(base)) as state:
+        state["gates"]["G3"] = {"ok": True}
+        state["tickets"] = [{"id": "01", "status": "pending", "requirements": [], "blockedBy": []}]
+    wait("plan", "p-1")                                  # ход не кончается: агент «сидит в ap.py await»
+    if bad == "early":
+        state = run_core.read(str(base))
+        state["tickets"][0].update(status="in-progress", startedAt="2026-01-01T00:00:00")
+        run_core.save(str(base), state)
+    elif bad == "self":
+        with run_core.change(str(base)):
+            pass                                         # любая своя команда агента закрывает ожидание плана
+    while True:
+        receive()
+
+
+def accept():
+    base = str(cwd / ".shopfloor")
+    state = run_core.read(base)
+    log(prepared=[(t["id"], t["status"], bool(t.get("commit"))) for t in state["tickets"]],
+        gates={g: v["ok"] for g, v in state["gates"].items()})
+    if bad == "drop":
+        subprocess.run(["git", "reset", "-q", "--soft", "HEAD~1"], check=True)
+    with run_core.change(base) as state:
+        for stage in state["stages"]:
+            if stage["id"] in ("review", "final") and not (bad == "noreview" and stage["id"] == "review"):
+                stage["status"] = "done"
+        state["gates"]["G4"] = {"ok": True}
+        state["finishedAt"] = "2026-01-01T00:00:00"
+    result()
+
+
+def rules():
+    ask_rule = bool(option("--settings")) or bad == "always"
+    data = {"command": "python .shopfloor/ap.py status"}
+    tool_use("t1", "Bash", data)
+    if ask_rule and bad != "never":
+        ask("Bash", data)
+    emit(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "{}"}]})
+    result()
+
+
+def limit():
+    for tool, data in PLAN.get("requests", []):
+        log(request=data, behavior=ask(tool, data)["behavior"])
+    models = {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.26}}
+    if bad == "unseen":
+        result("success", 0.51, models)
+    elif bad == "unclear":
+        result("success", 0.11, models)
+    else:
+        result("error_max_budget_usd", 0.31, models)
+
+
+def exchange(n):
+    if cwd.name == "killed":
+        if option("--resume") and bad == "forget":
+            return result()
+        question("Какой фрукт?", "apple", "pear")
+        return result()
+    if n == 1:
+        color = question("Какой цвет?", "red", "blue")
+        ask("Write", {"file_path": str(cwd / "color.txt"), "content": color})
+        (cwd / "color.txt").write_text(color, encoding="utf-8")
+        return result()
+    if n == 2:
+        tool_use("t1", "Bash", {"command": "sleep 60"})
+        ask("Bash", {"command": "sleep 60"})
+        while True:
+            message = receive()
+            if message.get("request", {}).get("subtype") == "interrupt":
+                break
+        time.sleep(0.8 if bad == "slow" else 0)
+        emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"]})
+        return result("error_during_execution")
+    if n == 4:
+        emit(type="system", subtype="task_started", task_id="bg")
+        emit(type="system", subtype="task_notification", task_id="bg", status="completed")
+    result()
+
+
+def program_task():
+    text = sys.stdin.buffer.read().decode("utf-8")
+    log(task=text)
+    if bad == "hang":
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        log(child=child.pid)
+        time.sleep(60)
+    if bad != "nofix":
+        (cwd / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    usage = bad != "nousage"
+    if name == "codex":
+        emit(type="turn.completed", usage={"input_tokens": 5, "output_tokens": 2} if usage else {})
+    else:
+        emit(type="status", phase="step_end", usage={"inputTokens": 5, "outputTokens": 2} if usage else {})
+        emit(type="final", reason={"kind": "completed"})
+
+
+log(args=args, keys=sorted(k for k in os.environ if k.endswith(("_KEY", "_TOKEN", "_URL", "_SECRET"))),
+    home=os.environ.get("SHOPFLOOR_HOME"))
+if args[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": PLAN.get("login", True)}))
+elif args[:2] == ["login", "status"]:
+    sys.exit(0 if PLAN.get("codex-login", True) else 1)
+elif name != "claude":
+    program_task()
+else:
+    SESSION = option("--resume") or str(uuid.uuid4())
+    count = 0
+    while True:
+        message = receive()
+        if message["type"] == "control_request":
+            emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"]})
+        elif message["type"] == "user":
+            count += 1
+            top = option("--add-dir")
+            skills = [p.name for p in (Path(top) / ".claude" / "skills").iterdir()] if top else []
+            emit(type="system", subtype="init", session_id=SESSION, skills=skills, slash_commands=[])
+            {"b": lambda: planning(count), "d": accept, "e": rules, "zh": limit, "g": lambda: exchange(count)}[item]()
+'''
+
+
+class Probe(unittest.TestCase):
+    def setUp(self):
+        self.top = Path(os.path.realpath(tempfile.mkdtemp(prefix="ide probe ")))   # пробел в пути — нарочно
+        self.addCleanup(probe.remove, self.top)
+        self.bin, tmp = self.top / "fake bin", self.top / "tmp dir"
+        self.bin.mkdir()
+        tmp.mkdir()
+        self.report = self.top / "probe.md"
+        tools = str(ROOT / "skills" / "shopfloor" / "tools")
+        (self.bin / "fake.py").write_text("TOOLS = %r\n" % tools + FAKE, encoding="utf-8")
+        self.paths = {}
+        for name in PROGRAMS:
+            if os.name == "nt":
+                path = self.bin / (name + ".cmd")
+                path.write_text('@"%s" "%%~dp0fake.py" %s %%*\n' % (sys.executable, name), encoding="utf-8")
+            else:
+                path = self.bin / name
+                path.write_text('#!/bin/sh\nexec "%s" "%s" %s "$@"\n' % (sys.executable, self.bin / "fake.py", name),
+                                encoding="utf-8")
+                path.chmod(0o755)
+            self.paths[name] = str(path)
+        self.scenario()
+        real_which = shutil.which
+
+        def which(name, *args, **kwargs):
+            self.assertNotIn(name, PROGRAMS, "тест искал настоящую программу")
+            return real_which(name, *args, **kwargs)
+        env = {"SHOPFLOOR_HOME": str(self.top / "home"), "ANTHROPIC_BASE_URL": "http://router.invalid",
+               "ANTHROPIC_API_KEY": "fake-anthropic-0001", "DEEPSEEK_API_KEY": "fake-deepseek-0002"}
+        for patch in (mock.patch.dict(os.environ, env), mock.patch.object(shutil, "which", which),
+                      mock.patch.object(tempfile, "tempdir", str(tmp)),
+                      mock.patch.multiple(probe, WAIT_GRACE=0.3, INTERRUPT_AFTER=0.1, STOP_LIMIT=20, POLL=0.05,
+                                          TURN_TIMEOUT=30, RUN_TIMEOUT=30),
+                      mock.patch.object(probe, "measure", return_value="Замер: подменён")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def real_measure(self):
+        return mock.patch.object(probe, "measure", MEASURE)
+
+    def scenario(self, **plan):
+        (self.bin / "scenario.json").write_text(json.dumps(plan), encoding="utf-8")
+        (self.bin / "calls.jsonl").write_text("", encoding="utf-8")
+
+    def calls(self):
+        return [json.loads(x) for x in (self.bin / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def run_probe(self, *argv, find=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = probe.main(list(argv), find=find or self.paths.get, report=self.report)
+        rows = probe.parse(self.report.read_text(encoding="utf-8")) if self.report.is_file() else {}
+        return code, rows, out.getvalue()
+
+    def test_without_execute_no_program_is_called(self):
+        with self.real_measure():
+            code, rows, out = self.run_probe()
+        self.assertEqual((code, self.calls()), (0, []))
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.SKIP))
+        for letter in "абвгдеж":
+            self.assertRegex(out, r"%s\) .*запусков \d" % letter)
+        self.assertIn("Всего запусков: 10", out)
+        self.assertRegex(self.report.read_text(encoding="utf-8"), r"медиана \d+\.\d мс, худшее \d+\.\d мс")
+
+    def test_well_behaved_programs_prove_every_item(self):
+        code, rows, out = self.run_probe("--execute")
+        self.assertEqual(code, 0, out)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.OK), rows)
+        calls = self.calls()
+        d = next(c for c in calls if "prepared" in c)                     # прогон для «д» собрало ядро, без модели
+        self.assertEqual(d["prepared"], [["01", "done", True]])
+        self.assertEqual([d["gates"][g] for g in ("G1", "G2", "G3")], [True] * 3)
+        for call in (c for c in calls if "args" in c):
+            allowed = {"dsh": "DEEPSEEK_API_KEY"}.get(call["name"])
+            self.assertNotIn("ANTHROPIC_API_KEY", call["keys"])
+            self.assertNotIn("ANTHROPIC_BASE_URL", call["keys"])
+            self.assertEqual("DEEPSEEK_API_KEY" in call["keys"], allowed == "DEEPSEEK_API_KEY")
+            self.assertTrue(Path(call["home"]).is_relative_to(self.top / "tmp dir"), call["home"])
+        sessions = [c["args"] for c in calls if "args" in c and "-p" in c["args"]]
+        self.assertEqual(len(sessions), 8)                                 # десять запусков минус dsh и codex
+        text = self.report.read_text(encoding="utf-8")
+        for secret in (str(self.top), self.top.name, "fake-deepseek", os.path.expanduser("~")):
+            self.assertNotIn(secret, text)
+
+    def test_each_violation_is_named(self):
+        self.scenario(a="nofix", v="nousage", b="early", g="forget", d="noreview", e="always", zh="unseen")
+        code, rows, out = self.run_probe("--execute")
+        self.assertEqual(code, 0, out)
+        for letter, reason in (("а", "не даёт 5"), ("б", "таск начат раньше"), ("в", "расхода в событиях нет"),
+                               ("г", "вопрос задан снова нет"), ("д", "не закрыты этапы: review"),
+                               ("е", "ничего не различает"), ("ж", "субагенты не учтены")):
+            self.assertEqual(rows[letter][0], probe.FAIL, (letter, rows[letter]))
+            self.assertIn(reason, rows[letter][1], letter)
+
+    def test_the_other_violations(self):
+        for plan, letter, reason in ((dict(b="self"), "б", "утвердил сам агент"),
+                                     (dict(b="noquestion"), "б", "вопросов не было"),
+                                     (dict(d="drop"), "д", "нет в HEAD"),
+                                     (dict(e="never"), "е", "запроса разрешения не было"),
+                                     (dict(zh="unclear"), "ж", "неясно"),
+                                     (dict(g="slow"), "г", "остановка хода нет")):
+            with self.subTest(reason), mock.patch.object(probe, "STOP_LIMIT", 0.5 if "g" in plan else 20):
+                self.scenario(**plan)
+                rows = self.run_probe("--execute", "--only", letter)[1]
+                self.assertEqual(rows[letter][0], probe.FAIL, rows[letter])
+                self.assertIn(reason, rows[letter][1])
+
+    def test_missing_program_login_or_key_is_not_a_failure(self):
+        self.scenario(**{"login": False, "codex-login": False})
+        os.environ.pop("DEEPSEEK_API_KEY")
+        code, rows, _ = self.run_probe("--execute")
+        self.assertEqual(code, 0)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.SKIP))
+        self.assertEqual([rows[k][1] for k in "авб"], ["нет DEEPSEEK_API_KEY", "нет входа в codex", "нет входа в claude"])
+        self.scenario()
+        rows = self.run_probe("--execute", "--only", "а,в", find=lambda n: self.paths[n] if n == "codex" else None)[1]
+        self.assertEqual(rows["а"], (probe.SKIP, "программы dsh нет"))
+        self.assertEqual(rows["в"][0], probe.OK)
+
+    def test_only_runs_the_named_items_and_keeps_the_rest(self):
+        self.run_probe("--execute", "--only", "ж")
+        code, rows, _ = self.run_probe("--execute", "--only", "а")
+        self.assertEqual((code, rows["а"][0], rows["ж"][0], rows["б"][0]), (0, probe.OK, probe.OK, probe.SKIP))
+        self.assertEqual({c["name"] for c in self.calls() if "task" in c}, {"dsh"})
+        self.assertEqual(self.run_probe()[1]["ж"][0], probe.OK)              # замер без --execute итогов не стирает
+        before = self.report.read_text(encoding="utf-8")
+        code, _, out = self.run_probe("--execute", "--only", "а,q")
+        self.assertEqual((code, self.report.read_text(encoding="utf-8")), (2, before))
+        self.assertIn("Неизвестный пункт: q", out)
+
+    def test_requests_outside_the_rules_are_refused(self):
+        outside = str(self.top / "чужое.txt").replace("\\", "/")
+        bash = lambda command: ["Bash", {"command": command}]
+        denied = [bash(x) for x in (
+            "curl http://example.invalid", "git push", "git status && git push origin main", "ls; rm -rf ../..",
+            "cat ../../../x", "echo $(curl x)", "git commit -m \"`git push`\"", "cat '%s'" % outside,
+            "echo ok > '%s'" % outside, "cd .. && cat ../../x", "python -c 'print(1)'", "git -c alias.x=!sh x",
+            "# note\nrm -rf /", "cat $HOME/.gitconfig", "find . -exec rm {} ;", "GIT_EXTERNAL_DIFF=x git diff",
+            "python .shopfloor/ap.py ticket 01 redproof --command 'curl x'")]
+        denied += [["Write", {"file_path": outside}], ["Read", {"file_path": outside}], ["WebFetch", {"url": "x"}]]
+        allowed = [bash(x) for x in (
+            "git status && git log --oneline | head -3", "python .shopfloor/ap.py stage plan",
+            "git add -A -- .shopfloor && git commit -qm \"план (R01)\" && python3 .shopfloor/ap.py set "
+            "baseCommit=\"$(git rev-parse --short HEAD)\"", "python -m unittest discover 2>&1 | tail -5")]
+        allowed += [["Write", {"file_path": "notes.md"}], ["Agent", {"prompt": "x"}]]
+        self.scenario(requests=denied + allowed)
+        rows = self.run_probe("--execute", "--only", "ж")[1]
+        answered = [(c["request"], c["behavior"]) for c in self.calls() if "request" in c]
+        self.assertEqual(answered, [(d, "deny") for _, d in denied] + [(d, "allow") for _, d in allowed])
+        self.assertIn("отклонено запросов %d" % len(denied), rows["ж"][1])
+        self.assertNotIn(self.top.name, self.report.read_text(encoding="utf-8"))
+
+    def test_hung_program_and_its_child_are_killed_and_the_rest_go_on(self):
+        self.scenario(a="hang")
+        with mock.patch.object(probe, "CLI_TIMEOUT", 4):
+            began = time.monotonic()
+            rows = self.run_probe("--execute", "--only", "а,в")[1]
+        self.assertLess(time.monotonic() - began, 40)
+        self.assertEqual((rows["а"], rows["в"][0]), ((probe.FAIL, "вышло время"), probe.OK))
+        pid = next(c["child"] for c in self.calls() if "child" in c)
+        for _ in range(50):
+            if not alive(pid):
+                return
+            time.sleep(0.1)
+        self.fail("потомок зависшей программы жив")
+
+    def test_a_crash_of_one_item_is_recorded(self):
+        with mock.patch.object(probe, "build_run", side_effect=OSError("диск")):
+            rows = self.run_probe("--execute", "--only", "д,ж")[1]
+        self.assertEqual((rows["д"][0], rows["ж"][0]), (probe.FAIL, probe.OK))
+        self.assertIn("сбой пробы: OSError: диск", rows["д"][1])
+
+    def test_console_without_cyrillic_does_not_break(self):
+        code = "import sys; sys.path.insert(0, %r); import probe; sys.exit(probe.main([], report=%r))" % (
+            str(ROOT / "ide"), str(self.report))
+        for encoding, expected in (("cp1251", "cp1251"), ("cp1252", "utf-8")):
+            run = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60,
+                                 env=dict(os.environ, PYTHONIOENCODING=encoding))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("План запусков", run.stdout.decode(expected))
+
+
+def alive(pid):
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    import ctypes
+    handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)      # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return ctypes.windll.kernel32.WaitForSingleObject(handle, 0) == 0x102     # WAIT_TIMEOUT
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+
+if __name__ == "__main__":
+    unittest.main()

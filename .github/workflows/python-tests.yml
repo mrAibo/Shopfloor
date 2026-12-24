@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Syntax check
-        run: python -m compileall -q skills/shopfloor/tools tests tools
+        run: python -m compileall -q skills/shopfloor/tools tests tools ide
       - name: Dashboard JavaScript syntax (Node.js)
         run: python tools/check-dashboard.py
       - name: Browser dashboard smoke
