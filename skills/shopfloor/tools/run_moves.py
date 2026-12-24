@@ -7,6 +7,7 @@
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -752,12 +753,195 @@ def ticket_to(base, state, ids, act, tests=None, commit=None, note=None, cause=N
     return notes
 
 
+def run_id(state):
+    """Прогон, к которому привязаны подписи Opus: `slug|startedAt` (как gate_sign._run_id, его читает guard)."""
+    return "%s|%s" % (state.get("slug"), state.get("startedAt"))
+
+
+def opus_sig_state(state, cur):
+    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.autopilot."""
+    try:
+        gs = _gs()
+    except ImportError:                      # харнесс без gate_sign: сверять нечем
+        return "nokey"
+    if gs.load_key() is None:
+        return "nokey"
+    ok = gs.verify({"tickets": cur.get("tickets"), "roles": cur.get("roles"), "run": run_id(state)}, cur.get("sig"))
+    return "ok" if ok else "bad"
+
+
+def opus_approval(state):
+    """Подтверждение Opus (plan-models и расширение в approve): {} если его нет.
+    Неверная подпись (правка state.js, другой прогон) — остановка в любом прогоне, где есть ключ, чтобы
+    законный approve не подписал чужую правку; строгий прогон без ключа тоже стоит."""
+    cur = state.get("opusApproval")
+    if not isinstance(cur, dict) or not (cur.get("tickets") or cur.get("roles")):
+        return {}
+    verdict = opus_sig_state(state, cur)
+    if verdict == "bad" or (verdict == "nokey" and (
+            state.get("strictRouting") is True or state.get("gateMark") is not None)):
+        raise RunError("подпись подтверждения Opus отсутствует или неверна: state.js правили без ключа "
+                       "или подтверждение из другого прогона")
+    return cur
+
+
+def opus_profile(base, state, role):
+    """Имя Opus-профиля роли `reviewer`/`repair`, если роль подтверждена, обе подписи верны и профиль есть, иначе None.
+    Неверная `sig` останавливает команду (opus_approval); неверная `agentsSig` — просто закрывает Opus, как в guard."""
+    cur = opus_approval(state)
+    agents = state.get("opusAgents")
+    name = agents.get(role) if isinstance(agents, dict) else None
+    if role not in (cur.get("roles") or []) or not isinstance(name, str) or not name:
+        return None
+    if opus_sig_state(state, cur) != "ok":
+        return None
+    return name if _gs().verify({"opusAgents": agents, "run": run_id(state)}, cur.get("agentsSig")) else None
+
+
+def opus_repair_entry(base, name):
+    """Запись агента ремонта для Opus-профиля: модель и effort читаются из самого файла профиля."""
+    if not name:
+        return None
+    rel = ".claude/agents/%s.md" % name
+    try:
+        with open(os.path.join(os.path.dirname(base), rel), "rb") as stream:
+            raw = stream.read()
+    except OSError:
+        return None
+    head = raw.decode("utf-8", "replace").split("\n---", 1)[0]
+    fields = dict(re.findall(r"(?m)^(model|effort): (\S+)\s*$", head))
+    if "model" not in fields:
+        return None
+    # effort в файле нет, когда хост его не держит; политика премиума — high
+    return {"agentType": name, "agentFile": rel, "model": fields["model"],
+            "effort": fields.get("effort", "high"), "effortEnforced": "effort" in fields,
+            "profileSha": hashlib.sha256(raw).hexdigest()}
+
+
+def route_to(base, state, ids, provider=None, model=None, effort=None, reason=None, capabilities=None, policy=None,
+             scores=None):
+    """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON."""
+    scores_arg = scores
+    cap = capabilities or os.path.join(base, "model-capabilities.json")
+    known = {t["id"]: t for t in state.get("tickets") or []}
+    for i in ids:
+        tk = known.get(i)
+        if tk is None:
+            raise RunError("таска %s нет — сначала `ap.py tickets`" % i)
+        if state.get("sequentialHost"):
+            raise RunError("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
+        policy_path = None
+        policy_relative = None
+        policy_digest = None
+        if policy is not None:
+            if not isinstance(policy, str) or not policy.strip():
+                raise RunError("route: --policy требует файл JSON внутри проекта")
+            policy_path = os.path.realpath(os.path.join(os.path.dirname(base), policy))
+            root_path = os.path.realpath(os.path.dirname(base))
+            try:
+                if os.path.commonpath((policy_path, root_path)) != root_path:
+                    raise RunError("route: policy должна находиться внутри проекта")
+            except ValueError:
+                raise RunError("route: недопустимый путь policy")
+            if not os.path.isfile(policy_path):
+                raise RunError("route: policy файл отсутствует")
+            policy_relative = os.path.relpath(policy_path, root_path).replace("\\", "/")
+            with open(policy_path, "rb") as policy_stream:
+                policy_digest = hashlib.sha256(policy_stream.read()).hexdigest()
+        repair = state.get("repairAgent")
+        if (provider == "anthropic" and state.get("strictRouting") is True
+                and re.fullmatch(r"F\d+", i) and isinstance(repair, dict)):
+            # A profile created now is invisible to this Claude session (T17):
+            # fix tickets go to the repair executor registered in Phase 4
+            # (the opus one when the user approved role `repair`: signed, profile present).
+            repair = opus_repair_entry(base, opus_profile(base, state, "repair")) or repair
+            if not isinstance(reason, str) or not reason.strip():
+                raise RunError("route требует --reason")
+            if model not in (None, repair.get("model")) or effort not in (None, repair.get("effort")):
+                raise RunError("route: таск %s идёт на агента ремонта (%s/%s)" %
+                               (i, repair.get("model"), repair.get("effort")))
+            if len(ticket_files(run_dir(base, state.get("dir")), "%s-*.md" % i)) != 1:
+                raise RunError("route: не удалось однозначно найти файл таска %s" % i)
+            tk["routing"] = dict({k: repair[k] for k in (
+                "agentType", "agentFile", "model", "effort", "effortEnforced",
+                "profileSha", "policyFile", "policySha") if k in repair},
+                provider="anthropic", reason=reason, verified=True)
+            sign_routing(base, state, i, tk["routing"])
+            if not profile_ok(base, tk):
+                raise RunError("route: профиль агента ремонта отсутствует или изменён")
+            tk.pop("plannedRouting", None)
+            continue
+        if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
+            # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
+            # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
+            import model_router
+            if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
+                       for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
+                raise RunError("route: fix-таск %s требует --model --effort --reason" % i)
+            if not model_router.is_allowed_subagent_model(
+                    model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
+                raise RunError("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "
+                               "пользователя, Fable никогда" % model)
+            tk["routing"] = {"provider": "anthropic", "model": model.strip(), "effort": effort.strip(),
+                             "reason": reason.strip()}
+            continue
+        if provider not in ("openai", "anthropic") or not all(
+                isinstance(x, str) and x.strip() for x in (model, effort, reason)):
+            raise RunError("route требует --provider --model --effort --reason")
+        module_path = os.path.join(base, "model_router.py")
+        if not os.path.isfile(module_path) or not os.path.isfile(cap):
+            raise RunError("route: требуется model_router.py и проверенный файл возможностей harness")
+        try:
+            spec = importlib.util.spec_from_file_location("model_router", module_path)
+            router = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(router)
+            candidates = ticket_files(run_dir(base, state.get("dir")), "%s-*.md" % i)
+            if len(candidates) != 1:
+                raise RunError("route: не удалось однозначно найти файл таска %s" % i)
+            source = open(candidates[0], encoding="utf-8").read()
+            scores = json.loads(scores_arg) if scores_arg else router.assess_ticket(source)
+            route = router.choose_route(
+                provider, scores, policy=router.load_policy(policy_path),
+                capabilities=router.load_json(cap), note=router.planner_note(source))
+        except (ValueError, OSError, TypeError) as err:
+            raise RunError("route: %s" % err)
+        if (route["status"] != "ready" or route["model"] != model
+                or route["effort"] != effort):
+            raise RunError("route: заданная модель или effort не одобрены: %s" % route.get("error", "несовпадение"))
+        try:
+            import agent_profiles
+            profile = agent_profiles.prepare(
+                os.path.dirname(base), candidates[0], provider, cap, "executor",
+                policy=policy_path, scores=scores, install=True)
+            if profile["model"] != model or profile["effort"] != effort:
+                raise RunError("route: профиль агента не совпадает с одобренной моделью")
+            filename = profile["agent_file"]
+            with open(os.path.join(os.path.dirname(base), filename), "rb") as stream:
+                digest = hashlib.sha256(stream.read()).hexdigest()
+        except (ValueError, OSError, ImportError, TypeError) as err:
+            raise RunError("route: не удалось создать нативный профиль субагента: %s" % err)
+        tk["routing"] = {"provider": provider, "model": model,
+                         "effort": effort,
+                         "effortEnforced": route["effort_enforced"],
+                         "score": route["score"],
+                         "reason": reason, "verified": True,
+                         "agentType": profile["agent_type"],
+                         "agentFile": filename, "profileSha": digest}
+        # `routing` is authoritative; a Phase-4 advisory beside it only misleads (T16).
+        tk.pop("plannedRouting", None)
+        if policy_relative is not None:
+            tk["routing"].update(policyFile=policy_relative,
+                                 policySha=policy_digest)
+        sign_routing(base, state, i, tk["routing"])
+    log(base, state, "ticket", ids=ids, act="route")
+
+
 def move_stage(base, sid, action="start", note=None, timeout=10):
     """`ap.py stage` для другой программы. Полную проверку не гоняет: нужна она перед ревью — RunError `needs-check`."""
     base = os.path.abspath(base)                      # папка проекта — родитель `base`
     with change(base, timeout) as state:
         if sid == "review" and action in ("start", "done") and state.get("targetedLands"):
-            raise RunError("перед ревью нужна полная проверка: `ap.py stage review`", "needs-check")
+            raise RunError("перед ревью нужна полная проверка: `run_land.check_run` или `ap.py stage review`", "needs-check")
         stage_to(base, state, sid, action, note)
 
 
@@ -768,6 +952,14 @@ def move_ticket(base, ids, act, timeout=10, **fields):
         notes = ticket_to(base, state, [ids] if isinstance(ids, str) else list(ids), act, **fields)
         reconcile_requirements(base, state)
     return notes
+
+
+def route_ticket(base, ids, timeout=10, **fields):
+    """`ap.py ticket NN route` для другой программы; `fields` — как у `route_to`. Профиль агента ложится в проект."""
+    base = os.path.abspath(base)
+    with change(base, timeout) as state:
+        route_to(base, state, [ids] if isinstance(ids, str) else list(ids), **fields)
+        reconcile_requirements(base, state)
 
 
 def publish_plan(base, timeout=10):

@@ -778,8 +778,11 @@ def status(base):
         "run": _pick(state, "slug dir title mode kind rev startedAt updatedAt finishedAt result"),
         "stages": [_pick(s, "id status startedAt finishedAt") for s in state.get("stages") or []],
         "requirements": {"counts": state.get("requirements") or {}, "items": state.get("reqList") or []},
-        "tickets": [_pick(t, "id title status wave blockedBy requirements zone tests commit retries repairs "
-                             "startedAt finishedAt") for t in state.get("tickets") or []],
+        "tickets": [dict(_pick(t, "id title status wave blockedBy requirements zone tests commit retries repairs "
+                                  "startedAt finishedAt"),
+                         route=_pick(t["routing"], "model effort agentType") if t.get("routing") else None,
+                         worktree=_pick(t["worktree"], "status cwd") if t.get("worktree") else None)
+                    for t in state.get("tickets") or []],
         "gates": state.get("gates") or {},
         "tests": state.get("tests"),
         "waiting": state.get("waiting"),

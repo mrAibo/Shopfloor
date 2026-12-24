@@ -18,7 +18,8 @@ from run_core import (
     ORDER, RunError, change, drop_answer, locked, log, manifest_rows, now, plan_contract_digest, read,
     redact_secrets, refresh_g1, run_dir, save, segment_close, settle, stage)
 from run_moves import (
-    SECRET_IN_QUOTE, _gs, blocker_ledger, check_plan, gate_signed, reconcile_requirements, verified_commit)
+    SECRET_IN_QUOTE, _gs, blocker_ledger, check_plan, gate_signed, reconcile_requirements, run_id,
+    verified_commit)
 
 BLIND_ROUNDS = 2        # слепая приёмка: проверка и одна перепроверка после таска F2
 _VER = re.compile(r"^\s*version:\s*[\"']?(\d+(?:\.\d+)*)", re.M)
@@ -154,11 +155,6 @@ def archive_old_state(base, old):
     if subprocess.run(["git", "-C", base, "mv", "-f", "state.js", dst], capture_output=True).returncode:
         os.replace(os.path.join(base, "state.js"), os.path.join(base, dst))
     return dst.replace(os.sep, "/")
-
-
-def run_id(state):
-    """Прогон, к которому привязаны подписи Opus: `slug|startedAt` (как gate_sign._run_id, его читает guard)."""
-    return "%s|%s" % (state.get("slug"), state.get("startedAt"))
 
 
 def skill_pin_path(base):
@@ -458,7 +454,7 @@ def finish_run(base, result=None, by_user=None, timeout=10):
     base = os.path.abspath(base)
     with change(base, timeout) as state:
         if state.get("targetedLands"):
-            raise RunError("перед сдачей нужна полная проверка: `ap.py finish`", "needs-check")
+            raise RunError("перед сдачей нужна полная проверка: `run_land.check_run` или `ap.py finish`", "needs-check")
         notes = finish_to(base, state, result, by_user)
         reconcile_requirements(base, state)
     return notes

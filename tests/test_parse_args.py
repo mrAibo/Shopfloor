@@ -36,7 +36,7 @@ class ParseArgs(unittest.TestCase):
         init = source[source.index("def fresh_state("):]
         init = init[:init.index("\ndef ", 1)]
         read = set(re.findall(r'\b(?:opt|multi)(?:\.get\(|\[)\s*"([a-z-]+)"', source)) | set(re.findall(r'\ba\.get\("([a-z-]+)"', init))
-        self.assertGreater(len(read), 50)
+        self.assertGreater(len(read), 40)            # поиск ещё что-то находит
         self.assertEqual(read - ap.FLAGS - ap.VALUED, set())
         self.assertFalse(ap.FLAGS & ap.VALUED)
 

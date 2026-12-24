@@ -344,6 +344,94 @@ class PlanAndLand(Harness):
         self.assertEqual([t["status"] for t in h.state()["tickets"]], ["in-progress", "failed"])
 
 
+    def test_the_full_check_opens_review(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        with run_core.change(h.a) as state:
+            state["targetedLands"] = ["01"]
+        self.assertEqual(self.refused(run_moves.move_stage, h.a, "review").code, "needs-check")
+        self.check(h, self.RED)
+        red = self.refused(run_land.check_run, h.a)
+        self.assertEqual((red.code, "FAIL: test_x (m.C)" in str(red)), ("refused", True))
+        self.assertEqual(h.state()["targetedLands"], ["01"])
+        h.write("interfaces.md", "")
+        self.assertIn("Полная проверка", str(self.refused(run_land.check_run, h.a)))      # не тупик молча, а что вписать
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        self.check(h, self.CHECK)
+        self.assertIn("3 тестов", run_land.check_run(h.a)[0])
+        self.assertEqual((h.state()["targetedLands"], h.state()["tests"]), ([], {"passed": 3, "failed": 0}))
+        self.assertEqual(run_land.check_run(h.a), [])
+        run_moves.move_stage(h.a, "review")
+
+    def test_route_is_checked_and_seen_in_status(self):
+        h = self.project()
+        h.write("tickets/F1-fix.md", test_ap.ticket("F1", "Ремонт", "R01", "—", ["src/core/"], 1))
+        run_moves.publish_plan(h.a)
+        fields = {"effort": "high", "reason": "ремонт"}
+        for model in ("fable", "opus"):
+            self.refused(run_moves.route_ticket, h.a, "F1", model=model, **fields)
+        self.refused(run_moves.route_ticket, h.a, "01", model="sonnet", **fields)          # нужен provider
+        run_moves.route_ticket(h.a, "F1", model="sonnet", **fields)
+        routes = {t["id"]: t["route"] for t in run_core.status(h.a)["tickets"]}
+        self.assertEqual((routes["01"], routes["F1"]), (None, {"model": "sonnet", "effort": "high", "agentType": None}))
+
+
+class Trees(Harness):
+    """Изолированный таск: `move_tree` и `ap.py worktree` дают один и тот же прогон."""
+
+    def project(self):
+        h = self.harness()
+        h.plan(isolated=True)
+        root = Path(h.root)
+        (root / "src" / "core").mkdir(parents=True)
+        (root / "src" / "core" / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        (root / "test_calc.py").write_text(
+            "import unittest\nfrom src.core.calc import add\nclass C(unittest.TestCase):\n"
+            "    def test_add(self): self.assertEqual(add(2, 3), 5)\n", encoding="utf-8")
+        for key, value in (("user.name", "t"), ("user.email", "t@t")):
+            h.git("config", key, value)
+        h.git("add", ".gitignore", "src", "test_calc.py")
+        h.commit("baseline")
+        run_moves.publish_plan(h.a)
+        return h
+
+    def test_an_isolated_ticket_by_command_and_by_core(self):
+        cli, core = self.project(), self.project()
+
+        def by_command(action, **fields):
+            code, out = cli.ap("worktree", "01", action, *[x for k, v in fields.items() for x in ("--" + k, v)])
+            self.assertEqual(code, 0, out)
+
+        def by_core(action, **fields):
+            return run_land.move_tree(core.a, "01", action, **fields)
+
+        for h, tree in ((cli, by_command), (core, by_core)):
+            tree("prepare")
+            cwd = run_core.status(h.a)["tickets"][0]["worktree"]["cwd"]
+            run_moves.move_ticket(h.a, "01", "start")
+            (Path(cwd) / "src" / "core" / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+            tree("verify", suite="test_calc.py")
+            tree("finalize", tests="1/0")
+            tree("land", tests="1/0")
+            run_moves.move_ticket(h.a, "01", "done", commit=h.state()["tickets"][0]["commit"])
+            tree("release")
+            self.assertFalse(Path(cwd).exists())
+        self.assertEqual(self.shape(core.a), self.shape(cli.a))
+        got = [{k: t.get(k) for k in ("status", "tests", "testsSource")} for t in (core.state()["tickets"][0], cli.state()["tickets"][0])]
+        self.assertEqual(got[0], got[1])
+        self.assertEqual(got[0]["status"], "done")
+        self.assertIn("a + b", (Path(core.root) / "src" / "core" / "calc.py").read_text(encoding="utf-8"))
+
+    def test_refusals_write_nothing_and_status_only_reads(self):
+        h = self.project()
+        before = (Path(h.a) / "state.js").read_bytes()
+        self.assertIn("missing", run_land.move_tree(h.a, "01", "status")[0])
+        for args in (("01", "land"), ("02", "prepare"), ("77", "prepare"), ("01", "сломай")):
+            with self.subTest(args=args):
+                self.refused(run_land.move_tree, h.a, *args)
+        self.assertEqual((Path(h.a) / "state.js").read_bytes(), before)
+
+
 class StatusCommand(unittest.TestCase):
     def test_prints_one_json_and_fails_with_json(self):
         with tempfile.TemporaryDirectory() as root:

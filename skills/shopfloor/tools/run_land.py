@@ -9,10 +9,13 @@ import hashlib
 import os
 import re
 import subprocess
+import time
 
-from run_core import RunError, log, opened, redact_secrets, run_dir, save, ticket_files, unlocked
+from run_core import RunError, log, opened, read, redact_secrets, run_dir, save, ticket_files, unlocked
 from run_moves import (
-    ACTIVE_EXECUTOR, SECRET_IN_QUOTE, blocker_ledger, failed_ticket_refusal, reconcile_requirements, ticket_to)
+    ACTIVE_EXECUTOR, SECRET_IN_QUOTE, blocker_ledger, evidence_signature_ok, failed_ticket_refusal, gate_signed,
+    profile_ok, reconcile_requirements, require_key, sequential_occupied, tests_pair, ticket_to, verified_commit,
+    verified_host_required)
 
 WIN = os.name == "nt"
 UNCOUNTED = ("не смог посчитать тесты: вывод не unittest, pytest, cargo, jest, vitest, mocha, "
@@ -315,5 +318,280 @@ def land_ticket(base, ident, message, timeout=10, **fields):
     with opened(base, timeout) as (state, lock):
         done, notes = land_to(base, state, ident, message,
                               lambda check: unlocked(base, state, lock, lambda: run_shell(base, check, 1800)), **fields)
+        reconcile_requirements(base, state)
+    return [done] + notes
+
+
+def full_check_to(base, state, who, run):
+    """`stage review` и `finish`: пока в `state["targetedLands"]` есть посадки по целевой проверке, гоняет полную.
+    Красная, ноль тестов, таймаут — RunError `refused`, список остаётся. Зелёная — `state["tests"]`
+    = итог, список очищен. Нет строки «Полная проверка» — строка «!» вместо запуска. → список строк для notes."""
+    lands = state.get("targetedLands") or []
+    if not lands:
+        return []
+    check = full_check_command(base, state)
+    if not check:
+        return ["! %s: в interfaces.md нет строки «Полная проверка: `команда`» — полная проверка после целевых посадок (%s) не запущена"
+                % (who, ", ".join(lands))]
+    code, out = run(check)
+    late = [x for x in state.get("targetedLands") or [] if x not in lands]
+    if late:
+        raise RunError("%s: пока шла полная проверка, посажены таски %s — повтори команду" % (who, ", ".join(late)))
+    counts = None if code is None else count_tests(out)
+    why = ("таймаут 1800 с" if code is None else "красная: код %d" % code if code
+           else UNCOUNTED if counts is None
+           else "ноль тестов" if counts[0] < 1 else "упало %d" % counts[1] if counts[1] else None)
+    if why:
+        head = "%s: стоп — полная проверка после целевых посадок (%s) %s" % (who, ", ".join(lands), why)
+        raise RunError(red_check_text(head, out), "refused")
+    state["tests"] = {"passed": counts[0], "failed": 0}
+    state["targetedLands"] = []
+    return ["полная проверка после целевых посадок (%s): %d тестов" % (", ".join(lands), counts[0])]
+
+
+def check_run(base, timeout=10):
+    """Полная проверка, которой ждут ревью и сдача (`needs-check`). Идёт до 30 минут без state.lock. → строки итога."""
+    base = os.path.abspath(base)
+    with opened(base, timeout) as (state, lock):
+        if state.get("targetedLands") and not full_check_command(base, state):
+            raise RunError("в interfaces.md нет строки «Полная проверка: `команда`» — впиши её и повтори", "refused")
+        notes = full_check_to(base, state, "проверка",
+                              lambda check: unlocked(base, state, lock, lambda: run_shell(base, check, 1800)))
+        reconcile_requirements(base, state)
+    return notes
+
+
+TREE_ACTIONS = ("prepare", "status", "verify", "finalize", "land", "release", "recover")
+
+
+def worktree_to(base, state, ident, action, run, tests=None, suite=None, timeout=None):
+    """Изолированный таск: рабочая копия, проверка в ней, посадка. `run(работа)` — тесты без state.lock.
+    → (итог, строки-предупреждения); агентов не запускает."""
+    if action not in TREE_ACTIONS:
+        raise RunError("worktree: действия — " + ", ".join(TREE_ACTIONS))
+    known = {t["id"]: t for t in state.get("tickets") or []}
+    tk = known.get(ident)
+    if not tk:
+        raise RunError("worktree: неизвестный таск " + ident)
+    try:
+        import worktrees
+    except ImportError as exc:
+        raise RunError("worktree %s: %s" % (ident, exc)) from exc
+    notes = []
+    try:
+        if action == "status":
+            info = worktrees.status(os.path.dirname(base), ident)
+            return "worktree %s: %s%s" % (ident, info.get("status"),
+                    " · dirty" if info.get("dirty") else ""), notes
+        if action == "recover":
+            record = tk.get("worktree") or {}
+            actual = worktrees.status(os.path.dirname(base), ident)
+            if not record:
+                # Crash after git worktree add but before ap.py persisted state.
+                if (tk.get("status") != "pending" or actual.get("status") != "present"
+                        or actual.get("dirty")):
+                    raise RunError("worktree: нельзя безопасно восстановить неподтверждённую подготовку")
+                head = worktrees.git(os.path.dirname(base), "rev-parse", "HEAD").stdout.strip()
+                if actual.get("commit") != head:
+                    raise RunError("worktree: базовый коммит расходится; ручная проверка обязательна")
+                tk["worktree"] = {"status": "prepared", "baseCommit": head,
+                                  "cwd": actual["cwd"]}
+                log(base, state, "worktree", act="recover-prepare", ticket=ident)
+                return "worktree %s: восстановлено состояние prepared" % ident, notes
+            if record.get("status") == "landed":
+                if not verified_commit(base, record.get("landedCommit")):
+                    raise RunError("worktree: сохранённый коммит недоступен в текущей истории")
+                if actual.get("status") == "missing" and tk.get("status") == "done":
+                    # Crash after Git worktree remove but before the state write.
+                    record["status"] = "released"
+                    log(base, state, "worktree", act="recover-release", ticket=ident)
+                    return "worktree %s: восстановлено состояние released" % ident, notes
+                return "worktree %s: интеграция уже зарегистрирована" % ident, notes
+            if record.get("status") == "released":
+                return "worktree %s: уже освобождён" % ident, notes
+            if record.get("status") != "prepared":
+                raise RunError("worktree: неизвестный этап восстановления")
+            if actual.get("status") != "present":
+                raise RunError("worktree: рабочая копия пропала; проверить вручную")
+            if actual.get("dirty"):
+                raise RunError("worktree: незакоммиченные изменения; восстановление не изменяет их")
+            if actual.get("commit") == record.get("baseCommit"):
+                return "worktree %s: подготовлен, исполнитель ещё не создал коммит" % ident, notes
+            recovered = worktrees.recover(os.path.dirname(base), ident, record["baseCommit"])
+            if recovered["status"] == "not-landed":
+                return "worktree %s: коммит исполнителя есть, ещё не интегрирован" % ident, notes
+            if verified_host_required(state):
+                import test_evidence
+                evidence = tk.get("testEvidence")
+                if record.get("sourceCommit") == recovered["sourceCommit"]:
+                    if not evidence or evidence.get("status") != "verified":
+                        raise RunError("worktree: отсутствует подтверждение тестов после финализации")
+                    if not evidence_signature_ok(base, state, ident, evidence):
+                        raise RunError("worktree: подпись результатов тестов отсутствует или неверна")
+                    check = {"passed": evidence["passed"], "failed": evidence["failed"]}
+                else:
+                    check = test_evidence.check(os.path.dirname(base), ident, record["baseCommit"], evidence,
+                                                gate_signed(base, state))
+                if tests and tests_pair(tests) != check:
+                    raise RunError("worktree: числа тестов не совпадают с результатом хоста")
+            else:
+                check = tests_pair(tests or "")
+            if check["passed"] < 1 or check["failed"] != 0:
+                raise RunError("worktree: подтверждение интеграции требует пройденных тестов N/0")
+            record.update(status="landed", sourceCommit=recovered["sourceCommit"],
+                          landedCommit=recovered["landedCommit"])
+            tk["commit"] = recovered["landedCommit"][:12]
+            tk["tests"] = check
+            state["tests"] = check
+            log(base, state, "worktree", act="recover-land", ticket=ident)
+            return "worktree %s: восстановлена уже выполненная интеграция" % ident, notes
+        if action == "release":
+            record = tk.get("worktree") or {}
+            if record.get("status") == "released":
+                return "worktree %s: уже освобождён" % ident, notes
+            if (record.get("status") != "landed" or tk.get("status") != "done"
+                    or not verified_commit(base, record.get("landedCommit"))):
+                raise RunError("worktree: освобождение требует принятого таска и интегрированного коммита")
+            result = worktrees.remove(os.path.dirname(base), ident, acknowledge_loss=True)
+            record["status"] = "released"
+            log(base, state, "worktree", act="release", ticket=ident)
+            return "worktree %s освобождён" % ident, notes
+        if action == "prepare":
+            if tk.get("status") != "pending":
+                raise RunError("worktree: сначала переведи таск %s в pending" % ident)
+            if any(known.get(dep, {}).get("status") != "done" for dep in tk.get("blockedBy", [])):
+                raise RunError("worktree: зависимости таска %s не закрыты" % ident)
+            if state.get("strictRouting") and not profile_ok(base, tk):
+                raise RunError("worktree: сначала подтверди модель таска %s" % ident)
+            if state.get("sequentialHost") and sequential_occupied(state, ident):
+                raise RunError("worktree: sequential-host допускает только один подготовленный/активный таск")
+            if tk.get("worktree"):
+                raise RunError("worktree: для %s уже существует запись, проверь status" % ident)
+            result = worktrees.create(os.path.dirname(base), ident)
+            tk["worktree"] = {"status": "prepared", "baseCommit": result["baseCommit"],
+                              "cwd": result["cwd"]}
+            log(base, state, "worktree", act="prepare", ticket=ident)
+            try:
+                deps = worktrees.link_deps(os.path.dirname(base), result["cwd"])
+            except Exception as exc:                  # копия зависимостей — удобство, prepare она не роняет
+                deps = "skipped: %s" % type(exc).__name__
+            return "worktree %s подготовлен: %s · зависимости: %s" % (ident, result["cwd"], deps), notes
+        if action == "verify":
+            record = tk.get("worktree") or {}
+            if (record.get("status") != "prepared" or
+                    tk.get("status") not in ("in-progress", "review", "repair")):
+                raise RunError("worktree: тесты требуют работающую задачу и prepared checkout")
+            timeout = "90" if timeout is None else timeout
+            if not isinstance(timeout, str) or not re.fullmatch(r"\d{1,3}", timeout):
+                raise RunError("worktree: --timeout должен быть целым числом секунд")
+            import test_evidence
+            require_key(base, state)
+            started = time.monotonic()
+            signed = gate_signed(base, state)
+            result = run(lambda: test_evidence.verify(
+                os.path.dirname(base), ident, record["baseCommit"], suite, int(timeout), sign=signed))
+            seconds = round(time.monotonic() - started, 1)
+            tk = next((x for x in state.get("tickets") or [] if x["id"] == ident), {})
+            if ((tk.get("worktree") or {}).get("status") != "prepared"
+                    or tk["worktree"].get("baseCommit") != record["baseCommit"]
+                    or tk.get("status") not in ("in-progress", "review", "repair")):
+                raise RunError("worktree: таск %s изменился, пока шли тесты — проверь status" % ident)
+            tk["testEvidence"] = result
+            check = {"passed": result["passed"], "failed": 0}
+            tk["tests"] = check
+            state["tests"] = check
+            log(base, state, "worktree", act="verify", ticket=ident,
+                tests=result["passed"], suite=result["suite"], journal={"seconds": seconds})
+            return "worktree %s: %d/%d тестов подтверждено на хосте" % (
+                ident, result["passed"], result["failed"]), notes
+        if action == "finalize":
+            record = tk.get("worktree") or {}
+            if (record.get("status") != "prepared" or
+                    tk.get("status") not in ("in-progress", "review", "repair")):
+                raise RunError("worktree: для финализации требуется запущенная задача и prepared checkout")
+            if verified_host_required(state):
+                import test_evidence
+                check = test_evidence.check(os.path.dirname(base), ident, record["baseCommit"],
+                                            tk.get("testEvidence"), gate_signed(base, state))
+                if tests and tests_pair(tests) != check:
+                    raise RunError("worktree: указанные тесты не совпадают с проверенными на хосте")
+            else:
+                check = tests_pair(tests or "")
+            if check["passed"] < 1 or check["failed"] != 0:
+                raise RunError("worktree: сначала независимо проверь тесты N/0")
+            result = worktrees.finalize(os.path.dirname(base), ident, record["baseCommit"],
+                                        tk.get("zone") or [], check["passed"], check["failed"])
+            record["sourceCommit"] = result["sourceCommit"]
+            tk["tests"] = check
+            state["tests"] = check
+            log(base, state, "worktree", act="finalize", ticket=ident)
+            return "worktree %s: подготовлен проверенный коммит %s" % (
+                ident, result["sourceCommit"][:12]), notes
+        record = tk.get("worktree") or {}
+        if record.get("status") != "prepared" or tk.get("status") not in ("in-progress", "review", "repair"):
+            raise RunError("worktree: %s не запущен в подготовленной рабочей копии" % ident)
+        if verified_host_required(state):
+            import test_evidence
+            evidence = tk.get("testEvidence")
+            if record.get("sourceCommit"):
+                # Host finalize consumed and committed the exact verified edit.
+                if not evidence or evidence.get("status") != "verified":
+                    raise RunError("worktree: нет подтверждения тестов на хосте")
+                if not evidence_signature_ok(base, state, ident, evidence):
+                    raise RunError("worktree: подпись результатов тестов отсутствует или неверна")
+                if worktrees.source_commit(os.path.dirname(base), ident, record["baseCommit"]) != record["sourceCommit"]:
+                    raise RunError("worktree: коммит изменился после финализации")
+                check = {"passed": evidence["passed"], "failed": evidence["failed"]}
+            else:
+                check = test_evidence.check(os.path.dirname(base), ident, record["baseCommit"], evidence,
+                                            gate_signed(base, state))
+            if tests and tests_pair(tests) != check:
+                raise RunError("worktree: указанные тесты не совпадают с проверенными на хосте")
+            source = "host"
+        else:
+            check = tests_pair(tests or "")
+            # "host" only if the receipt is bound to the current HEAD and fingerprint.
+            import test_evidence
+            try:
+                observed = test_evidence.check(os.path.dirname(base), ident, record["baseCommit"],
+                                               tk.get("testEvidence"))
+            except test_evidence.EvidenceError:
+                observed = None
+            source = "host" if observed == check else "claimed"
+        if check["passed"] < 1 or check["failed"] != 0:
+            raise RunError("worktree: для интеграции нужны пройденные тесты N/0")
+        result = worktrees.land(os.path.dirname(base), ident, record["baseCommit"], tk.get("zone") or [],
+                                active_zones={x["id"]: x.get("zone") or [] for x in known.values()
+                                              if x["id"] != ident and x.get("status") in ACTIVE_EXECUTOR})
+        tk["testsSource"] = source
+        if source == "claimed":
+            note = "тесты тикета %s не перепроверены хостом" % ident
+            assumptions = state.setdefault("debt", {}).setdefault("assumptions", [])
+            if note not in assumptions:
+                assumptions.append(note)
+            notes.append("предупреждение: " + note + " (числа заявлены оркестратором)")
+        record.update(status="landed", sourceCommit=result["sourceCommit"],
+                      landedCommit=result["landedCommit"])
+        tk["commit"] = result["landedCommit"][:12]
+        tk["tests"] = check
+        state["tests"] = check
+        log(base, state, "worktree", act="land", ticket=ident)
+        return "worktree %s интегрирован: %s" % (ident, tk["commit"]), notes
+    except (worktrees.WorktreeError, OSError, ImportError, ValueError) as exc:
+        raise RunError("worktree %s: %s" % (ident, exc)) from exc
+
+
+def move_tree(base, ident, action, timeout=10, tests=None, suite=None, seconds=None):
+    """`ap.py worktree NN …` для другой программы; `seconds` — предел тестов у verify. → [итог, предупреждения…]."""
+    base = os.path.abspath(base)
+    seconds = None if seconds is None else str(seconds)
+    if action == "status":                            # только чтение: ожидание не закрываем, state.js не пишем
+        state = read(base)
+        if not state:
+            raise RunError("прогона нет", "no-run")
+        return [worktree_to(base, state, ident, action, None)[0]]
+    with opened(base, timeout) as (state, lock):
+        done, notes = worktree_to(base, state, ident, action, lambda work: unlocked(base, state, lock, work),
+                                  tests, suite, seconds)
         reconcile_requirements(base, state)
     return [done] + notes

@@ -23,7 +23,7 @@ while `state.js` is being replaced: try again.
 | `run` | `slug dir title mode kind rev startedAt updatedAt finishedAt result`; `rev` grows with every write |
 | `stages` | list of `id status startedAt finishedAt` |
 | `requirements` | `counts` and `items` (`id text status`, `why` for placeholder, deferred and dropped) |
-| `tickets` | list of `id title status wave blockedBy requirements zone tests commit retries repairs startedAt finishedAt` |
+| `tickets` | list of `id title status wave blockedBy requirements zone tests commit retries repairs startedAt finishedAt`, `route` (`model effort agentType`) and `worktree` (`status cwd`) or `null` |
 | `gates` | `G1`–`G4` as in `state.js` |
 | `tests` | last full run: `passed`, `failed`, or `null` |
 | `waiting` | what the run waits for from the user, or `null` |
@@ -79,7 +79,7 @@ A refusal is `RunError` with a message for a person, and nothing is written. `co
 |---|---|
 | `no-run` | there is no `state.js` in this folder |
 | `busy` | the lock is taken or the disk refused: try again |
-| `needs-check` | before review a full test run is due: call `ap.py stage review`, it runs the tests |
+| `needs-check` | before review a full test run is due: call `run_land.check_run(base)`, then repeat the move |
 | `attestation` | a strict run has no proof of the model that did the ticket |
 
 ## The plan and landing
@@ -95,11 +95,39 @@ notes = run_land.land_ticket(base, "03", "T03: takes orders")     # the first li
 `land_ticket` runs the check command of the run (from `interfaces.md` or the ticket file) in the project, commits only the
 files of the ticket and marks it `done`. It can take up to 30 minutes, so call it outside the UI thread; `state.lock` is free
 while the tests run. `zone`, `requirements`, `allow`, `include`, `by_user` and `placeholder` are the options of
-`ap.py ticket NN land`; lists are strings with commas. A run with isolated tickets is refused: it lands through worktrees.
+`ap.py ticket NN land`; lists are strings with commas. A run with isolated tickets is refused: it lands with `move_tree`.
 
 Codes: `refused` (a step stopped it, there is no commit; the message names the step and the failed tests) and `committed`
 (the commit exists but the ticket did not close: do not land again, fix the cause and call `move_ticket(..., "done")`).
 Unlike other refusals, `land_ticket` may already have written the time of the check and its red tail for the executor.
+
+## The full check
+
+A ticket with its own check command lands without the full one; the full one is then due before review and before finish.
+
+```python
+notes = run_land.check_run(base)                             # [] when nothing is due
+```
+
+It runs the check command from `interfaces.md` without `state.lock`, up to 30 minutes. Red, no tests, a time-out or no
+command in `interfaces.md` is `RunError` `refused`, and the check stays due.
+
+## Choosing the model and isolated tickets
+
+```python
+run_moves.route_ticket(base, "F1", model="sonnet", effort="high", reason="repair after review")
+run_land.move_tree(base, "03", "prepare")                    # a worktree for the ticket; its path is worktree.cwd in status
+run_land.move_tree(base, "03", "verify", suite="test_calc.py", seconds=90)
+run_land.move_tree(base, "03", "land")                       # finalize and land need tests="34/0" outside strict and sequential runs
+```
+
+`route_ticket` takes the options of `ap.py ticket NN route`: `provider`, `capabilities`, `policy` and `scores` are for the
+planned tickets of a strict run and write an agent profile into the project. Opus needs the approval of the user, Fable is
+always refused. The program starts the agent itself, with `route` from `status`.
+
+`move_tree` takes the steps of `ap.py worktree`: `prepare`, `status`, `verify`, `finalize`, `land`, `release`, `recover`. The order
+is prepare, `move_ticket` start, the agent works in `cwd`, verify, finalize, land, `move_ticket` done with the commit, release.
+It returns the result and then warnings; `status` only reads. `release` deletes the working copy of a landed ticket.
 
 ## Starting and finishing a run
 
@@ -118,7 +146,7 @@ run_life.reopen_run(base)                                    # a second brief in
 
 `finish_run` has the same conditions as `ap.py finish`. `by_user` never lifts an open blocker, a broken signature or a plan
 that no longer matches the requirements. More codes: `no-folder` (there is no `.autopilot`), `needs-check` (a full test run is
-due: call `ap.py finish`). Agent profiles, spend and lessons are left to `ap.py` (`agents prune`, `spend-orchestrator`, `lessons`).
+due: call `run_land.check_run(base)`). Agent profiles, spend and lessons are left to `ap.py` (`agents prune`, `spend-orchestrator`, `lessons`).
 
 The spend and history numbers of the dashboard are not recounted here; the next `ap.py` command does it.
 
@@ -126,9 +154,9 @@ The spend and history numbers of the dashboard are not recounted here; the next 
 
 `run_core.py` holds the rules (manifest, tickets, stages, plan checks) and the writing of a run (lock, `state.js`, feed, waits, page).
 `run_moves.py` holds the moves of stages and tickets; unlike the core it asks git and checks signatures.
-`run_life.py` starts, finishes and reopens a run. `run_land.py` lands a ticket: runs the check and commits. None of them prints, exits or knows its own folder,
+`run_life.py` starts, finishes and reopens a run. `run_land.py` lands a ticket, also from a worktree: runs the check and commits. None of them prints, exits or knows its own folder,
 so one process can serve several projects (`tests/test_run_core.py` keeps this). `ap.py` holds the commands.
 
-**Not here yet:** `route`, worktrees, the full check before review and finish. These go through `ap.py <command>`, whose output
-is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage`, `move_ticket`,
-`publish_plan`, `verify_plan`, `land_ticket`, `start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.
+**Not here yet:** `plan-models` (routes for the whole plan), the approval of Opus, `chore`, review blockers. These go through
+`ap.py <command>`, whose output is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage`, `move_ticket`,
+`route_ticket`, `publish_plan`, `verify_plan`, `land_ticket`, `check_run`, `move_tree`, `start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.
