@@ -1,0 +1,1388 @@
+"""Права агента IDE, все правила здесь (spec §4): `decide(scene, tool, data)` → можно, спросить или нельзя.
+
+Решает по тексту запроса и файлам на диске. Чего не узнал — «спросить», явное запретное — «нельзя». Это защита от
+ошибки, а не от умысла: код тестов может всё, последний рубеж — сверка §3.
+"""
+import contextlib
+import fnmatch
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / "skills" / "shopfloor" / "tools"
+SKILL = os.path.realpath(TOOLS.parent)              # навык самой IDE: читать его можно, он вне проекта
+for _folder in (str(HERE), str(TOOLS)):
+    if _folder not in sys.path:
+        sys.path.insert(0, _folder)
+
+import brand  # noqa: E402
+import shell  # noqa: E402
+from land_guard import CODE_SUFFIXES, HOOK_NAMES  # noqa: E402
+from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
+
+ROLES = ("planner", "review", "executor")
+
+
+class Scene(NamedTuple):
+    root: str
+    cwd: str
+    role: str
+    checks: tuple = ()          # согласованные человеком команды проверки
+    waiting: bool = False       # сборка ждёт ответа пользователя
+    words: tuple = ()           # что решил человек, дословно
+    opus: bool = False          # пользователь подтвердил Opus
+
+
+class Decision(NamedTuple):
+    verdict: str                # allow | ask | deny
+    reason: str
+
+
+class Rules(NamedTuple):
+    allow: tuple                # разрешающие правила проекта
+    hooks_off: bool             # disableAllHooks: наш хук не сработает
+
+
+class _Ctx(NamedTuple):
+    scene: Scene
+    root: str
+    cwd: str
+
+
+# ── файлы ключей: одно место (spec §4.12) ───────────────────────────────────
+
+KEY_NAMES = ("id_rsa", "id_ed25519")                     # ещё `.env`, `.env.*` и KEY_SUFFIXES
+KEY_SUFFIXES = (".pem", ".key")                          # `gate.key` сюда же
+ENV_EXAMPLE = ".env.example"
+DEPS = ("node_modules", ".venv", "venv")                 # сертификаты пакетов — не ключи: там ищем только `.env`
+RG_PLAIN = frozenset("c cpp csharp css go html java js json kotlin md php py ruby rust sql swift toml ts txt xml "
+                     "yaml".split())                     # типы rg, в которых файлов ключей нет
+WALK_LIMIT = 200_000                                     # записей на один поиск; больше — «спросить»
+
+# ── команды ─────────────────────────────────────────────────────────────────
+
+SEARCHERS = ("grep", "egrep", "fgrep", "rgrep", "zgrep", "rg")
+READERS = frozenset("cat tac nl head tail wc od xxd hexdump strings file md5sum sha1sum sha256sum sha512sum cksum "
+                    "sort uniq diff cmp comm cut column tr jq base64 base32 rev paste fold fmt".split())
+LISTERS = frozenset("ls dir tree du stat test [ basename dirname realpath readlink cygpath which type".split())
+SILENT = ("echo", "printf", "pwd", "true", "false", "sleep")
+DELETERS = ("rm", "rmdir", "unlink", "shred", "del", "erase", "rd")
+CHANGERS = DELETERS + ("tee", "chmod", "chown", "chgrp", "truncate", "icacls", "attrib", "mkdir", "touch", "mv", "cp",
+                       "ln", "install", "rsync", "scp", "dd")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh", "eval")
+WRAPPERS = frozenset("env command builtin exec nohup time timeout nice stdbuf setsid winpty sudo doas xargs chronic "
+                     "unbuffer ionice flock watch start".split())
+AGENTS = ("claude", "codex", "dsh", "gemini", "aider", "opencode", "cursor-agent")
+PYTHON = re.compile(r"py|python(\d+(\.\d+)*)?w?")
+SINGLE = frozenset("pytest jest vitest mocha rspec phpunit ctest tox nox ruff mypy tsc eslint flake8 pyright".split())
+ASSIGN = re.compile(r"([A-Za-z_]\w*)\+?=")
+SAFE_ENV = frozenset("PYTHONUTF8 PYTHONIOENCODING PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED CI NO_COLOR FORCE_COLOR LANG "
+                     "LC_ALL TZ TERM COLUMNS".split())
+
+GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "describe", "shortlog", "merge-base",
+            "rev-list")
+GIT_TREE = ("checkout", "restore", "rm", "mv", "clean", "apply", "switch", "reset", "stash", "merge", "rebase", "pull",
+            "cherry-pick", "revert")                     # меняют рабочие файлы
+GIT_TEXT = ("-m", "--message", "--grep", "--author", "--committer", "-S", "-G", "--format", "--pretty", "--trailer")
+
+# GNU-программы и git принимают и начало длинного ключа (`--outp` = `--output`): разворачиваем те, что решают дело
+_GREP = ("--recursive", "--dereference-recursive", "--directories", "--regexp", "--file",
+         "--exclude", "--exclude-from")                     # `--exclude` сам по себе — не начало `--exclude-from`
+LONG = dict({base: ("--target-directory", "--recursive") for base in CHANGERS},
+            grep=_GREP, egrep=_GREP, fgrep=_GREP, rgrep=_GREP, zgrep=_GREP,      # rg сокращений не понимает
+            sort=("--output", "--compress-program", "--files0-from"), tree=("--output", "--fromfile"),
+            wc=("--files0-from",), du=("--files0-from",), cygpath=("--file",), file=("--files-from", "--compile"),
+            uniq=("--skip-fields", "--skip-chars", "--check-chars"), diff=("--from-file", "--to-file"),
+            sed=("--in-place", "--expression", "--file"), date=("--set", "--file"),
+            git=("--text", "--textconv", "--ext-diff", "--output", "--no-index", "--cached", "--open-files-in-pager",
+                 "--contents", "--ignore-revs-file", "--pathspec-from-file", "--edit", "--unset", "--add",
+                 "--replace-all", "--rename-section", "--remove-section"))
+GIT_FILES = ("--contents", "--ignore-revs-file", "--pathspec-from-file")    # эти файлы git печатает
+OUTPUT_FLAG = ("sort", "tree", "base64", "base32")        # `-o файл`, и в пучке (`-ro файл`), — запись
+VALUED_FLAGS = {"uniq": ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"),
+                "xxd": ("-c", "-cols", "-g", "-groupsize", "-l", "-len", "-n", "-name", "-o", "-s", "-seek", "-R")}
+# с этими ключами операнд или значение — файл, содержимое которого выводится
+LISTED = {"tree": ("--fromfile",), "du": ("--files0-from",), "cygpath": ("-f", "--file"),
+          "file": ("-f", "--files-from")}
+
+# ── списки `ap.py` по ролям (фазы 0–4 и 6–9 навыка), без слов пользователя ──
+
+AP_READ = ("status", "await", "check-bypass", "report-run", "doc-check")     # проходят и во время ожидания
+_AP_BOTH = AP_READ + ("", "sync", "commits", "stage", "ticket", "add", "tickets", "check-plan", "opus", "ask",
+                      "agent-for")
+AP_LISTS = {
+    "planner": frozenset(_AP_BOTH + ("git-check", "claude-version", "handoff", "budget", "set", "plan-models",
+                                     "coverage", "reopen", "upgrade-tools")),
+    "review": frozenset(_AP_BOTH + ("remove", "blocker", "plan-fact", "check-review-report", "blind", "tests",
+                                    "finish", "lessons")),
+}
+STAGES = {"planner": ("manifest", "briefing", "spec", "plan", "build"), "review": ("review", "final")}
+TICKET_VERBS = {"planner": ("accept-edit", "route", "bundle"),
+                "review": ("review", "done", "repair", "route", "bundle")}
+SET_KEYS = ("tier", "baseCommit", "briefFile", "memoryFile", "memoryOwner", "depth", "kind", "mode")   # без skillDir
+AP_PATHS = ("file", "brief-file", "input", "capabilities", "policy", "transcript", "memory-file", "include", "allow",
+            "zone", "source")
+
+# ── инструменты ─────────────────────────────────────────────────────────────
+
+READ_TOOLS = ("Read", "NotebookRead", "Glob", "Grep", "LS")
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+SHELL_TOOLS = ("Bash", "Monitor")
+AGENT_TOOLS = ("Agent", "Task", "Workflow", "SendMessage")
+HARMLESS_TOOLS = ("TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "BashOutput",
+                  "KillBash", "KillShell", "ToolSearch", "EnterPlanMode", "ExitPlanMode")
+
+# явное запретное в тексте, который не разобрать
+MENTIONS = (
+    ("в тексте команды есть файл ключей", re.compile(
+        r"(?<![\w-])\.env(?![\w-])(?!\.example(?![\w.-]))|\bgate\.key\b|\bid_(?:rsa|ed25519)\b|(?<![\w-])\.ssh(?![\w-])"
+        r"|\.pem(?![\w-])|[/\\*][\w.*?-]*\.key(?![\w-])|SHOPFLOOR_HOME|\.(?:shopfloor|autopilot)[/\\]+gate"
+        r"|(?:~|HOME|USERPROFILE)\}?%?[/\\]+\.(?:shopfloor|autopilot)", re.I)),
+    ("в тексте команды есть .git/, настройки git, .claude/ или файлы прогона", re.compile(
+        r"(?<![\w-])\.git(?![\w-])|\.gitconfig\b|\.git-credentials|\.config[/\\]+git\b|(?<![\w-])\.claude(?![\w-])"
+        r"|(?:^|[\s'\"=<>|;&(]|\.(?:shopfloor|autopilot)[/\\]+|(?<![\w.-])\.\.?[/\\]+)state\.js(?![\w-])"
+        r"|\.(?:shopfloor|autopilot)[/\\][^\s'\"]*\.(?:pyc?|pyw|pyd|so)(?!\w)"
+        r"|\bgit\b(?![^\n;|&]*(?:--get|--list|\s-l\b))[^\n;|&]*\sconfig\s", re.I)),
+)
+EXECUTOR_MENTIONS = re.compile(
+    r"(?<![\w-])(?:ap|controller)\.py\b|\.(?:shopfloor|autopilot)(?![\w-])"
+    r"|\b(?:run_core|run_moves|run_life|run_land|state_io|gate_sign)\b|(?:^|[;&|(]\s*)(?:claude|codex|dsh)\s", re.I)
+HIDDEN_SEARCH = re.compile(                              # поиск или чтение всего подряд внутри непонятной команды
+    r"(?:-exec(?:dir)?\s|\bxargs\b)[^;|]*?\b(?:cat|grep|rg|head|tail|sed|awk)\b|\b[ef]?grep\s+(?:-\S+\s+)*-[a-z]*r"
+    r"|\brgrep\b|\brg\s|\bgit\s+grep\b|-Recurse[^\n]*\b(?:Select-String|sls|Get-Content)\b|\bfindstr\s+/s", re.I)
+READING = re.compile(r"(?<![\w-])(?:cat|head|tail|grep|type|more|less|base64|gc|Get-Content|Select-String|sls|findstr)"
+                     r"(?![\w-])", re.I)
+
+ALLOW = Decision("allow", "")
+
+
+def _ask(reason):
+    return Decision("ask", reason)
+
+
+def _deny(reason):
+    return Decision("deny", reason)
+
+
+def _worst(found):
+    return max(found, key=lambda d: ("allow", "ask", "deny").index(d.verdict), default=ALLOW)
+
+
+KEY_REFUSED = "файлы ключей (.env, *.pem, *.key, ~/.ssh, ~/.shopfloor) агент не читает и не меняет"
+OUTSIDE = "действие вне проекта"
+UNKNOWN_AREA = "не понять, какие файлы попадут в поиск"
+WAITING = "сборка ждёт ответа пользователя: без вопроса проходят только чтение и await"
+
+
+def _act(ctx):
+    """Ответ действию, которое можно: пока сборка ждёт человека, без вопроса проходит только чтение."""
+    return _ask(WAITING) if ctx.scene.waiting and ctx.scene.role != "executor" else ALLOW
+
+
+# ── пути ────────────────────────────────────────────────────────────────────
+
+def _network(path):
+    return path.replace("\\", "/").startswith("//")
+
+
+def _full(word, cwd):
+    """→ (путь как написан, настоящий путь), оба абсолютные."""
+    word = re.sub(r"^(\\\\\?\\|/cygdrive(?=/[A-Za-z]/))", "", str(word))
+    joined = os.path.join(cwd, os.path.expanduser(shell.native(word)))
+    lexical = os.path.normpath(joined)
+    if _network(joined):                                  # само обращение к такому пути уже уходит в сеть
+        return lexical, lexical
+    try:
+        return lexical, os.path.realpath(joined)
+    except (OSError, ValueError):
+        return lexical, lexical
+
+
+def _segments(path):
+    """Части пути, как их поймёт Windows: без потока NTFS, хвостовых точек и пробелов, без учёта регистра."""
+    parts = []
+    for i, part in enumerate(re.split(r"[\\/]+", path)):
+        if i or not re.fullmatch(r"[A-Za-z]:", part):
+            part = part.split(":", 1)[0].rstrip(". ") or (part if part in (".", "..") else "")
+        if part:
+            parts.append(part.casefold())
+    return parts
+
+
+def _under(path, folder):
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _inside(ctx, real):
+    return not _network(real) and _under(real, ctx.root)
+
+
+def _env_name(name):
+    return name == ".env" or (name.startswith(".env.") and name != ENV_EXAMPLE)
+
+
+def _key_name(name):
+    return _env_name(name) or name in KEY_NAMES or name.endswith(KEY_SUFFIXES)
+
+
+def _key_dirs():
+    home = Path.home()
+    return [os.path.realpath(p) for p in
+            (home / ".ssh", *(home / f for f in brand.FOLDERS), brand.home(), brand.home(brand.OLD_NAME))]
+
+
+def _in_key_dir(*paths):
+    dirs = _key_dirs()
+    return any(".ssh" in _segments(p) or any(_under(p, d) for d in dirs) for p in paths)
+
+
+def _is_key(*paths):
+    return any(parts and _key_name(parts[-1]) for parts in map(_segments, paths)) or _in_key_dir(*paths)
+
+
+def _hooks(ctx):
+    """Папка хуков, если проект переназначил её (`core.hooksPath`), иначе None."""
+    try:
+        out = subprocess.run(["git", "-C", ctx.root, "config", "--get", "core.hooksPath"], capture_output=True,
+                             timeout=10).stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return os.path.realpath(os.path.join(ctx.root, os.path.expanduser(out))) if out else None
+
+
+def _protected(ctx, lexical, real):
+    """Почему сюда не пишет никто из агентов, или None."""
+    for path in (lexical, real):
+        # внутри проекта смотрим части от его корня: сам проект может лежать в `.claude/worktrees/`
+        parts = _segments(os.path.relpath(path, ctx.root) if _under(path, ctx.root) else path)
+        if not parts:
+            continue
+        name = parts[-1]
+        if ".git" in parts:
+            return ".git/ меняют только git и человек"
+        if ".claude" in parts or name == ".claude.json":
+            return ".claude/ агент не меняет: там права и хуки"
+        if name in (".gitconfig", "gitconfig", ".git-credentials") or "/.config/git/" in "/%s/" % "/".join(parts):
+            return "настройки git меняет только человек"
+        for i, part in enumerate(parts):
+            rest = parts[i + 1:]
+            if part in brand.FOLDERS and (not rest or name in ("state.js", "state.lock", "attestations.jsonl")
+                                          or name.startswith("serve.") or "__pycache__" in rest
+                                          or name.endswith(CODE_SUFFIXES + (".pth",))):
+                return "состояние и инструменты прогона меняет только ap.py"
+    for variable in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        if os.environ.get(variable) and os.path.normcase(real) == os.path.normcase(
+                os.path.realpath(os.environ[variable])):
+            return "настройки git меняет только человек"
+    hooks = _hooks(ctx)
+    if hooks:
+        if os.path.normcase(hooks) == os.path.normcase(ctx.root):
+            hit = os.path.dirname(real) == ctx.root and os.path.basename(real) in HOOK_NAMES
+        else:
+            parent = os.path.dirname(hooks)               # `.husky/_` → вся `.husky/`
+            hit = _under(real, parent if _under(parent, ctx.root) and not _under(ctx.root, parent) else hooks)
+        if hit:
+            return "хуки git меняет только человек"
+    return None
+
+
+def _read(ctx, word, names=False):
+    """Чтение пути; `names` — видны только имена файлов, поэтому ключ по имени не запрет."""
+    lexical, real = _full(word, ctx.cwd)
+    if (_in_key_dir if names else _is_key)(lexical, real):
+        return _deny(KEY_REFUSED)
+    if _network(real) or not (_under(real, ctx.root) or _under(real, SKILL)):
+        return _ask(OUTSIDE)
+    return ALLOW
+
+
+def _write(ctx, word, whole=False):
+    """Запись по пути; `whole` — удаление или перенос целиком: нельзя задеть сам проект."""
+    if word == "/dev/null" or (os.name == "nt" and str(word).casefold() == "nul"):
+        return ALLOW
+    lexical, real = _full(word, ctx.cwd)
+    if _is_key(lexical, real):
+        return _deny(KEY_REFUSED)
+    why = _protected(ctx, lexical, real)
+    if why:
+        return _deny(why)
+    if ctx.scene.role == "executor" and any(set(brand.FOLDERS) & set(_segments(p)) for p in (lexical, real)):
+        return _deny("исполнитель в папку прогона не пишет")
+    if whole and _under(ctx.root, real):
+        return _deny("так удаляется или переносится весь проект вместе с .git/ и файлами прогона")
+    return _act(ctx) if _inside(ctx, real) else _ask(OUTSIDE)
+
+
+# ── маски и поиск ───────────────────────────────────────────────────────────
+
+def _expand(word, cwd, hidden=True):
+    """Файлы, которые bash подставит вместо маски, → (пути, не разобрано). `hidden`: `*` берёт и скрытые
+    (dotglob может быть включён): при чтении считаем так, при удалении — как bash по умолчанию."""
+    text = shell.native(str(word))
+    if os.name == "nt":
+        text = text.replace("\\", "/")
+    if _network(text):
+        return [], True
+    anchor = Path(text).anchor if os.path.isabs(text) else ""
+    bases, rest = [anchor or cwd], text[len(anchor):]
+    for part in filter(None, rest.split("/")):
+        if not re.search(r"[*?\[]", part):
+            bases = [os.path.join(base, part) for base in bases]
+            continue
+        # скобочный набор → `?`: так же или шире, чем bash, включая `[[:alpha:]]`
+        rule = re.sub(r"\[[!^]?\]?(?:\[[:=.].*?[:=.]\]|[^\]])*\]", "?", part).casefold()
+        found = []
+        for base in bases:
+            try:
+                names = os.listdir(base)
+            except OSError:
+                continue
+            if part.startswith("."):
+                names += [".", ".."]                       # `.*` берёт и родителя
+            found += [os.path.join(base, n) for n in names if fnmatch.fnmatchcase(n.casefold(), rule)
+                      and (hidden or part.startswith(".") or not n.startswith("."))]
+            if part == "**":
+                for folder, dirs, files in os.walk(base):
+                    found += [os.path.join(folder, n) for n in dirs + files]
+                    if len(found) > WALK_LIMIT:
+                        break
+            if len(found) > WALK_LIMIT:
+                return found[:WALK_LIMIT], True
+        bases = found
+    return [p for p in bases if os.path.lexists(p)], False
+
+
+class _Filter(NamedTuple):
+    """Условия самой программы поиска: что она не откроет."""
+    include: tuple = ()        # grep --include
+    exclude: tuple = ()        # grep --exclude
+    skip_dirs: tuple = ()      # grep --exclude-dir
+    globs: tuple = ()          # rg -g и glob инструмента Grep
+    types: tuple = ()
+    not_types: tuple = ()
+    specs: tuple = ()          # маски-пути git grep
+    not_specs: tuple = ()      # `:!…` git grep
+
+
+def _braces(pattern):
+    found = re.search(r"\{([^{}]*)\}", pattern)
+    if not found:
+        return [pattern]
+    return [full for choice in found[1].split(",")
+            for full in _braces(pattern[:found.start()] + choice + pattern[found.end():])]
+
+
+def _glob_rule(pattern):
+    """Glob ripgrep: `*` не переходит `/`, `**` переходит."""
+    out = []
+    for token in re.findall(r"\*\*/|\*\*|\*|\?|\[!?\]?[^\]]*\]|.", pattern, re.S):
+        if token == "**/":
+            out.append("(?:[^/]*/)*")
+        elif token in ("**", "*", "?"):
+            out.append({"**": ".*", "*": "[^/]*", "?": "[^/]"}[token])
+        elif len(token) > 1:
+            out.append("[%s]" % token[1:-1].replace("\\", "\\\\").replace("!", "^", token[1] == "!"))
+        else:
+            out.append(re.escape(token))
+    return "".join(out)
+
+
+def _glob_hits(pattern, rel, name, negated):
+    """Подходит ли файл. Исключающую маску применяем, только когда уверены, включающую — с запасом."""
+    for pattern in _braces(pattern):
+        if pattern.startswith("**/") and "/" not in pattern[3:]:
+            pattern = pattern[3:]
+        if not negated:
+            pattern, rel, name = pattern.casefold(), rel.casefold(), name.casefold()
+        if "/" not in pattern:
+            if re.fullmatch(_glob_rule(pattern), name):
+                return True
+        elif not negated and re.fullmatch("(?:.*/)?" + _glob_rule(pattern.lstrip("/")), rel):
+            return True
+    return False
+
+
+def _keeps(rules, rel, name):
+    """Откроет ли программа поиска этот файл (`rel` — от текущей папки)."""
+    low = name.casefold()
+    if rules.include and not any(fnmatch.fnmatchcase(low, g.casefold()) for g in rules.include):
+        return False
+    if any(fnmatch.fnmatchcase(name, g) for g in rules.exclude) and not any(
+            fnmatch.fnmatchcase(low, g.casefold()) for g in rules.include):
+        return False
+    if any(fnmatch.fnmatchcase(part, g) for part in rel.split("/")[:-1] for g in rules.skip_dirs):
+        return False
+    if rules.globs:
+        state = None
+        for glob in rules.globs:                           # решает последняя подошедшая
+            negated = glob.startswith("!")
+            if _glob_hits(glob[negated:], rel, name, negated):
+                state = not negated
+        if state is False or (state is None and not all(g.startswith("!") for g in rules.globs)):
+            return False
+    if rules.types and all(t in RG_PLAIN or (t == "sh" and not low.endswith(".env")) for t in rules.types):
+        return False
+    if "sh" in rules.not_types and low.endswith(".env"):
+        return False
+    if rules.specs and not any(fnmatch.fnmatchcase(rel.casefold(), g.casefold()) for g in rules.specs):
+        return False
+    return not any(rel == g or rel.startswith(g.rstrip("/") + "/")
+                   or (re.search(r"[*?\[]", g) and fnmatch.fnmatchcase(rel, g)) for g in rules.not_specs)
+
+
+def _walk(tops, cwd, rules):
+    """Первый файл ключей, который поиск откроет, → (путь или None, не разобрано)."""
+    dirs, seen, left, unknown = _key_dirs(), set(), WALK_LIMIT, False
+    stack = [(top, False) for top in tops]
+    while stack:
+        folder, deps = stack.pop()
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            with os.scandir(folder) as scan:
+                entries = list(scan)
+        except OSError:
+            unknown = True
+            continue
+        closed = ".ssh" in _segments(real) or any(_under(real, d) for d in dirs)
+        for entry in entries:
+            left -= 1
+            if left < 0:
+                return None, True
+            name = entry.name.casefold()
+            if entry.is_dir():                              # и ссылки с junction: лучше зайти лишний раз
+                if name != ".git":
+                    stack.append((entry.path, deps or name in DEPS))
+                continue
+            key = closed or (_env_name(name) if deps else _key_name(name))
+            if not key and entry.is_symlink():
+                key = _is_key(os.path.realpath(entry.path))
+            if key:
+                try:
+                    rel = os.path.relpath(entry.path, cwd).replace("\\", "/")
+                except ValueError:                          # другой диск Windows
+                    rel = entry.path.replace("\\", "/")
+                if _keeps(rules, rel, entry.name):
+                    return entry.path, unknown
+    return None, unknown
+
+
+def _search(ctx, words, rules=_Filter()):
+    """Поиск по названным путям: сами файлы — без условий, в папках — по условиям."""
+    found, tops = [], []
+    for word in words:
+        found.append(_read(ctx, word))
+        real = _full(word, ctx.cwd)[1]
+        if _network(real) or not os.path.exists(real):
+            found.append(_ask(UNKNOWN_AREA))
+        elif os.path.isdir(real):
+            tops.append(_full(word, ctx.cwd)[0])
+    hit, unknown = _walk(tops, ctx.cwd, rules)
+    if hit:
+        where = os.path.relpath(hit, ctx.root).replace("\\", "/") if _under(hit, ctx.root) else "вне проекта"
+        found.append(_deny("в область поиска попадает файл с ключом (%s): сузь поиск — укажи папку без ключей или "
+                           "маску (--include=*.py, -g '*.py', glob *.py)" % where))
+    elif unknown:
+        found.append(_ask(UNKNOWN_AREA))
+    return _worst(found)
+
+
+def _operand(ctx, word, names=False):
+    """Аргумент читающей команды: маска раскрывается по файлам на диске."""
+    if not getattr(word, "mask", False):
+        return _read(ctx, word, names)
+    matches, unknown = _expand(word, ctx.cwd)
+    found = [_read(ctx, word, True)] + [_read(ctx, m, names) for m in matches]
+    return _worst(found + ([_ask(UNKNOWN_AREA)] if unknown else []))
+
+
+# ── текст, который не разобрать ─────────────────────────────────────────────
+
+def _mentions(text):
+    return next((_deny(reason) for reason, rule in MENTIONS if rule.search(text)), ALLOW)
+
+
+def _opaque(ctx, text):
+    """Непонятное: явное запретное — «нельзя», остальное — «спросить»."""
+    role = ctx.scene.role
+    found = [_ask("непонятная или составная команда: давай по одной простой команде без подстановок"), _mentions(text)]
+    if role == "executor" and EXECUTOR_MENTIONS.search(text):
+        found.append(_deny("исполнителю из ap.py доступна только check-bypass простой командой; папку прогона, ядро и "
+                           "другие программы-агенты он не трогает"))
+    elif re.search(r"(?<![\w-])(ap|controller)\.py\b", text, re.I):
+        if ctx.scene.waiting:
+            found.append(_deny(WAITING))
+        elif re.search(r"--by-user|\banswered\b|\bopus\b.*\bapprove\b|\bmode=(?!manual\b)", text, re.S):
+            found.append(_deny("слова человека проверяются только в простой команде ap.py"))
+    folders = []
+    for token in filter(None, (t.strip("{}") for t in re.split(r"[\s'\"`;|&()<>,=$]+", text))):
+        if re.search(r"[*?\[]", token):
+            if token.strip("*?[]./\\") or READING.search(text):
+                word = shell.Word(token)
+                word.mask = True
+                found.append(_operand(ctx, word))
+            continue
+        real = _full(token, ctx.cwd)[1]
+        if os.path.isfile(real) and _is_key(real):         # в том числе ссылка на ключ
+            found.append(_deny(KEY_REFUSED))
+        elif os.path.isdir(real):
+            folders.append(token)
+    if HIDDEN_SEARCH.search(text):
+        found.append(_search(ctx, folders or ["."]))
+    return _worst(found)
+
+
+# ── git ─────────────────────────────────────────────────────────────────────
+
+def _tracked_keys(ctx):
+    """Есть ли ключ среди файлов под git: тогда его покажет и diff. `fsmonitor` выключен, чтобы не запускал чужое.
+    shortcut: ключ, удалённый из индекса, но живой в истории, не ищется."""
+    try:
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", ctx.cwd, "ls-files", "-z"],
+                             capture_output=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(p and _key_name(_segments(p)[-1]) for p in out.decode("utf-8", "replace").split("\0"))
+
+
+def _options(args, short, long):
+    """→ ([(ключ, значение или None)], позиционные); `short` и `long` — ключи со значением."""
+    found, rest, i = [], [], 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            rest += args[i:]
+            break
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if not eq:
+                value = None
+                if name in long and i < len(args):
+                    value, i = args[i], i + 1
+            found.append((name, value))
+        elif arg.startswith("-") and arg != "-":
+            for j, char in enumerate(arg[1:], 1):
+                if char in short:
+                    value = arg[j + 1:]
+                    if not value and i < len(args):
+                        value, i = args[i], i + 1
+                    found.append(("-" + char, value))
+                    break
+                found.append(("-" + char, None))
+        else:
+            rest.append(arg)
+    return found, rest
+
+
+def _long(args, names):
+    """Сокращённый длинный ключ из `names` — полным."""
+    out = []
+    for i, arg in enumerate(args):
+        if arg == "--":
+            return out + list(args[i:])
+        name, eq, value = arg.partition("=")
+        if name.startswith("--") and len(name) > 2 and name not in names:
+            full = next((n for n in names if n.startswith(name)), None)
+            arg = full + eq + value if full else arg
+        out.append(arg)
+    return out
+
+
+def _git_config(args):
+    words = [a for a in args if not a.startswith("-")]
+    write = any(a == "-e" or a.startswith(("--unset", "--add", "--replace-all", "--rename-section",
+                                           "--remove-section", "--edit")) for a in args)
+    if words[:1] and words[0] in ("set", "unset", "rename-section", "remove-section", "edit"):
+        write = True
+    elif not write and not (words[:1] in (["get"], ["list"])
+                            or any(a.startswith("--get") or a in ("--list", "-l") for a in args)):
+        write = len(words) >= 2                           # ключ и значение
+    return _deny("настройки git меняет только человек") if write else _ask("чтение настроек git")
+
+
+def _git_grep(ctx, args):
+    cut = args.index("--") if "--" in args else len(args)
+    opts, words = _options(args[:cut], "efABCm", ("--max-depth", "--threads"))
+    names = {n for n, _ in opts}
+    found = [_read(ctx, v) for n, v in opts if n == "-f" and v]
+    if any(n == "-O" or n.startswith("--open") for n in names):
+        found.append(_ask("git grep запускает другую программу"))
+    if "--cached" in names and _tracked_keys(ctx):
+        found.append(_ask(UNKNOWN_AREA))
+    if not names & {"-e", "-f"}:
+        words = words[1:]                                  # первое слово — шаблон
+    if cut < len(args):
+        specs, revisions = args[cut + 1:], words
+    else:
+        specs = [w for w in words if w.startswith(":") or re.search(r"[*?\[]", w)
+                 or os.path.exists(_full(w, ctx.cwd)[1])]
+        revisions = [w for w in words if w not in specs]
+    if revisions:
+        found.append(_ask("поиск по другой ревизии: что в ней лежит, по диску не видно"))
+    paths, masks, excluded = [], [], []
+    for spec in specs:
+        magic = re.match(r":(?:!|\^|\(exclude\))(.*)", spec)
+        if magic:
+            excluded.append(magic[1])
+        elif spec.startswith(":"):
+            found.append(_ask(UNKNOWN_AREA))
+        elif re.search(r"[*?\[]", spec):
+            masks.append(str(spec))
+        else:
+            paths.append(spec)
+    if paths:
+        found.append(_search(ctx, paths, _Filter(not_specs=tuple(excluded))))
+    if masks or not paths:
+        found.append(_search(ctx, ["."], _Filter(specs=tuple(masks), not_specs=tuple(excluded))))
+    return _worst(found)
+
+
+def _git(ctx, args):
+    found, i = [], 0
+    while i < len(args) and args[i].startswith("-"):
+        arg = args[i]
+        if arg == "-C" and i + 1 < len(args):
+            found.append(_read(ctx, args[i + 1], True))
+            ctx = ctx._replace(cwd=_full(args[i + 1], ctx.cwd)[1])
+            i += 2
+        elif arg in ("--no-pager", "-P", "--version", "--literal-pathspecs", "--no-optional-locks"):
+            i += 1
+        else:
+            found.append(_ask("git с ключом, который меняет настройки или репозиторий"))
+            i += 2 if arg in ("-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env") else 1
+    if i >= len(args):
+        return _worst(found)
+    verb, rest = args[i], args[i + 1:]
+    if verb == "config":
+        return _worst(found + [_git_config(rest)])
+    if verb == "remote":
+        sub = next((a for a in rest if not a.startswith("-")), "")
+        writes = sub in ("add", "set-url", "rename", "remove", "rm", "set-head", "set-branches")
+        return _worst(found + [_deny("настройки git меняет только человек") if writes else _ask("git remote")])
+    if verb == "grep":
+        return _worst(found + [_git_grep(ctx, rest)])
+    if verb not in GIT_READ:
+        found.append(_ask("эта команда git меняет индекс, историю или уходит в сеть"))
+    paths, skip = [], ""
+    for arg in rest:
+        if skip:
+            if skip == "output":
+                found.append(_write(ctx, arg))
+            skip = ""
+        elif arg in GIT_TEXT and not (verb == "blame" and arg == "-S") or re.fullmatch(r"-[a-z]*m", arg):
+            skip = "text"
+        elif arg == "--output":
+            skip = "output"
+        elif arg.startswith("--output="):
+            found.append(_write(ctx, arg.split("=", 1)[1]))
+        elif verb == "blame" and arg.startswith("-S"):      # здесь это файл со списком ревизий, а не текст
+            paths += [arg[2:]] if arg[2:] else []
+        elif arg.startswith("-"):
+            if arg in ("--ext-diff", "--textconv"):
+                found.append(_ask("git запускает внешнюю программу"))
+            name, eq, value = arg.partition("=")
+            if eq and name in GIT_FILES:
+                found.append(_read(ctx, value))
+            elif eq and name not in GIT_TEXT and _is_key(*_full(value, ctx.cwd)):
+                found.append(_deny(KEY_REFUSED))
+        elif not arg.startswith((":!", ":^", ":(exclude)")):
+            paths.append(arg)
+    for path in paths:
+        if re.search(r"[*?\[]", path):                      # маску в кавычках раскроет сам git
+            word = shell.Word(path)
+            word.mask = True
+            found.append(_operand(ctx, word))
+        else:
+            found.append(_read(ctx, path))
+        after = _segments(path.split(":", 1)[1]) if ":" in path else []
+        if after and _key_name(after[-1]):                  # РЕВИЗИЯ:файл
+            found.append(_deny(KEY_REFUSED))
+        if verb in GIT_TREE:
+            why = _protected(ctx, *_full(path, ctx.cwd))
+            if why and path != ".":
+                found.append(_deny(why))
+    # вне репозитория (и с --no-index) diff сравнивает папки целиком, со всеми файлами
+    if verb == "diff" and ("--no-index" in rest
+                           or not any(os.path.exists(os.path.join(p, ".git")) for p in (ctx.root, *Path(ctx.root).parents))):
+        folders = [p for p in paths if os.path.isdir(_full(p, ctx.cwd)[1])]
+        if folders:
+            found.append(_search(ctx, folders))
+    if (verb in ("diff", "show") or (verb == "log" and {"-p", "-u", "--patch"} & set(rest))) and _tracked_keys(ctx):
+        found.append(_ask("в репозитории есть ключ под git: вывод может его показать"))
+    return _worst(found)
+
+
+# ── читающие и меняющие команды ─────────────────────────────────────────────
+
+def _grep(ctx, base, args, piped):
+    rg = base == "rg"
+    if rg:
+        opts, words = _options(args, "efgtTmABCMjdrE", (
+            "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--type-add", "--type-clear",
+            "--max-count", "--max-depth", "--max-columns", "--max-filesize", "--after-context", "--before-context",
+            "--context", "--replace", "--sort", "--sortr", "--color", "--colors", "--encoding", "--engine", "--threads",
+            "--ignore-file", "--pre", "--pre-glob", "--hostname-bin", "--path-separator", "--context-separator",
+            "--field-match-separator", "--field-context-separator", "--generate", "--hyperlink-format",
+            "--dfa-size-limit", "--regex-size-limit"))
+    else:
+        opts, words = _options(args, "efmABCDd", (
+            "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include",
+            "--exclude", "--exclude-dir", "--exclude-from", "--label", "--binary-files", "--devices", "--directories"))
+    names = {n for n, _ in opts}
+    values = lambda *keys: tuple(v for n, v in opts if n in keys and v
+                                 # значение-маску без кавычек bash заменит именами файлов: такому условию не верим
+                                 and not (getattr(v, "mask", False) and _expand(v, ctx.cwd)[0]))
+    found = [_read(ctx, v) for n, v in opts if n in ("-f", "--file", "--exclude-from", "--ignore-file") and v]
+    if rg and names & {"--pre", "--hostname-bin"}:
+        found.append(_ask("rg запускает другую программу"))
+    if rg and names & {"--files", "--type-list"}:           # только имена
+        return _worst(found + [_operand(ctx, w, True) for w in words])
+    paths = list(words if names & {"-e", "--regexp", "-f", "--file"} else words[1:])
+    recursive = (rg or base == "rgrep" or bool(names & {"-r", "-R", "--recursive", "--dereference-recursive"})
+                 or ("-d", "recurse") in opts or ("--directories", "recurse") in opts)
+    areas = [w for w in paths if not w.mask]
+    if not paths and recursive and not (rg and piped):
+        areas = ["."]
+    # маску без кавычек bash раскроет где угодно, в том числе на месте шаблона
+    for word in args:
+        if getattr(word, "mask", False) and not word.startswith("-"):
+            matches, unknown = _expand(word, ctx.cwd)
+            areas += matches
+            found.append(_read(ctx, word, True))
+            if unknown:
+                found.append(_ask(UNKNOWN_AREA))
+    if not recursive:
+        return _worst(found + [_read(ctx, a) for a in areas])
+    if rg:
+        types = () if "--type-add" in names else values("-t", "--type")
+        rules = _Filter(globs=values("-g", "--glob", "--iglob"), types=types,
+                        not_types=() if "--type-add" in names else values("-T", "--type-not"))
+    else:
+        rules = _Filter(include=values("--include"), exclude=values("--exclude"), skip_dirs=values("--exclude-dir"))
+    return _worst(found + [_search(ctx, areas, rules)])
+
+
+def _reader(ctx, base, args, names=False):
+    found, operands, skip = [], [], ""
+    program = base == "jq" and not any(a == "-f" or a.startswith("--from-file") for a in args)
+    listed = LISTED.get(base, ())
+    short = "-f" in listed                                # `-f` бывает в пучке и со слитным значением
+    if any(a.split("=")[0] in listed or (short and re.match(r"-[a-zA-Z]*f", a)) for a in args):
+        names = False
+    for arg in args:
+        if skip:
+            if skip == "output":
+                found.append(_write(ctx, arg))
+            skip = ""
+            continue
+        if arg.startswith("-") and arg != "-":
+            value = arg.split("=", 1)[1] if "=" in arg else (
+                arg[2:] if not arg.startswith("--") and re.search(r"[/\\]", arg[2:]) else "")
+            output = base in OUTPUT_FLAG and re.fullmatch(r"-[a-zA-Z0-9]*?o(.*)|--output(?:=(.*))?", arg)
+            attached = short and re.match(r"-[a-zA-Z]*f(.+)", arg)
+            if output:
+                value = output[1] or output[2]
+                if value:
+                    found.append(_write(ctx, value))
+                else:
+                    skip = "output"
+            elif arg in VALUED_FLAGS.get(base, ()):
+                skip = "value"
+            elif base == "cut" and arg.startswith(("-d", "--delimiter")):
+                skip = "delimiter" if arg in ("-d", "--delimiter") else ""
+            elif (arg.startswith(("--compress-program", "--files0-from")) or (base == "xxd" and arg.startswith("-r"))
+                    or (base == "file" and re.match(r"-[a-zA-Z]*C|--compile", arg))):
+                found.append(_ask("команда запускает программу или пишет файлы"))
+                if value:
+                    found.append(_read(ctx, value))
+            elif attached:
+                found.append(_read(ctx, attached[1]))
+            elif value:
+                found.append(_read(ctx, value, names))
+        elif program:                                       # первым у jq идёт сама программа, а не файл
+            program = False
+            found += [_operand(ctx, arg, names)] if arg.mask else []
+        else:
+            operands.append(arg)
+    found += [_operand(ctx, w, names) for w in operands]
+    if base in ("uniq", "xxd") and len(operands) > 1:       # второй файл у них — выходной
+        found.append(_write(ctx, operands[1]))
+    if base == "jq" and any(re.search(r"(?<![\w./-])env(?!\.json|[\w-])|\$ENV\b", a) for a in args):
+        found.append(_ask("jq читает переменные окружения"))
+    if base == "diff":
+        area = operands + [a.split("=", 1)[1] for a in args if a.startswith(("--from-file=", "--to-file="))]
+        if any(os.path.isdir(_full(w, ctx.cwd)[1]) for w in area):
+            found.append(_search(ctx, [w for w in area if not getattr(w, "mask", False)]))
+    return _worst(found)
+
+
+def _date(ctx, args):
+    args = [a for a in args if not a.startswith("-I")]      # у -I значение слитное, буква `s` в нём — не -s
+    opts, words = _options(args, "dfrs", ("--date", "--file", "--reference", "--set"))
+    if any(n in ("-s", "--set") for n, _ in opts) or any(not w.startswith("+") for w in words):
+        return _ask("date меняет часы")
+    return _worst([_read(ctx, v) for n, v in opts if n in ("-f", "--file") and v])
+
+
+def _find(ctx, args):
+    i = 0
+    while i < len(args) and args[i] in ("-H", "-L", "-P"):
+        i += 1
+    starts = []
+    while i < len(args) and not args[i].startswith("-") and args[i] not in ("(", "!", ")"):
+        starts.append(args[i])
+        i += 1
+    starts = starts or ["."]
+    expression = args[i:]
+    found = [_operand(ctx, s, True) for s in starts]
+    if "-delete" in expression:
+        found.append(_ask("find удаляет файлы"))
+        if not {"-name", "-iname", "-path"} & set(expression):
+            found += [_write(ctx, s, True) for s in starts]
+    for j, arg in enumerate(expression):
+        if arg in ("-fprint", "-fprint0", "-fls", "-fprintf") and j + 1 < len(expression):
+            found.append(_write(ctx, expression[j + 1]))
+        elif arg == "-files0-from" and j + 1 < len(expression):
+            found.append(_read(ctx, expression[j + 1]))      # строки такого файла find печатает в ошибках
+        elif arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            inner = expression[j + 1:]
+            found += [_ask("find запускает команду"), _unknown(ctx, inner)]
+            if inner and _base(inner[0]) in READERS | set(SEARCHERS):
+                found.append(_search(ctx, starts))
+    return _worst(found)
+
+
+def _sed(ctx, args):
+    flags = [a for a in args if a.startswith("-")]
+    rest = [a for a in args if not a.startswith("-")]
+    scripted = any(a in ("-e", "-f") or a.startswith(("--expression", "--file")) for a in flags)
+    files = rest if scripted else rest[1:]
+    inplace = any(re.match(r"-[a-zA-Z]*i|--in-place", a) for a in flags)
+    printing = ("-n" in flags and set(flags) <= {"-n", "-E", "-r"} and rest
+                and re.fullmatch(shell.SED_PRINT, rest[0]))
+    found = [_ask("sed -i меняет файлы")] + [_write(ctx, f) for f in files] if inplace else [
+        _operand(ctx, f) for f in files]
+    if printing and not inplace:
+        return _worst(found)
+    found.append(_ask("sed без вопроса только печатает: `sed -n '1,40p' файл`"))
+    # команды r, R, w, W внутри сценария читают и пишут файлы
+    scripts = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-e", "--expression")]
+    scripts += [a.split("=", 1)[1] for a in args if a.startswith("--expression=")]
+    for script in scripts if scripted else rest[:1]:
+        for letter, name in re.findall(r"(?:^|[;{}\n\d$/,!\s])([rRwW])\s*([^\s;}]+)", script):
+            found.append((_read if letter in "rR" else _write)(ctx, name))
+        if re.search(r"\s", script):
+            found.append(_mentions(script))
+    return _worst(found)
+
+
+def _change(ctx, base, args):
+    if base == "dd":
+        found = [_write(ctx, a[3:]) for a in args if a.startswith("of=")]
+        return _worst(found + [_read(ctx, a[3:]) for a in args if a.startswith("if=")] + [_ask("dd")])
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    found, operands, target, skip = [], [], None, False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif arg in ("-t", "--target-directory") and base in ("cp", "mv", "ln", "install") and i + 1 < len(args):
+            target, skip = args[i + 1], True
+        elif arg.startswith("--target-directory="):
+            target = arg.split("=", 1)[1]
+        elif arg.startswith("-"):
+            continue
+        elif arg.mask:
+            matches, unknown = _expand(arg, ctx.cwd, hidden=False)
+            operands += matches
+            found.append(_read(ctx, arg, True))
+            if unknown:
+                found.append(_ask(UNKNOWN_AREA))
+        else:
+            operands.append(arg)
+    if base in ("mkdir", "touch"):
+        return _worst(found + [_write(ctx, p) for p in operands])
+    found.append(_ask("команда меняет, переносит или удаляет файлы"))
+    if base in ("cp", "mv", "ln", "install", "rsync", "scp"):
+        sources = operands if target is not None else operands[:-1]
+        found += [_read(ctx, p) for p in sources]
+        found += [_write(ctx, p) for p in ([target] if target is not None else operands[-1:])]
+        if base == "mv":
+            found += [_write(ctx, p, True) for p in sources]        # перенос убирает источник
+    else:
+        deep = base in DELETERS and any(f == "--recursive" or re.match(r"-[^-]*[rR]", f) for f in flags)
+        found += [_write(ctx, p, deep) for p in operands]
+    return _worst(found)
+
+
+def _unknown(ctx, args):
+    """Незнакомая команда — вопрос, но ключ или запретный путь в аргументах — «нельзя»."""
+    found = [_ask("незнакомая команда")]
+    for i, word in enumerate(args):
+        candidates = [word] + ([word.split("=", 1)[1]] if "=" in word else [])
+        if re.match(r"-[a-zA-Z].", word):                    # слитное значение короткого ключа: `-a.env`
+            candidates.append(word[2:])
+        candidates += [c.lstrip("@<") for c in candidates if c[:1] in ("@", "<")]
+        if re.search(r"\s", word):                           # код или строка для другой программы
+            found.append(_mentions(word))
+        for candidate in candidates:
+            if candidate and not candidate.startswith("-"):
+                paths = _full(candidate, ctx.cwd)
+                if _is_key(*paths):
+                    found.append(_deny(KEY_REFUSED))
+                why = _protected(ctx, *paths)
+                if why:
+                    found.append(_deny(why))
+        if word in ("-o", "-O", "--output", "--out") and i + 1 < len(args):
+            found.append(_write(ctx, args[i + 1]))
+        if getattr(word, "mask", False):
+            found += [_deny(KEY_REFUSED) for m in _expand(word, ctx.cwd)[0] if _is_key(m)][:1]
+    return _worst(found)
+
+
+def _python(ctx, args):
+    i = 0
+    while i < len(args) and re.fullmatch(r"-(3(\.\d+)?(-\d+)?|[BuIEsOq]|X.+)", args[i]) or args[i:i + 1] == ["-X"]:
+        i += 2 if args[i] == "-X" else 1
+    rest = args[i:]
+    if rest[:1] in (["--version"], ["-V"]):
+        return ALLOW
+    if rest and rest[0].startswith("-c"):
+        code = rest[0][2:] or (rest[1] if len(rest) > 1 else "")
+        return _worst([_ask("python -c: код из строки"), _opaque(ctx, code), _unknown(ctx, rest[2:])])
+    return _unknown(ctx, rest)
+
+
+# ── проверки проекта ────────────────────────────────────────────────────────
+
+def _base(name):
+    return re.sub(r"\.exe$", "", re.split(r"[\\/]", str(name))[-1].casefold())
+
+
+def _outside(ctx, name):
+    return os.path.isabs(shell.native(name)) and (
+        not _inside(ctx, _full(name, ctx.cwd)[1]) or os.path.normcase(name) == os.path.normcase(sys.executable))
+
+
+def _normal(ctx, words, folder):
+    """Команда в одном виде для сравнения: `py -3 x.py` и `python x.py` — одно и то же, скрипт — полным путём."""
+    name, rest = words[0], list(words[1:])
+    script = lambda w: os.path.normcase(_full(w, folder)[1])
+    plain = "/" not in name and "\\" not in name
+    if PYTHON.fullmatch(_base(name)) and (plain or _outside(ctx, name)):
+        while rest and re.fullmatch(r"-(3(\.\d+)?(-\d+)?|[BuIEsOq]|Xutf8)", rest[0]) or rest[:2] == ["-X", "utf8"]:
+            del rest[:2 if rest[0] == "-X" else 1]
+        if rest and not rest[0].startswith("-"):
+            rest[0] = script(rest[0])
+        return ["python"] + rest
+    return [name if plain else script(name)] + rest
+
+
+def _runner(command):
+    """Начало команды проверки, задающее тот же запускатель, → (слова, только дословно)."""
+    if command[0] == "python":
+        if len(command) < 2 or command[1] == "-c":
+            return command, True
+        return command[:3 if command[1] == "-m" else 2], False
+    if command[0] in SINGLE or os.path.isabs(command[0]):
+        return command[:1], False
+    words = [i for i in range(1, len(command)) if not command[i].startswith(("-", "+"))]
+    if not words:
+        return command, len(command) == 1                  # голый `make`: `make install` — другая команда
+    last = words[0]
+    if command[last] in ("run", "exec") and len(words) > 1:
+        last = words[1]
+    return command[:last + 1], False
+
+
+def _matches_check(ctx, words):
+    if not _inside(ctx, ctx.cwd):
+        return False
+    mine = _normal(ctx, words, ctx.cwd)
+    for check in ctx.scene.checks:
+        for link in shell.split(check) or ():
+            theirs = list(link.words)
+            while theirs and ASSIGN.match(theirs[0]):
+                del theirs[0]
+            if not theirs:
+                continue
+            prefix, exact = _runner(_normal(ctx, theirs, ctx.root))
+            if (mine if exact else mine[:len(prefix)]) == prefix:
+                return True
+    return False
+
+
+def _run_check(ctx, args):
+    """Другие аргументы запускателя тестов: пути — внутри проекта, не ключи и не запретное."""
+    found = [_act(ctx)]
+    for word in args:
+        value = word
+        if word.startswith("-"):
+            value = word.split("=", 1)[1] if "=" in word else (word[2:] if re.search(r"[/\\]", word) else "")
+        elif ASSIGN.match(word):
+            if re.search(r"[\s$%]", word):
+                found.append(_ask("присваивание с командой в аргументе проверки"))
+            value = word.split("=", 1)[1]
+        if value:
+            found.append(_operand(ctx, word) if getattr(word, "mask", False) else _read(ctx, value))
+            why = _protected(ctx, *_full(value, ctx.cwd))
+            if why:
+                found.append(_deny(why))
+    return _worst(found)
+
+
+# ── ap.py ───────────────────────────────────────────────────────────────────
+
+def _is_tool(ctx, word):
+    """Инструмент Shopfloor: что угодно `.py` из папки прогона, `ap.py`/`controller.py` рядом с ядром или не найденный."""
+    real = _full(word, ctx.cwd)[1]
+    parts = _segments(real)
+    if not parts:
+        return False
+    if parts[-1].endswith((".py", ".pyw", ".pyc")) and set(brand.FOLDERS) & set(parts[:-1]):
+        return True
+    return parts[-1] in ("ap.py", "controller.py") and (
+        not os.path.isfile(real) or os.path.isfile(os.path.join(os.path.dirname(real), "run_core.py")))
+
+
+def _tool_call(ctx, words):
+    """→ (скрипт, аргументы), если это инструмент Shopfloor; для `-m` скрипт пустой."""
+    name, args = words[0], words[1:]
+    if not PYTHON.fullmatch(_base(name)):
+        return (name, args) if _is_tool(ctx, name) else None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg.startswith("-m"):
+            module, rest = (arg[2:], args[i + 1:]) if len(arg) > 2 else (args[i + 1] if i + 1 < len(args) else "",
+                                                                         args[i + 2:])
+            return ("", rest) if module in ("ap", "controller") else None
+        if arg == "-" or arg.startswith("-c"):
+            return None
+        if arg.startswith("-"):
+            i += 2 if arg in ("-X", "-W") else 1
+            continue
+        return (arg, args[i + 1:]) if _is_tool(ctx, arg) else None
+    return None
+
+
+def _said(scene, quote):
+    return isinstance(quote, str) and bool(quote.strip()) and quote in scene.words
+
+
+def _chose(scene, mode):
+    return bool(mode.strip()) and any(str(w).strip().casefold() in (mode.casefold(), "mode=" + mode.casefold())
+                                      for w in scene.words)
+
+
+def _listed(role, cmd, pos, opt):
+    if cmd not in AP_LISTS[role] or "check-update" in opt:
+        return False
+    if cmd == "stage":
+        return len(pos) > 1 and pos[1] in STAGES[role]
+    if cmd == "ticket":
+        verbs = [p for p in pos[1:] if not re.fullmatch(r"F?\d+", p)]
+        return len(verbs) == 1 and verbs[0] in TICKET_VERBS[role] and len(pos) > 2
+    if cmd == "set":
+        return all(p.partition("=")[0] in SET_KEYS for p in pos[1:])
+    if cmd == "opus":
+        return pos[1:] in (["propose"], ["status"])
+    return not (cmd == "plan-models" and "apply" in opt)
+
+
+def _ap(ctx, script, args, depth):
+    import ap                                             # разбор опций — тот же, что в самой команде
+    scene = ctx.scene
+    legit = bool(script) and os.path.normcase(_full(script, ctx.cwd)[1]) in {
+        os.path.normcase(os.path.realpath(p))
+        for p in [os.path.join(ctx.root, f, "ap.py") for f in brand.FOLDERS] + [str(TOOLS / "ap.py")]}
+    helping = "--help" in args or "-h" in args or args[:1] == ["help"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            pos, opt, multi = ap.parse_args([str(a) for a in args])
+    except SystemExit:
+        pos, opt, multi = None, {}, {}
+    if scene.role == "executor":
+        if legit and pos and pos[0] == "check-bypass" and not helping:
+            return ALLOW
+        return _deny("исполнителю из ap.py доступна только check-bypass")
+    if helping:
+        return ALLOW if legit else _ask("это не ap.py этого проекта")
+    if pos is None:
+        return _ask("ap.py не поймёт эту команду")
+    cmd = pos[0] if pos else ""
+    if "by-user" in opt and not all(_said(scene, q) for q in multi.get("by-user") or [""]):
+        return _deny("слова для --by-user должны дословно совпадать со словами человека")
+    modes = [p[5:] for p in pos[1:] if p.startswith("mode=")] if cmd == "set" else []
+    if any(m != "manual" and not _chose(scene, m) for m in modes):
+        return _deny("режим меняет только решение человека")
+    if cmd == "answered" and not any(str(w).strip() for w in scene.words):
+        return _deny("`answered` — только после ответа человека")
+    approve = cmd == "opus" and pos[1:2] == ["approve"]
+    if approve and "by-user" not in opt:
+        return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")
+    takes_words = (cmd == "finish" or approve or (cmd == "ticket" and "reset" in pos)
+                   or (cmd == "blocker" and pos[1:2] == ["confirm"])
+                   or (cmd == "agents" and pos[1:2] == ["install-user"]))
+    decided = (cmd == "answered" or ("by-user" in opt and takes_words)
+               or (bool(modes) and len(modes) == len(pos) - 1 and any(m != "manual" for m in modes)))
+    if scene.waiting and not decided and cmd not in AP_READ:
+        return _deny("сборка ждёт ответа пользователя: из ap.py проходят только status и await")
+    found = []
+    for key in AP_PATHS:
+        found += [_read(ctx, part.strip()) for value in multi.get(key, []) for part in value.split(",") if part.strip()]
+    found += [_write(ctx, value) for value in multi.get("output", [])]
+    if cmd == "set":
+        found += [_read(ctx, p.split("=", 1)[1]) for p in pos[1:]
+                  if p.startswith(("briefFile=", "memoryFile=")) and p.split("=", 1)[1]]
+    for command in multi.get("command", []):              # `--command` — это тоже команда
+        inner = _shell(ctx, command, depth + 1)
+        if inner.verdict == "deny":
+            return inner
+    for model in multi.get("model", []):
+        if "fable" in model.casefold() or (is_opus_model(model) and not scene.opus):
+            return _deny("Opus — только по подтверждению пользователя, Fable — никогда")
+    if not legit:
+        found.append(_ask("это не ap.py этого проекта"))
+    elif not decided and not _listed(scene.role, cmd, pos, opt):
+        found.append(_ask("этой команды ap.py нет в списке роли"))
+    if any(getattr(a, "mask", False) for a in args):
+        found.append(_ask("маска в команде ap.py"))
+    return _worst(found)
+
+
+# ── команда оболочки ────────────────────────────────────────────────────────
+
+def _command(ctx, words, piped, depth):
+    """Одна программа с аргументами."""
+    if depth > 3:
+        return _ask("слишком глубоко вложенная команда")
+    name, args = words[0], words[1:]
+    base = _base(name)
+    if base == "rtk":                                      # прокси экономии токенов: суть — в том, что за ним
+        flags = 0
+        while flags < len(args) and args[flags].startswith("-"):
+            flags += 1
+        rest = list(args[flags:])
+        found = [_ask("rtk запускает другую команду")] if flags or not rest or rest[0] in (
+            "proxy", "test", "err", "summary", "env") else []
+        if rest[:1] and rest[0] in ("proxy", "test", "err", "summary"):
+            del rest[0]
+        elif rest[:1] and rest[0] in ("read", "grep"):
+            rest[0] = {"read": "cat", "grep": "rg"}[rest[0]]
+        return _worst(found + ([_command(ctx, rest, piped, depth + 1)] if rest else []))
+    if base in WRAPPERS:
+        if base == "command" and args[:1] and args[0] in ("-v", "-V"):
+            return ALLOW
+        found = [_ask("команда запускает другую команду"), _unknown(ctx, args)]
+        # где кончаются ключи обёртки, не гадаем: проверяется каждый хвост
+        found += [_command(ctx, args[i:], piped, depth + 1) for i, a in enumerate(args[:12])
+                  if not a.startswith("-") and not ASSIGN.match(a)]
+        if base == "xargs" and any(_base(a) in READERS | set(SEARCHERS) for a in args):
+            found.append(_search(ctx, ["."]))
+        return _worst(found)
+    if base in SHELLS:
+        found = [_ask("оболочка внутри команды"), _unknown(ctx, args)]
+        if base == "eval":
+            found.append(_shell(ctx, " ".join(args), depth + 1))
+        else:
+            for i, arg in enumerate(args):
+                if re.fullmatch(r"-[a-z]*c|/[ck]|-Command", arg, re.I) and i + 1 < len(args):
+                    if base in ("cmd", "powershell", "pwsh"):
+                        found.append(_opaque(ctx, " ".join(args[i + 1:])))
+                    else:
+                        found.append(_shell(ctx, args[i + 1], depth + 1))
+                    break
+        return _worst(found)
+    if base in AGENTS:
+        if ctx.scene.role == "executor":
+            return _deny("исполнителю субагенты запрещены")
+        return _worst([_ask("запуск другой программы-агента"), _unknown(ctx, args)])
+    tool = _tool_call(ctx, words)
+    if tool:
+        return _ap(ctx, tool[0], tool[1], depth)
+    plain = "/" not in name and "\\" not in name
+    if base not in READERS | LISTERS | set(SEARCHERS) | set(CHANGERS) | {"git", "find", "sed", "cd"} \
+            and _matches_check(ctx, words):
+        return _run_check(ctx, args)
+    result = _known(ctx, base, args, piped)
+    if not plain and not (PYTHON.fullmatch(base) and _outside(ctx, name)):
+        result = _worst([_ask("программа названа путём, а не из PATH"), result, _unknown(ctx, [name])])
+    return result
+
+
+def _known(ctx, base, args, piped):
+    args = _long(args, LONG.get(base, ()))
+    if base in ("cd", "pushd"):
+        return _operand(ctx, args[-1], True) if args else _ask(OUTSIDE)
+    if base == "git":
+        return _git(ctx, args)
+    if base in SEARCHERS:
+        return _grep(ctx, base, args, piped)
+    if base == "find":
+        return _find(ctx, args)
+    if base == "sed":
+        return _sed(ctx, args)
+    if base in READERS:
+        return _reader(ctx, base, args)
+    if base in LISTERS:
+        return _reader(ctx, base, args, names=True)
+    if base in SILENT:
+        return ALLOW
+    if base == "date":
+        return _date(ctx, args)
+    if base in CHANGERS:
+        return _change(ctx, base, args)
+    if PYTHON.fullmatch(base):
+        return _python(ctx, args)
+    return _unknown(ctx, args)
+
+
+def _link(ctx, words, piped, depth):
+    found = []
+    while words and ASSIGN.match(words[0]):
+        if ASSIGN.match(words[0])[1] not in SAFE_ENV:
+            found.append(_ask("переменная окружения перед командой"))
+        words = words[1:]
+    return _worst(found + [_command(ctx, words, piped, depth) if words else _ask("присваивание")])
+
+
+def _shell(ctx, command, depth=0):
+    try:
+        links, substitutions = shell.scan(command)
+    except shell.Unclear:
+        return _opaque(ctx, command)
+    if not links or depth > 3:
+        return _ask("пустая или слишком вложенная команда")
+    found, here, fed = [], ctx, False
+    for i, link in enumerate(links):
+        piped = i > 0 and links[i - 1].op == "|"
+        for target in link.targets:
+            found.append(_ask("куда пишется вывод, заранее не видно") if target.mask or shell.SUB in target
+                         else ALLOW)
+            found.append(_write(here, target))
+        found.append(_link(here, list(link.words), piped, depth))
+        words = link.words
+        if words[0] in ("cd", "pushd") and len(words) > 1:
+            here = here._replace(cwd=_full(words[-1], here.cwd)[1])
+        fed = fed or (piped and len(words) == 1 and (_base(words[0]) in SHELLS
+                                                     or bool(PYTHON.fullmatch(_base(words[0])))))
+    if len(links) > 1:
+        found.append(_ask("составная команда без вопроса не проходит: давай по одной простой команде"))
+    if any(s.startswith("$(") for s in substitutions):
+        found.append(_ask("подстановка в команде"))
+    if fed:                                                # оболочка исполняет то, что ей передали по трубе
+        found.append(_opaque(ctx, command))
+    return _worst(found)
+
+
+# ── решение ─────────────────────────────────────────────────────────────────
+
+def _read_tool(ctx, tool, data):
+    if tool in ("Read", "NotebookRead"):
+        path = data.get("file_path") or data.get("notebook_path")
+        return _read(ctx, path) if isinstance(path, str) else _ask("не назван файл")
+    path = data.get("path") or "."
+    if tool == "LS":
+        return _read(ctx, path, True)
+    if tool == "Glob":
+        found = [_read(ctx, path, True)]
+        pattern = str(data.get("pattern") or "")
+        if os.path.isabs(shell.native(pattern)) or ".." in pattern:
+            prefix = re.split(r"[*?\[{]", pattern)[0] or "."
+            found.append(_read(ctx, os.path.join(_full(path, ctx.cwd)[0], shell.native(prefix)), True))
+        return _worst(found)
+    globs = re.findall(r"(?:\{[^{}]*\}|[^\s,{}])+", str(data.get("glob") or ""))
+    types = (str(data["type"]),) if data.get("type") else ()
+    return _search(ctx, [path], _Filter(globs=tuple(globs), types=types))
+
+
+def _decide(scene, tool, data):
+    if scene.role not in ROLES or not isinstance(data, dict):
+        return _ask("неизвестная роль или запрос")
+    root = os.path.realpath(scene.root)
+    ctx = _Ctx(scene, root, os.path.realpath(os.path.join(root, shell.native(scene.cwd))))
+    executor = scene.role == "executor"
+    if tool in SHELL_TOOLS:
+        command = data.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return _ask("пустая команда")
+        return _shell(ctx, command)
+    if tool == "PowerShell":                              # другой синтаксис: без вопроса не проходит
+        return _opaque(ctx, str(data.get("command") or ""))
+    if tool in READ_TOOLS:
+        return _read_tool(ctx, tool, data)
+    if tool in WRITE_TOOLS:
+        path = data.get("file_path") or data.get("notebook_path")
+        return _write(ctx, path) if isinstance(path, str) else _ask("не назван файл")
+    if tool in AGENT_TOOLS:
+        if executor:
+            return _deny("исполнителю субагенты запрещены")
+        model = data.get("model")
+        if model and not is_allowed_subagent_model(model, premium_ok=scene.opus):
+            return _deny("Opus — только по подтверждению пользователя, Fable — никогда")
+        return _act(ctx)
+    if tool == "Skill":
+        return _ask("исполнитель навыки не вызывает") if executor else _act(ctx)
+    if tool == "AskUserQuestion":
+        return _deny("спросить некого: верни NEEDS_CONTEXT") if executor else ALLOW
+    if tool in HARMLESS_TOOLS:
+        return ALLOW
+    return _ask("незнакомый инструмент")
+
+
+def decide(scene, tool, data):
+    """Одно решение на запрос агента: `Decision(allow|ask|deny, причина словами)`."""
+    try:
+        return _decide(scene, tool, data)
+    except Exception:                                      # сбой разбора не разрешение
+        return _ask("запрос не разобран")
+
+
+# ── второй слой: настройки сессии и правила проекта ─────────────────────────
+
+def session_settings(role, hook_command):
+    """Словарь для `--settings`: хук зовёт `decide`, `deny` и `ask` страхуют его сбой."""
+    if role not in ROLES:
+        raise ValueError("неизвестная роль")
+    keys = [".env", "*.pem", "*.key", *KEY_NAMES] + [".env." + x for x in (       # без `.env.*`: задел бы .env.example
+        "local", "development", "development.local", "production", "production.local", "staging", "test", "dev", "prod")]
+    homes = ["~/.ssh/**"] + ["~/%s/**" % f for f in brand.FOLDERS]
+    deny = ["%s(%s)" % (kind, p) for kind in ("Read", "Edit") for p in ["**/" + k for k in keys] + homes]
+    writes = ["**/.git/**", "**/.claude/**", "~/.claude/**", "~/.gitconfig", "~/.config/git/**"]
+    for folder in brand.FOLDERS:
+        writes += ["**/%s/state.js" % folder, "**/%s/*.py" % folder, "**/%s/**/*.py" % folder]
+    if role == "executor":
+        writes += ["**/%s/**" % f for f in brand.FOLDERS]
+        deny += ["Agent", "Task", "Workflow"]
+    deny += ["Edit(%s)" % p for p in writes]
+    ask = ["%s(*%s*)" % (tool, name) for tool in ("Bash", "PowerShell", "Monitor") for name in ("ap.py", "controller.py")]
+    ask += ["Bash(*git push*)", "Bash(*git commit*)"]
+    return {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command,
+                                                                 "timeout": 60}]}]},
+            "permissions": {"deny": deny, "ask": ask}}
+
+
+def project_rules(project):
+    """Что разрешает `.claude/settings.json` проекта; не читается или не JSON — ValueError."""
+    path = Path(project) / ".claude" / "settings.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return Rules((), False)
+    except (OSError, ValueError) as exc:
+        raise ValueError("%s не читается: %s" % (path.name, type(exc).__name__)) from exc
+    if not isinstance(data, dict):
+        raise ValueError("settings.json — не объект")
+    permissions = data.get("permissions")
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    return Rules(tuple(str(x) for x in allow) if isinstance(allow, list) else (), bool(data.get("disableAllHooks")))

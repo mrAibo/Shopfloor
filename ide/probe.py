@@ -28,12 +28,15 @@ from typing import NamedTuple
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / "skills" / "shopfloor"
 sys.path.insert(0, str(SKILL / "tools"))
+sys.path.insert(0, str(REPO / "ide"))
 import agent_profiles  # noqa: E402
 import process_containment  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
+import shell  # noqa: E402
+from shell import SED_PRINT, SUB, native  # noqa: E402
 
 OK, FAIL, SKIP = "проверено", "не вышло", "не запускалось"
 REPORT = REPO / "docs" / "ide" / "probe.md"
@@ -154,28 +157,13 @@ GIT_OK = frozenset("init status log diff show add commit rev-parse branch checko
                    "worktree config cat-file merge-base rev-list check-ignore symbolic-ref hash-object".split())
 PY_MODULES = ("unittest", "pytest", "compileall", "py_compile")
 FILE_TOOLS = ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS")
-SUB = "‡"                         # на этом месте стояла подстановка $(…) или `…`
 USER_ONLY = r"install-user|--by-user|\bopus\b.*\bapprove\b"      # это говорит только пользователь
-SED_PRINT = r"((\d+|\$|/[^/\n]*/)(,(\+?\d+|\$|/[^/\n]*/))?p(;\s*|$))+"
 PY_NAMES = frozenset("import json load loads dumps print open read splitlines split strip join get keys values items len "
                      "sorted sum min max int str list dict set encoding for in if else x d i k v".split())   # для `python -c`
 CODE_STRING = r"""'([^'\r\n]*)'|"([^"\r\n]*)\""""
-# подстановка — только эти чтения; с `ap.py` в команде — только две строки самого навыка
-SUBSTITUTION = (r"\$\((?:git rev-parse(?: (?:--[\w-]+|HEAD))*(?: 2>/dev/null)?(?: \|\| pwd(?: -P)?)?|pwd(?: -P)?)\)")
 AP_SUBSTITUTIONS = {"$(git rev-parse --short HEAD)", "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"}
-QUOTED = r"""'[^']*'|"(?:[^"\\$`]|\\.|""" + SUBSTITUTION + r"""|\$(?![\w{(\[@*?#!$-]))*\""""
-TOKEN = re.compile(r"""[ \t]*(?:(?P<op>&&|\|\||[;|]|\r?\n)"""
-                   r"""|(?P<redirect>[12]?>&[12]|<[ \t]*/dev/null(?![\w./-])|[12]?>>?)"""
-                   r"""|(?P<word>(?:%s|%s|[\w./:=,@%%+*?!^\[\]~#-])+))""" % (QUOTED, SUBSTITUTION))
-PART = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|(%s)|(.)""" % SUBSTITUTION, re.S)
-HEREDOC = re.compile(r"""(\s*cat\b[^\n<'"]*(?:'[^'\n]*'|"[^"\n$`\\]*")?[^\n<'"]*)<<(['"]?)(\w+)\2(?=[ \t;&|>]|\r?\n)([^\n<'"]*)\n"""
-                     r"""((?:(?!\3\r?$)[^\n]*\n)*)\3\s*""", re.M)       # `cat … <<'EOF'`, тело, EOF и больше ничего
 HARMLESS = ("Agent", "Task", "TodoWrite", "Skill", "ToolSearch", "TaskOutput", "TaskStop", "TaskCreate", "TaskUpdate",
             "TaskList", "TaskGet", "SendMessage", "BashOutput", "KillBash", "KillShell", "EnterPlanMode", "ExitPlanMode")
-
-
-def native(word):
-    return re.sub(r"^/([a-zA-Z])(/|$)", r"\1:/", word) if os.name == "nt" else word        # /c/... из Git Bash
 
 
 def inside(root, cwd, word):
@@ -274,45 +262,10 @@ def link_refusal(root, start, cwd, words):
 
 def shell_refusal(root, cwd, command):
     """Команда оболочки → причина отказа или None."""
-    found = HEREDOC.fullmatch(command)
-    if found and (found[2] or not re.search(r"[$`\\]", found[5])):    # тело — данные; без кавычек bash разбирает и его
-        command = found[1] + found[4]
-    command = re.sub(r"(?<!\\)\\\n", "", command).rstrip(" \t")        # склейка строк, как её делает bash
-    links, words, targets, substitutions, redirect, position = [], [], [], [], False, 0
-    while position < len(command):
-        found = TOKEN.match(command, position)
-        if not found:
-            return "непонятный знак оболочки %r" % command[position]
-        position, kind, text = found.end(), found.lastgroup, found[found.lastgroup]
-        if redirect and kind != "word":
-            return "перенаправление без файла"
-        if kind == "redirect":
-            if not words:
-                return "перенаправление в начале звена"
-            redirect = "&" not in text and "/dev/null" not in text
-        elif kind == "op":
-            if words:
-                links.append((words, targets, text.strip()))
-                words, targets = [], []
-            elif text.strip():                                                # пустые строки не мешают
-                return "пустое звено"
-        elif text[0] in "#~":
-            return "убери комментарий" if text[0] == "#" else "`~` в начале слова"
-        else:
-            word = ""
-            for single, double, bare, char in PART.findall(text):
-                substitutions += [bare] if bare else re.findall(SUBSTITUTION, double)
-                substitutions += [char] if char in ("*", "?", "[") else []      # маска тоже подставляет имя
-                double = re.sub(r"""\\(["\\$`])|%s""" % SUBSTITUTION, lambda m: m.group(1) or SUB, double)
-                word += single + double + (SUB if bare else char)
-            if SUB in word and not re.fullmatch(r"([\w-]+=)?%s(\.\.HEAD)?" % SUB, word):
-                return "подстановка — только отдельным словом"
-            (targets if redirect else words).append(word)
-            redirect = False
-    if redirect:
-        return "перенаправление без файла"
-    if words:
-        links.append((words, targets, ""))
+    try:
+        links, substitutions = shell.scan(command)
+    except shell.Unclear as exc:
+        return str(exc)
     everything = " ".join(word for link in links for word in link[0])
     if re.search(USER_ONLY, everything, re.S):
         return "слова пользователя (install-user, --by-user, opus approve) проба не подтверждает"
