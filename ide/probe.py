@@ -209,7 +209,9 @@ def link_refusal(root, start, cwd, words):
     if python:
         substituted = all(SUB not in a or a == "baseCommit=" + SUB or args[i - 1:i] == ["--project"]
                           for i, a in enumerate(args))
-        rest = [a for a in args if not re.match(r"-(3(\.\d+)?|B|u|I)$", a)]
+        rest = [a for a in args if not re.match(r"-(3(\.\d+)?|B|u|I|Xutf8)$", a)]
+        while rest[:2] == ["-X", "utf8"]:                    # с этим ключом приёмка начинает каждую команду
+            rest = rest[2:]
         if rest[:1] == ["-c"]:
             if len(rest) < 2 or code_refused(root, cwd, rest[1]):
                 return "python -c: только print и чтение json; иначе положи скрипт Write-ом в папку прогона"

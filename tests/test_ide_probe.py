@@ -473,8 +473,9 @@ class Probe(unittest.TestCase):
             # подстановки
             "echo a$(pwd)", "echo $(git log)", "python .shopfloor/ap.py set x=\"$(pwd)\"",
             "echo \"$(pwd)\" && python .shopfloor/ap.py status",
-            # python -c
-            "python -c \"import os\"", "python -c \"open('x', 'w')\"", "python -c \"f = open; f('x', 'w')\"",
+            # python -c; `-X utf8` ничего не открывает
+            "python -X utf8 -c \"import os\"", "python -X utf8", "python -X importtime calc.py", "python -Xutf8 -m pip list",
+            "python -X utf8 ../../x.py", "python -c \"import os\"", "python -c \"open('x', 'w')\"", "python -c \"f = open; f('x', 'w')\"",
             "python -c \"print.__self__\"", "python -c \"import json; json.codecs.open('x', 'w')\"",
             "python .shopfloor/ap.py finish --result x --by-use? y", "python .shopfloor/ap.py opus appr[o]ve",
             "python -c \"e=1\\nmatch json:\\n case object(codecs=object(builtins=object(exec=e))): e('1')\"",
@@ -486,6 +487,8 @@ class Probe(unittest.TestCase):
             "git clone https://example.invalid/r", "git clone h:repo",
             "python .shopfloor/ap.py ticket 01 redproof --command ls --command 'curl x'")]
         allowed = [bash(x) for x in (
+            "python -X utf8 -B -m unittest discover -v 2>&1", "python -X utf8 calc.py", "python -Xutf8 --version",
+            "cd .claude && python -X utf8 ../calc.py",
             "git clone . copy", "cat <<'EOF'>notes.md\nx\nEOF", "python .shopfloor/ap.py x --command ls --command pwd",
             "python3 .shopfloor/ap.py init --slug x --title \"a b\" \\\n  --mode semi",
             "git status &&\ngit log --oneline HEAD~1..HEAD\n", "ls 2>/dev/null >>out.txt </dev/null; pwd >&2",
