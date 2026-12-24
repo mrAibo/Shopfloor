@@ -108,7 +108,7 @@ Which section covers which requirement lives in the manifest's «Где» column
 
 **1. Your own pass.** Every manifest row: `open` → `in-spec` with its section in «Где», or → `deferred` with its «Вне рамок» line. **Zero `open`**, or the spec is incomplete — write the missing section.
 
-**2. The independent coverage check** — you cannot see what you did not write. After an approved routing decision (verified provider capabilities; restricted models forbidden), spawn a subagent (ordinary Claude Code run: `shopfloor-reviewer`, with `model` and `effort` in the call; `5-host-claude.md`) with **exactly the named files** — every `*-brief.md` in `dir`, oldest first, and `spec.md` — never the manifest, the conversation or a summary; and forbid looking further — the files sit in `.shopfloor/` beside the manifest:
+**2. The independent coverage check** — you cannot see what you did not write. **Ordinary Claude Code run only:** router answer `blocked` with exactly `No verified host capabilities` → launch the agent, passing that answer's `model` and `effort` in the call. Any other `blocked` reason = no spawn; strict runs, Codex, the Fable/Astra ban and Opus approval are unchanged. After an approved routing decision (verified provider capabilities; restricted models forbidden), spawn a subagent (ordinary Claude Code run: `shopfloor-reviewer`, with `model` and `effort` in the call; `5-host-claude.md`) with **exactly the named files** — every `*-brief.md` in `dir`, oldest first, and `spec.md` — never the manifest, the conversation or a summary; and forbid looking further — the files sit in `.shopfloor/` beside the manifest:
 
 > Открой только названные файлы и больше ничего — ни `manifest.md`,
 > ни остальное содержимое `.shopfloor/`. Твоя ценность в том, что ты

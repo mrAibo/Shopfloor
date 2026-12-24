@@ -13,7 +13,8 @@ NORMAL_PATH = (["SKILL.md"]
                                                "5-repair", "6-review", "8-final", "9-memory")]
                + ["prompts/executor.md", "prompts/review.md"])
 # Фактический размер после переноса (окончания строк LF) + 5 %; до переноса было 191 540 байт.
-NORMAL_PATH_LIMIT = 194500
+# 194500 → 196000: правило о `No verified host capabilities` дословно в пяти файлах (test_blocked_route_rule.py).
+NORMAL_PATH_LIMIT = 196000
 
 # Файл-получатель -> основной файл фазы, который обязан на него ссылаться.
 EXTRACTED = {"4-plan-strict.md": "4-plan.md", "4-plan-opus.md": "4-plan.md",

@@ -8,6 +8,7 @@ npx skills update shopfloor -g
 
 ## Unreleased
 
+- **Ordinary Claude Code run no longer stops before a subagent:** when `model_router.py` answers `blocked` only because of `No verified host capabilities`, the orchestrator launches the agent with the model and effort from that answer. Any other reason still stops; strict runs, Codex, the Fable/Astra ban and the user's approval for Opus are unchanged. The router code is the same; the skill texts contradicted each other, and one test build stopped before its branch review.
 - **Failed tickets:** a `failed` ticket comes back only by `ticket NN reset --by-user "<quote>"`; `start`, `retry`, `repair`, `review`, `done` and `land` now refuse it. Before, `retry` and `done` revived it without the user's words.
 - **`state.lock` during long checks:** `land`, `redproof`, `baseline`, the full check of `stage review` and `finish`, and `worktree NN verify` release the lock while tests run (`unlocked` in `ap.py`), so other commands and dashboard buttons keep working. After the check the state is read again and the conditions are checked again; `land` refuses when the ticket's files changed meanwhile.
 - **Test counts:** `land` understands jest, vitest, mocha, `node --test` and `go test -v`; `expected failures=N` of unittest is no longer counted as failures.
