@@ -18,7 +18,7 @@ Shopfloor builds a dictated idea from words to a working project **in one dialog
 
 **Invocation on existing code and recovery:** always inspect the
 current project directory and `.shopfloor/state.js` **before any `init`**.
-Only the older `.autopilot/` there → `phases/0-preflight.md`, first row.
+Only `.autopilot/` → `phases/0-preflight.md`.
 An already existing repository without Shopfloor state is a normal
 new run *on existing code* (preserve files, architecture and dirty Git
 changes). An unfinished `state.js` means **resume** the saved flight;

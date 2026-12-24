@@ -174,7 +174,7 @@ class Migrate(unittest.TestCase):
         self.assertEqual(len(ignore), len(set(ignore)))
         self.assertIn("AUTOPILOT_HOME", out)
         hint = next(x for x in out.splitlines() if "git add" in x).split("перенос: ", 1)[1]
-        self.assertIn(".autopilot", hint)
+        self.assertTrue(hint.startswith("git add -A -- .autopilot .shopfloor .gitignore "), hint)
         for part in hint.replace("git commit", "git -c user.email=t@t -c user.name=t commit").split(" && "):
             r = subprocess.run(shlex.split(part), cwd=root, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stderr)

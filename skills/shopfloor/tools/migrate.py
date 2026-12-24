@@ -20,9 +20,9 @@ import state_io
 OLD, NEW = state_io.FOLDERS[1], state_io.FOLDERS[0]
 MARK = "migrate.pending"
 ROLES = "(?:executor|reviewer|acceptance|explorer)"
-# Файлы проекта, где встречаются имена; PROGRESS.md — живая память, а не архив.
+# Файлы проекта, где встречаются имена; PROGRESS.md и profile.md — живая память, а не архив.
 TEXTS = ("AGENTS.md", "CLAUDE.md", "CONTEXT.md", "GLOSSARY.md", ".gitignore", ".claude/settings.json",
-         ".claude/settings.local.json", NEW + "/PROGRESS.md")
+         ".claude/settings.local.json", NEW + "/PROGRESS.md", NEW + "/profile.md")
 # Только наши имена: слово «autopilot» в тексте пользователя может значить другое.
 NAMES = [
     # срез истории в памяти проекта должен находить и старые, и новые коммиты: до общих замен
@@ -168,7 +168,7 @@ def commit_hint(root, paths):
     for path in paths:
         name = path.relative_to(root).as_posix()
         known = git("ls-files", "--", name).stdout.strip()
-        if name not in names and (known or (path.exists() and git("check-ignore", "-q", name).returncode)):
+        if name not in names and not name.startswith(NEW + "/") and (known or (path.exists() and git("check-ignore", "-q", name).returncode)):
             names.append(name)
     listed = " ".join('"%s"' % n if " " in n else n for n in names)
     return ('git add -A -- %s && git commit -m "chore: .autopilot -> .shopfloor" -- %s' % (listed, listed)) if names else None

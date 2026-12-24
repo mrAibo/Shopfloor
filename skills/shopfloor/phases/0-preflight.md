@@ -4,7 +4,7 @@ Configure the repo, pick the project memory, raise the instruments. Decide which
 
 | On disk | Case | What happens |
 |---|---|---|
-| `.autopilot/` (the old name), no `.shopfloor/` | **not migrated** | start nothing beside it: name `python3 "<skill-dir>/tools/ap.py" migrate --project .` and stop; unfinished run → `phases/0-resume.md` |
+| only `.autopilot/` | **old name** | no run: name `python3 "<skill-dir>/tools/ap.py" migrate --project .`, stop; unfinished → `phases/0-resume.md` |
 | `state.js` with `finishedAt: null`, `updatedAt` under five minutes old **and** the server in `.shopfloor/serve.pid` answering | **the run is going on in another window** | nothing — say so in one line and ask which window carries on |
 | `state.js` with `finishedAt: null` | **resume** | read `phases/0-resume.md` and follow it instead of this file |
 | `state.js` with `finishedAt` set | **new feature in a configured repo** | everything below; `init` archives the finished run's state into its own directory |
