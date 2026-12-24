@@ -97,9 +97,51 @@ files of the ticket and marks it `done`. It can take up to 30 minutes, so call i
 while the tests run. `zone`, `requirements`, `allow`, `include`, `by_user` and `placeholder` are the options of
 `ap.py ticket NN land`; lists are strings with commas. A run with isolated tickets is refused: it lands with `move_tree`.
 
-Codes: `refused` (a step stopped it, there is no commit; the message names the step and the failed tests) and `committed`
-(the commit exists but the ticket did not close: do not land again, fix the cause and call `move_ticket(..., "done")`).
+The check and the hooks of the commit run the code of the ticket, so landing is guarded (`docs/adr/0039`):
+
+- Their environment has no `ANTHROPIC_*`, `OPENAI_*`, `DEEPSEEK_*`, `*_API_KEY`, `*_TOKEN`, `*_SECRET` and no
+  `SHOPFLOOR_HOME`. A line of `interfaces.md`, «Переменные проверки: `NAME`, `NAME2`», gives named variables back.
+- The processes they leave behind are ended, also after a success.
+- The effective git settings, the hooks folder and the settings of nested repositories are compared right after the check
+  and again after the commit. A difference before the commit means no commit; after it the ticket stays open.
+- The commit must hold what was checked. A project hook that changes only the files of the ticket gets one more check.
+
+`verify=` is a condition of the caller, `verify() -> reason or None`, asked at both moments. `own_state=True` says that only
+the core writes `state.js` during the check: a change is put back and refused.
+
+A refusal is `RunError` with `code`, `step` and `commit` (the short SHA, only when the commit exists):
+
+| `code` | Meaning |
+|---|---|
+| `refused` | a step stopped it, there is no commit; the message names the step and the failed tests |
+| `committed` | the commit exists but the ticket did not close: do not land again |
+
+`step` is one of «режим», «таск», «зона», «вне зоны», «пересечения», «вид «…»», «проверка», «коммит», «сверка»,
+«состояние», «состав коммита». For «сверка» show the message to the user and run no git in the project until they decide.
 Unlike other refusals, `land_ticket` may already have written the time of the check and its red tail for the executor.
+
+After a `committed` refusal, or when the user accepts the difference, close the ticket by its commit:
+
+```python
+run_land.finish_landed(base, "03", commit)          # checks the mark of the ticket, runs the check, no new commit
+run_land.note_built(base, "03", text)               # a section of interfaces.md about a done ticket; a repeat replaces it
+```
+
+`finish_landed` takes `verify`, `own_state` and `timeout` like `land_ticket`. `note_built` drops from the text the lines the
+core reads (check commands, variables, headings, tables, section marks), cuts out secrets and keeps at most 6000 characters.
+
+The parts of the guard are in `land_guard.py`, for a program that runs the code of a ticket itself:
+
+```python
+env, removed = land_guard.check_env(base, state)            # clean_env(allowed) and allowed_names(text) are its halves
+guard = land_guard.Guard(base, state, own_state=False, verify=None)
+guard.take()                                                # before; OSError if git does not answer
+refusal = guard.refusal()                                   # after: (step, words) or None
+land_guard.snapshot(project), land_guard.changes(project, before)    # settings and hooks only, fingerprints, lines in words
+```
+
+`process_containment.run_contained(cmd, timeout=…, env=…, cwd=…, text=…, on_line=…, stop=…)` runs a program and ends its
+descendants; `stop` is a `threading.Event`, `on_line` gets the output as it comes, `Stopped` means that `stop` was set.
 
 ## The full check
 
@@ -109,8 +151,9 @@ A ticket with its own check command lands without the full one; the full one is 
 notes = run_land.check_run(base)                             # [] when nothing is due
 ```
 
-It runs the check command from `interfaces.md` without `state.lock`, up to 30 minutes. Red, no tests, a time-out or no
-command in `interfaces.md` is `RunError` `refused`, and the check stays due.
+It runs the check command from `interfaces.md` without `state.lock`, up to 30 minutes, with the guard of landing. Red, no
+tests, a time-out, a difference in git («сверка») or no command in `interfaces.md` is `RunError` `refused`, and the check
+stays due.
 
 ## Choosing the model and isolated tickets
 
@@ -159,4 +202,6 @@ so one process can serve several projects (`tests/test_run_core.py` keeps this).
 
 **Not here yet:** `plan-models` (routes for the whole plan), the approval of Opus, `chore`, review blockers. These go through
 `ap.py <command>`, whose output is text for the agent. The contract is `status`, `answer`, `RunError`, `move_stage`, `move_ticket`,
-`route_ticket`, `publish_plan`, `verify_plan`, `land_ticket`, `check_run`, `move_tree`, `start_run`, `finish_run` and `reopen_run`; the rest of the modules may change.
+`route_ticket`, `publish_plan`, `verify_plan`, `land_ticket`, `finish_landed`, `note_built`, `check_run`, `move_tree`, `start_run`,
+`finish_run`, `reopen_run`, `run_contained` and the `land_guard` calls above; the rest of the modules may change.
+Isolated tickets (`move_tree`) are not guarded yet.

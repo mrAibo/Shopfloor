@@ -35,11 +35,12 @@ ANSWER_MAX = 2000              # знаков ответа в serve.answer.json
 
 
 class RunError(Exception):
-    """Отказ словами; `code` — короткое имя причины для программы (есть у `answer` и блокировки)."""
+    """Отказ словами; `code` — короткое имя причины для программы (есть у `answer`, блокировки и посадки),
+    `step` — шаг посадки или проверки, на котором стоп, `commit` — коммит таска, если он уже есть."""
 
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, step=None, commit=None):
         super().__init__(message)
-        self.code = code
+        self.code, self.step, self.commit = code, step, commit
 
 
 def run_dir(base, name):

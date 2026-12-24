@@ -35,7 +35,7 @@ def project(root, status="open", **state):
 class Core(unittest.TestCase):
     def test_core_neither_prints_nor_exits_nor_knows_its_folder(self):
         for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set()), ("run_life.py", set()),
-                            ("run_land.py", set())):                         # все, кроме run_core, зовут git
+                            ("run_land.py", set()), ("land_guard.py", set())):  # все, кроме run_core, зовут git
             tree = ast.parse((TOOLS / name).read_text(encoding="utf-8"))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
             self.assertFalse(names & ({"print", "sys", "input", "__file__", "ap"} | extra), name)

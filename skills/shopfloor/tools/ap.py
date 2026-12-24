@@ -116,7 +116,7 @@ from run_moves import (  # noqa: E402
     TICKET_STATUSES, ACTIVE_EXECUTOR, accept_edit, stage_to, ticket_to,
     opus_approval, opus_profile, opus_sig_state, route_to, run_id)
 from run_land import (  # noqa: E402
-    commit_paths, covers, full_check_command, interfaces_text, last_line, porcelain, run_key, run_shell)
+    commit_paths, covers, full_check_command, interfaces_text, last_line, porcelain, run_key)
 from run_life import (  # noqa: E402
     skill_pin_path, _skill_key, drop_run_record, _version, BLIND_ROUNDS)
 RUN_LOG_WARNING = None
@@ -1427,7 +1427,7 @@ def cmd_ticket(state, pos, opt):
 def full_check_gate(state, who):
     """Полная проверка после целевых посадок (`run_land.full_check_to`); красная — печать и код 2."""
     try:
-        return run_land.full_check_to(A, state, who, lambda check: unlocked(state, lambda: run_shell(A, check, 1800)))
+        return run_land.full_check_to(A, state, who, lambda work: unlocked(state, work))
     except run_core.RunError as exc:
         if exc.code != "refused":
             raise
@@ -1453,8 +1453,8 @@ def generators(state):
 
 
 def cmd_chore(state, pos):
-    """`chore <имя>`: объявленный генератор → коммит только его файлов. Код 0 — закоммичено или нечего;
-    2 — отказ, коммита нет."""
+    """`chore <имя>`: объявленный генератор → коммит только его файлов, с защитой посадки (docs/adr/0039).
+    Код 0 — закоммичено или нечего; 2 — отказ (после коммита — в отказе его SHA)."""
     def refuse(*lines):
         print("\n".join("chore: " + x for x in lines))
         return 2
@@ -1471,11 +1471,15 @@ def cmd_chore(state, pos):
     if dirty:
         return refuse("%s: файлы генератора грязные до запуска (%s) — закоммить или отмени правки в этих файлах и запусти chore до правок, коммита нет"
                       % (name, ", ".join(dirty[:3])))
-    code, out = run_shell(A, command, 600)
+    guard = run_land.Guard(A, state)
+    code, out, bad = run_land.guarded(guard, A, command, 600)()
+    if bad:
+        return refuse("%s: коммита нет — %s" % (name, bad[1]), run_land.DIFF_HINT)
     if code is None:
         return refuse("%s: таймаут 600 с, коммита нет" % name)
     if code:
-        return refuse("%s: команда вернула код %d, коммита нет" % (name, code), last_line(out))
+        note = run_land.env_note(guard.removed)
+        return refuse("%s: команда вернула код %d, коммита нет" % (name, code), last_line(out), *([note] if note else []))
     after = porcelain(A)
     if after is None:
         return refuse("git не отвечает — коммита нет")
@@ -1488,10 +1492,23 @@ def cmd_chore(state, pos):
     if not changed:
         print("chore %s: нечего коммитить — объявленные файлы не изменились" % name)
         return 0
+    made, sha, failure = {}, None, None
     try:
-        sha = commit_paths(A, changed, "chore: " + name, ["Shopfloor-Run: " + run_key(state.get("dir"))])
+        sha = commit_paths(A, changed, "chore: " + name, ["Shopfloor-Run: " + run_key(state.get("dir"))], guard.env, made)
     except OSError as exc:
-        return refuse("%s: коммит не удался (%s)" % (name, exc))
+        failure = exc
+    bad = guard.refusal()                             # хуки проекта — тоже код, который мог написать агент
+    if bad:
+        return refuse("%s: %s — %s" % (name, "коммит %s сделан, но" % sha if sha else "коммита нет", bad[1]), run_land.DIFF_HINT)
+    if failure:
+        return refuse("%s: коммит не удался (%s)" % (name, failure))
+    if sha is not None:
+        try:
+            other = run_land.commit_drift(A, made)[1]
+        except OSError as exc:
+            other = ["git не отвечает (%s)" % exc]
+        if other:
+            return refuse("%s: коммит %s сделан, но в нём не то, что меняла команда" % (name, sha), *other)
     if sha is None:
         print("chore %s: нечего коммитить — объявленные файлы не изменились" % name)
         return 0
@@ -1517,7 +1534,11 @@ def cmd_proof(state, pos, opt):
     kind = kinds_of(state)
     if kind != ("bug" if act == "redproof" else "refactor"):
         die("%s работает только в сборке вида %s (сейчас %s)" % (act, "bug" if act == "redproof" else "refactor", kind))
-    code, out = unlocked(state, lambda: run_shell(A, command, 1800))
+    guard = run_land.Guard(A, state)
+    code, out, bad = unlocked(state, run_land.guarded(guard, A, command, 1800))
+    if bad:
+        die("%s: не записано — %s\n  %s" % (act, bad[1], run_land.DIFF_HINT))
+    note = "\n  " + run_land.env_note(guard.removed) if guard.removed else ""
     tk = next((x for x in state.get("tickets") or [] if x["id"] == ids[0]), None)
     if tk is None:
         die("таска %s больше нет — план изменился, пока шла проверка" % ids[0])
@@ -1526,10 +1547,10 @@ def cmd_proof(state, pos, opt):
     # shortcut: режем синтаксис, ImportError (нет функции/модуля), «команда не найдена», 126/127 и ноль тестов
     if act == "redproof" and code != 0 and (code in (126, 127, 9009) or re.search(
             r"(?m:^\s*(?:SyntaxError|IndentationError|ImportError|ModuleNotFoundError)\b)|(?m:^\s*(?:E\s+)?\w*Error: cannot import name)|command not found|is not recognized|Ran 0 tests|no tests ran|collected 0 items", out)):
-        die("redproof: тест не по-настоящему красный: %s" % last_line(out))
+        die("redproof: тест не по-настоящему красный: %s%s" % (last_line(out), note))
     if (act == "redproof") == (code == 0):
         die("redproof: тест не красный (код 0)" if act == "redproof" else
-            "baseline: тесты красные до правок (код %d): %s" % (code, last_line(out)))
+            "baseline: тесты красные до правок (код %d): %s%s" % (code, last_line(out), note))
     tk[act] = {"command": command.strip(), "exit": code, "at": now()}
     log(state, "ticket-" + act, id=ids[0], code=code)
     return "таск %s: %s записан (код %d)" % (ids[0], act, code)
@@ -1542,11 +1563,11 @@ def cmd_land(state, pos, opt):
         die('ticket NN land --message "…" [--zone a,b] [--requirements R01,R02]')
     try:
         done, notes = run_land.land_to(
-            A, state, pos[0], opt.get("message"), lambda check: unlocked(state, lambda: run_shell(A, check, 1800)),
+            A, state, pos[0], opt.get("message"), lambda work: unlocked(state, work),
             by_user=opt.get("by-user"), **{k: opt.get(k) for k in ("zone", "requirements", "allow", "include", "placeholder")})
     except run_core.RunError as exc:
         if exc.code == "committed":
-            die(str(exc), 2 if exc.__cause__.code == "attestation" else 1)
+            die(str(exc), 2 if getattr(exc.__cause__, "code", None) == "attestation" else 1)
         if exc.code != "refused":
             raise
         print(exc)

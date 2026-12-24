@@ -9,16 +9,28 @@ then kills its whole process group (killpg). Parent death containment is NOT
 claimed there. No silent Windows fallback.
 
 run_contained() is the one-call form for host-run commands: it starts the child
-in its own session / Job, and on timeout kills every descendant before raising.
+in its own session / Job and kills every descendant when it is done with it.
 """
+import contextlib
 import ctypes
 import os
+import queue
 import signal
 import subprocess
+import threading
+import time
 
 
 class ContainmentError(OSError):
     pass
+
+
+class Stopped(ContainmentError):
+    """`stop` взведён: программа и все потомки завершены."""
+
+
+POLL = 0.05                # сек.: как часто run_contained смотрит на программу, `stop` и новые строки
+DRAIN = 5                  # сек.: сколько дочитывать вывод, если его держит ушедший из группы потомок
 
 
 if os.name == "nt":
@@ -117,10 +129,16 @@ class OwnedJob:
     def terminate(self):
         if os.name != "nt":
             # Only a session leader of its own (not our) group is safe to killpg.
+            if self.pid is None or self.pid == os.getpgrp():
+                return
             try:
-                if self.pid is not None and os.getpgid(self.pid) == self.pid != os.getpgrp():
-                    os.killpg(self.pid, signal.SIGKILL)
+                if os.getpgid(self.pid) != self.pid:
+                    return
             except ProcessLookupError:
+                pass    # лидер уже убран, а группа жива, пока в ней кто-то есть: её номер никому другому не выдаётся
+            try:
+                os.killpg(self.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):      # macOS: в группе остались одни зомби
                 pass
         elif self.handle is not None:
             if not kernel.TerminateJobObject(self.handle, 23):
@@ -138,32 +156,82 @@ class OwnedJob:
         self.close()
 
 
-def run_contained(cmd, *, timeout, env=None, cwd=None):
+def _pump(stream, kept, lines):
+    for line in stream:
+        kept.append(line)
+        if lines is not None:
+            lines.put(line)
+
+
+def _feed(stream, text):
+    for step in (lambda: stream.write(text), stream.close):    # программа может выйти, не дочитав вход
+        with contextlib.suppress(OSError, ValueError):
+            step()
+
+
+def _drain(readers):
+    for thread, stream in readers:
+        thread.join(DRAIN)
+        if not thread.is_alive():                              # закрывать поток, который ещё читают, нельзя: зависнет
+            stream.close()
+
+
+def run_contained(cmd, *, timeout, env=None, cwd=None, text=None, on_line=None, stop=None):
     """subprocess.run for host commands that must not leave descendants behind.
 
-    Captures text output (utf-8, errors replaced). On timeout the whole process
-    group (POSIX) or Job Object (Windows) is killed, then TimeoutExpired is raised.
+    Captures text output (utf-8, errors replaced). `text` goes to stdin. `on_line` gets each stdout line (no newline)
+    while the program runs, in the caller's thread. `stop` is a threading.Event: set it and the tree is killed, then
+    Stopped is raised. Returns when the program itself ends, even if a descendant still holds its output. The whole
+    process group (POSIX) or Job Object (Windows) is killed every time: after success, on stop and on timeout
+    (then TimeoutExpired is raised).
     shortcut: on Windows the child is assigned to the Job right after start, so a
     grandchild spawned in that first instant escapes; upgrade by starting suspended.
+    shortcut: a Microsoft Store app (Store Python) started by cmd or sh leaves the Job and survives; no upgrade found,
+    run the check with a program that is not from the Store.
     """
+    if stop is not None and stop.is_set():
+        raise Stopped("остановлено до запуска")
+    deadline = None if timeout is None else time.monotonic() + timeout
+    lines = None if on_line is None else queue.SimpleQueue()
+    out, err = [], []
+
+    def flush():
+        while lines is not None and not lines.empty():
+            on_line(lines.get().rstrip("\n"))
+
     with OwnedJob() as job:
         proc = subprocess.Popen(
-            cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
+            cmd, cwd=cwd, env=env, stdin=None if text is None else subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
             start_new_session=(os.name != "nt"))
+        readers = [(threading.Thread(target=_pump, args=(stream, kept, queued), daemon=True), stream)
+                   for stream, kept, queued in ((proc.stdout, out, lines), (proc.stderr, err, None))]
         try:
             job.assign(proc)
-            out, err = proc.communicate(timeout=timeout)
+            for thread, _ in readers:
+                thread.start()
+            if text is not None:
+                threading.Thread(target=_feed, args=(proc.stdin, text), daemon=True).start()
+            while proc.poll() is None:
+                flush()
+                if stop is not None and stop.is_set():
+                    raise Stopped("остановлено")
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(POLL)
+            job.terminate()                                    # потомки не переживают и успех
+            _drain(readers)
+            flush()
         except BaseException as exc:
             try:
                 job.terminate()
             finally:  # a failed terminate must not leave the child running
                 proc.kill()
-            try:
-                out, err = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:      # a descendant escaped and holds the pipe
-                out = err = None
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(DRAIN)
+            _drain([r for r in readers if r[0].ident is not None])
             if isinstance(exc, subprocess.TimeoutExpired):
-                raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err) from None
+                raise subprocess.TimeoutExpired(cmd, timeout, output="".join(out), stderr="".join(err)) from None
             raise
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    return subprocess.CompletedProcess(cmd, proc.returncode, "".join(out), "".join(err))
