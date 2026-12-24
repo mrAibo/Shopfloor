@@ -3,7 +3,7 @@
 **Требования:** R03, R04, R05, R06, R07, R11, R30, R37, R38, R39, R40, R41, R54, R57, R58
 **Зависит от:** 01, 02
 **Зона:** `ide/claude_stream.py` · `ide/permits.py` · `ide/home.py` · `ide/executors/` · `ide/probe.py` · `tests/test_ide_permits.py` · `tests/test_ide_executors.py` · `tests/test_ide_probe.py` · `tests/ide_fakes.py`
-**Волна:** 2
+**Волна:** 3
 **Ревью:** да — деньги: запуск платных моделей
 **Модель:** сильная
 **Класс:** сложный

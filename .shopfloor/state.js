@@ -18,9 +18,9 @@ window.STATE =
   "memoryFile": "AGENTS.md",
   "memoryOwner": "shopfloor",
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
-  "baseCommit": null,
+  "baseCommit": "95fb8a6",
   "startedAt": "2026-12-24T22:35:26+01:00",
-  "updatedAt": "2026-12-24T22:40:29+01:00",
+  "updatedAt": "2026-12-24T22:47:51+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -67,10 +67,18 @@ window.STATE =
         {
           "startedAt": "2026-12-24T22:37:48+01:00",
           "finishedAt": "2026-12-24T22:39:20+01:00"
+        },
+        {
+          "startedAt": "2026-12-24T22:46:06+01:00",
+          "finishedAt": "2026-12-24T22:39:20+01:00"
+        },
+        {
+          "startedAt": "2026-12-24T22:47:40+01:00",
+          "finishedAt": "2026-12-24T22:39:20+01:00"
         }
       ],
       "startedAt": "2026-12-24T22:37:48+01:00",
-      "finishedAt": "2026-12-24T22:39:20+01:00"
+      "finishedAt": "2026-12-24T22:47:40+01:00"
     },
     {
       "id": "plan",
@@ -97,9 +105,9 @@ window.STATE =
     }
   ],
   "requirements": {
-    "total": 59,
+    "total": 61,
     "done": 0,
-    "inTicket": 59,
+    "inTicket": 61,
     "inSpec": 0,
     "placeholder": 0,
     "deferred": 0,
@@ -187,10 +195,13 @@ window.STATE =
         "R33",
         "R34",
         "R35",
-        "R36"
+        "R36",
+        "R60"
       ],
-      "blockedBy": [],
-      "wave": 1,
+      "blockedBy": [
+        "01"
+      ],
+      "wave": 2,
       "zone": [
         "ide/rights.py",
         "ide/shell.py",
@@ -203,10 +214,34 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "9d331a4b58e218f1baa24cb69d0890b1ffc912cb8374b66ad306d49801268649",
+      "fingerprint": "7848d5f51e05b11f9cd05202dec0fd3a1c8858c94a38b11b826b7c1ec7dade6a",
       "status": "pending",
       "retries": 0,
-      "repairs": 0
+      "repairs": 0,
+      "plannedRouting": {
+        "ticket": "02",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "effort": "xhigh",
+        "effortEnforced": null,
+        "profile": "critical",
+        "score": 65,
+        "factors": {
+          "algorithm": 20,
+          "coupling": 20,
+          "uncertainty": 0,
+          "context": 5,
+          "testing": 10,
+          "risk": 10
+        },
+        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=граница безопасности: разбор команд оболочки, обходы, два слоя правил",
+        "requiresReview": true,
+        "status": "blocked",
+        "fingerprint": "7848d5f51e05b11f9cd05202dec0fd3a1c8858c94a38b11b826b7c1ec7dade6a",
+        "hostExecutionVerified": false,
+        "error": "No verified host capabilities",
+        "applied": false
+      }
     },
     {
       "id": "03",
@@ -232,7 +267,7 @@ window.STATE =
         "01",
         "02"
       ],
-      "wave": 2,
+      "wave": 3,
       "zone": [
         "ide/claude_stream.py",
         "ide/permits.py",
@@ -248,7 +283,7 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "71cdf046ee6913c552ab1538ef997c50268dc2473a4a54ccf1677e27159fa08d",
+      "fingerprint": "a1104362173fef9759dd07862e4963cab391278d1d5be7df8ce75aba7380f539",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -271,7 +306,7 @@ window.STATE =
         "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=двусторонний поток с чужой программой, учёт платных запусков, ключи провайдеров",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "71cdf046ee6913c552ab1538ef997c50268dc2473a4a54ccf1677e27159fa08d",
+        "fingerprint": "a1104362173fef9759dd07862e4963cab391278d1d5be7df8ce75aba7380f539",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -279,10 +314,66 @@ window.STATE =
     },
     {
       "id": "04",
-      "title": "Цикл прогона и команда",
+      "title": "Журнал, снимки и отложенное",
       "requirements": [
         "R09",
         "R12",
+        "R15",
+        "R16",
+        "R25",
+        "R49",
+        "R52",
+        "R57"
+      ],
+      "blockedBy": [
+        "03"
+      ],
+      "wave": 4,
+      "zone": [
+        "ide/journal.py",
+        "ide/watch.py",
+        "ide/aside.py",
+        "ide/home.py",
+        "tests/test_ide_watch.py"
+      ],
+      "review": "да — сверка перед git и чистка дерева: ошибка пропускает подмену или теряет файлы пользователя",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "f2a51a591d78da9487f18e99fffabd9940fdfe65ff5e9e29f1833ec469a8d891",
+      "status": "pending",
+      "retries": 0,
+      "repairs": 0,
+      "plannedRouting": {
+        "ticket": "04",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "effort": "xhigh",
+        "effortEnforced": null,
+        "profile": "critical",
+        "score": 65,
+        "factors": {
+          "algorithm": 20,
+          "coupling": 20,
+          "uncertainty": 0,
+          "context": 5,
+          "testing": 10,
+          "risk": 10
+        },
+        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=сверка до первой команды git и удаление файлов только после проверенной копии, обе ошибки не видны сразу",
+        "requiresReview": true,
+        "status": "blocked",
+        "fingerprint": "f2a51a591d78da9487f18e99fffabd9940fdfe65ff5e9e29f1833ec469a8d891",
+        "hostExecutionVerified": false,
+        "error": "No verified host capabilities",
+        "applied": false
+      }
+    },
+    {
+      "id": "05",
+      "title": "Цикл прогона и команда",
+      "requirements": [
+        "R09",
         "R15",
         "R16",
         "R21",
@@ -300,19 +391,16 @@ window.STATE =
         "R53",
         "R55",
         "R56",
-        "R57",
         "R58",
-        "R59"
+        "R59",
+        "R61"
       ],
       "blockedBy": [
-        "03"
+        "04"
       ],
-      "wave": 3,
+      "wave": 5,
       "zone": [
         "ide/engine.py",
-        "ide/journal.py",
-        "ide/watch.py",
-        "ide/aside.py",
         "ide/console.py",
         "ide/run.py",
         "ide/home.py",
@@ -322,17 +410,40 @@ window.STATE =
         "AGENTS.md",
         ".github/workflows/",
         "tests/test_ide_engine.py",
-        "tests/test_ide_watch.py",
         "tests/ide_fakes.py"
       ],
       "review": "нет",
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "94d8a0090cd9b8f14419a32a2e934dbf8ff616da9e50958214e552ffb68c33b4",
+      "fingerprint": "0d9f8357909bcede9b096ff1ea210f6854880201db6774b22cd5d38fd50cdf87",
       "status": "pending",
       "retries": 0,
-      "repairs": 0
+      "repairs": 0,
+      "plannedRouting": {
+        "ticket": "05",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "effort": "xhigh",
+        "effortEnforced": null,
+        "profile": "critical",
+        "score": 65,
+        "factors": {
+          "algorithm": 20,
+          "coupling": 20,
+          "uncertainty": 0,
+          "context": 5,
+          "testing": 10,
+          "risk": 10
+        },
+        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=восстановление после сбоя на каждом шаге, сверка до git, без потери чужих правок",
+        "requiresReview": true,
+        "status": "blocked",
+        "fingerprint": "0d9f8357909bcede9b096ff1ea210f6854880201db6774b22cd5d38fd50cdf87",
+        "hostExecutionVerified": false,
+        "error": "No verified host capabilities",
+        "applied": false
+      }
     }
   ],
   "tests": null,
@@ -345,10 +456,14 @@ window.STATE =
   },
   "additions": [],
   "coverage": {
-    "found": 23,
-    "fixed": 23,
-    "deferred": 0,
-    "items": []
+    "found": 9,
+    "fixed": 6,
+    "deferred": 3,
+    "items": [
+      "Б-R17: выбор «оставить/отложить» при смене модели — волна 2, в «Вне рамок»",
+      "Б-R23: песочницы DSH и Codex — волна 2, в «Вне рамок»",
+      "Дополнение 5: порядок работы (G1, G2, tickets, check-plan, plan-models, коммит плана) — не свойство продукта, выполняется оркестратором"
+    ]
   },
   "concerns": [],
   "blockingFindings": [],
@@ -361,9 +476,20 @@ window.STATE =
     "2026-12-24T22:39:20+01:00",
     "2026-12-24T22:39:21+01:00",
     "2026-12-24T22:40:28+01:00",
-    "2026-12-24T22:40:29+01:00"
+    "2026-12-24T22:40:29+01:00",
+    "2026-12-24T22:40:30+01:00",
+    "2026-12-24T22:46:06+01:00",
+    "2026-12-24T22:46:45+01:00",
+    "2026-12-24T22:47:27+01:00",
+    "2026-12-24T22:47:28+01:00",
+    "2026-12-24T22:47:31+01:00",
+    "2026-12-24T22:47:40+01:00",
+    "2026-12-24T22:47:41+01:00",
+    "2026-12-24T22:47:42+01:00",
+    "2026-12-24T22:47:47+01:00",
+    "2026-12-24T22:47:51+01:00"
   ],
-  "rev": 13,
+  "rev": 30,
   "waiting": null,
   "waits": [],
   "log": [
@@ -478,6 +604,163 @@ window.STATE =
       "g": "G4",
       "ok": false,
       "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-24T22:46:06+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 59
+    },
+    {
+      "t": "2026-12-24T22:46:06+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-24T22:46:45+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 61
+    },
+    {
+      "t": "2026-12-24T22:46:45+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-24T22:47:27+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "found": 9,
+      "fixed": 6,
+      "deferred": 2
+    },
+    {
+      "t": "2026-12-24T22:47:27+01:00",
+      "k": "stage",
+      "id": "plan",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-24T22:47:28+01:00",
+      "k": "tickets",
+      "n": 5
+    },
+    {
+      "t": "2026-12-24T22:47:28+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-24T22:47:28+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-24T22:47:28+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-24T22:47:28+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-24T22:47:31+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 5,
+      "blocked": 5
+    },
+    {
+      "t": "2026-12-24T22:47:40+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 61
+    },
+    {
+      "t": "2026-12-24T22:47:40+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-24T22:47:40+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-24T22:47:41+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "found": 9,
+      "fixed": 6,
+      "deferred": 2
+    },
+    {
+      "t": "2026-12-24T22:47:41+01:00",
+      "k": "stage",
+      "id": "plan",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-24T22:47:41+01:00",
+      "k": "tickets",
+      "n": 5
+    },
+    {
+      "t": "2026-12-24T22:47:42+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-24T22:47:42+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 5,
+      "blocked": 5
+    },
+    {
+      "t": "2026-12-24T22:47:47+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": true,
+      "found": 9,
+      "fixed": 6,
+      "deferred": 3
+    },
+    {
+      "t": "2026-12-24T22:47:51+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": true,
+      "found": 9,
+      "fixed": 6,
+      "deferred": 3
     }
   ],
   "reqList": [
@@ -775,27 +1058,40 @@ window.STATE =
       "id": "R59",
       "text": "«Закончив, поставить «на проверке», назвать, что и как проверить пользователю, и остановиться»; «Платные модели агент не запускает»; «PR сливает только пользователь»",
       "status": "in-ticket"
+    },
+    {
+      "id": "R60",
+      "text": "«В правах: поиск по проекту (инструмент Grep, grep -r, rg, git grep, маски вроде cat ) не должен показывать содержимое .env и ключей. Добавь тест.»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R61",
+      "text": "«В 1а IDE отказывается работать с проектом, в котором лежит она сама. Добавь тест.»",
+      "status": "in-ticket"
     }
   ],
   "gates": {
     "G1": {
-      "ok": false,
-      "at": "2026-12-24T22:40:29+01:00",
-      "reason": "plan-changed"
+      "ok": true,
+      "at": "2026-12-24T22:47:40+01:00",
+      "open": 0,
+      "total": 61
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-24T22:40:29+01:00",
+      "at": "2026-12-24T22:47:42+01:00",
       "problems": 0
     },
     "G2": {
-      "ok": false,
-      "at": "2026-12-24T22:40:29+01:00",
-      "reason": "plan-changed"
+      "ok": true,
+      "at": "2026-12-24T22:47:51+01:00",
+      "found": 9,
+      "fixed": 6,
+      "deferred": 3
     },
     "G4": {
       "ok": false,
-      "at": "2026-12-24T22:40:29+01:00",
+      "at": "2026-12-24T22:47:28+01:00",
       "reason": "plan-changed"
     }
   },
@@ -1029,6 +1325,6 @@ window.STATE =
     }
   ],
   "logFailures": 0,
-  "planContractDigest": "984a2bc8e6d8a9c4c9aafd5663c35d60081e7fd4aab8b22a339bdf1630e35b96",
-  "planValidationDigest": "2c10ef520ea94b799b46249067ab1b5870338da80302c51ad2313d86740fa5af"
+  "planContractDigest": "c7ccc1e3303b3f68088923f82bec255971e379a6e5e785ce6ece7cce4c3bd700",
+  "planValidationDigest": "6e4b46d831ec8998d567443da8fb6b84adaf8731b783ee09c3c2c3dcb0b3e845"
 }

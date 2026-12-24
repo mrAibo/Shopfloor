@@ -59,7 +59,12 @@
 `executors/__init__.py` (T03): `REGISTRY`, `get(name)` или `ExecutorError`; `executors/base.py`: `Task`, `Outcome(ended, session, usage, reply, text)`, `parse_reply(text) -> Reply | None`; `executors/claude.py`: `probe()`, `command(task)`, `run(task, launch, ask, feed, stop)`, `usage(event)`, `outcome(events)`.
 
 `home.py` (T03): папка IDE для проекта — `brand.home()/ide/<отпечаток пути>`; `closed(project)` — список закрытых папок `closed.txt`.
-`journal.py`, `watch.py` (снимок §3), `aside.py` (отложенное), `engine.py` (цикл), `console.py`, `run.py` (команда) — T04. Человек — один объект с методами `say`, `ask(вопрос, варианты)`, `text(вопрос)`: консоль или подделка в тесте.
+Файлы ключей (T02, spec §4.12): `.env`, `.env.*` кроме `.env.example`, `*.pem`, `*.key`, `gate.key`, `id_rsa`, `id_ed25519`, всё в `~/.shopfloor`, `~/.ssh`.
+
+`journal.py` (T04): `Journal(home)` — файл `journal.jsonl` в папке IDE; `add(event, **fields)` дописывает строку JSON и сбрасывает на диск; `read() -> [dict]` (оборванная последняя строка пропускается); `unfinished() -> dict | None` — запуск с началом `start` без конца `end`.
+`watch.py` (T04, spec §3): `take(project, home) -> dict` — снимок: сверка git из ядра, `HEAD`, `.claude/`, `.shopfloor/`, папка IDE; копии файлов `.shopfloor/` кладутся в папку IDE; `compare(project, home, before) -> Changes(ask, fatal, commits)` — строки словами без значений секретов; до него git только `config --list` и `rev-parse`; `restore(project, home, before) -> [путь]` — вернуть `.shopfloor/`, появившееся сначала скопировать; `approval(lines) -> str` — отпечаток согласованных строк проверки (§3.6). Пока идёт исполнитель, IDE в свою папку не пишет: снимок берётся после записи о начале и списания запуска.
+`aside.py` (T04, spec §6.9): `changed(project) -> [(статус, путь)]`; `put_aside(project, home, ident) -> папка` (копия, сверка копии, только потом чистка дерева); `restore(project, home, ident) -> [путь]`; отказ словами — `AsideError`. Зовутся только после чистой сверки `watch`.
+`engine.py` (цикл), `console.py`, `run.py` (команда) — T05. Человек — один объект с методами `say`, `ask(вопрос, варианты)`, `text(вопрос)`: консоль или подделка в тесте.
 
 Швы тестов: путь к программе — функция поиска (поддельный `claude` на Python); человек — объект; папка IDE — `SHOPFLOOR_HOME`; часы — параметр. Больше ничего.
 
