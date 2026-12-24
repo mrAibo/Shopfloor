@@ -2,1117 +2,822 @@ window.STATE =
 {
   "schemaVersion": 1,
   "version": 2,
-  "slug": "ide-wave0-probe",
-  "dir": "2026-12-24-ide-wave0-probe",
-  "title": "IDE, волна 0: проба до кода",
+  "slug": "ide-wave1a-engine",
+  "dir": "2026-12-24-ide-wave1a-engine--wip",
+  "title": "IDE, волна 1а: двигатель",
   "mode": "semi",
   "depth": "normal",
   "kind": "task",
-  "tier": "T0",
+  "tier": "T2",
   "strictRouting": false,
   "gateSigned": false,
   "sequentialHost": false,
-  "spendLedger": [
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "orchestrator",
-      "origin": "claude-transcript",
-      "role": "orchestrator",
-      "ticket": null,
-      "agent": null,
-      "agent_type": null,
-      "model": "claude-opus-5-6",
-      "effort": null,
-      "turns": 36,
-      "input": 74,
-      "output": 47356,
-      "cache_read": 10133214,
-      "cache_write": 147544,
-      "tokens": 47430,
-      "hit": 99
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "reviewer",
-      "ticket": null,
-      "agent": "a0a555f5ea0dcaa41",
-      "agent_type": "autopilot-reviewer",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 2,
-      "input": 4,
-      "output": 4433,
-      "cache_read": 17794,
-      "cache_write": 37379,
-      "tokens": 4437,
-      "hit": 32
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "executor",
-      "ticket": "F1",
-      "agent": "a126e565c34b70ea5",
-      "agent_type": "autopilot-executor",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 30,
-      "input": 66,
-      "output": 113157,
-      "cache_read": 5112346,
-      "cache_write": 260545,
-      "tokens": 113223,
-      "hit": 95
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "reviewer",
-      "ticket": null,
-      "agent": "a1d41e22d7ba9ae05",
-      "agent_type": "autopilot-reviewer",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 31,
-      "input": 62,
-      "output": 48443,
-      "cache_read": 4723990,
-      "cache_write": 211196,
-      "tokens": 48505,
-      "hit": 96
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "reviewer",
-      "ticket": null,
-      "agent": "a49e543bcdb0f4cff",
-      "agent_type": "autopilot-reviewer",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 7,
-      "input": 14,
-      "output": 22451,
-      "cache_read": 477020,
-      "cache_write": 114325,
-      "tokens": 22465,
-      "hit": 81
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "executor",
-      "ticket": "01",
-      "agent": "a7031791b2199da93",
-      "agent_type": "autopilot-executor",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 28,
-      "input": 56,
-      "output": 99739,
-      "cache_read": 4643989,
-      "cache_write": 243293,
-      "tokens": 99795,
-      "hit": 95
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "reviewer",
-      "ticket": null,
-      "agent": "a8eb9d1859acb748a",
-      "agent_type": "autopilot-reviewer",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 14,
-      "input": 28,
-      "output": 28754,
-      "cache_read": 1186726,
-      "cache_write": 122473,
-      "tokens": 28782,
-      "hit": 91
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "run": "2026-12-24-ide-wave0-probe",
-      "source": "subagent",
-      "origin": "claude-subagents",
-      "role": "acceptance",
-      "ticket": null,
-      "agent": "aad2ef6c7132d028f",
-      "agent_type": "autopilot-acceptance",
-      "model": "claude-sonnet-5-6",
-      "effort": null,
-      "turns": 9,
-      "input": 18,
-      "output": 7966,
-      "cache_read": 396200,
-      "cache_write": 68939,
-      "tokens": 7984,
-      "hit": 85
-    }
-  ],
+  "spendLedger": [],
   "isolateTickets": false,
   "briefFile": "2026-12-24-brief.md",
   "memoryFile": "AGENTS.md",
   "memoryOwner": "shopfloor",
-  "skillDir": "C:/Users/crown/.agents/skills/shopfloor",
-  "baseCommit": "64b88b0",
-  "startedAt": "2026-12-24T17:22:47+01:00",
-  "updatedAt": "2026-12-24T18:37:02+01:00",
-  "finishedAt": "2026-12-24T18:37:02+01:00",
+  "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
+  "baseCommit": null,
+  "startedAt": "2026-12-24T22:35:26+01:00",
+  "updatedAt": "2026-12-24T22:40:29+01:00",
+  "finishedAt": null,
   "stages": [
     {
       "id": "preflight",
       "status": "done",
-      "startedAt": "2026-12-24T17:22:47+01:00",
+      "startedAt": "2026-12-24T22:35:26+01:00",
       "segments": [
         {
-          "startedAt": "2026-12-24T17:22:47+01:00",
-          "finishedAt": "2026-12-24T17:26:25+01:00"
+          "startedAt": "2026-12-24T22:35:26+01:00",
+          "finishedAt": "2026-12-24T22:35:28+01:00"
         }
       ],
-      "finishedAt": "2026-12-24T17:26:25+01:00"
+      "finishedAt": "2026-12-24T22:35:28+01:00"
     },
     {
       "id": "manifest",
       "status": "done",
       "segments": [
         {
-          "startedAt": "2026-12-24T17:26:25+01:00",
-          "finishedAt": "2026-12-24T17:26:25+01:00"
+          "startedAt": "2026-12-24T22:35:28+01:00",
+          "finishedAt": "2026-12-24T22:37:48+01:00"
         }
       ],
-      "startedAt": "2026-12-24T17:26:25+01:00",
-      "finishedAt": "2026-12-24T17:26:25+01:00"
+      "startedAt": "2026-12-24T22:35:28+01:00",
+      "finishedAt": "2026-12-24T22:37:48+01:00"
     },
     {
       "id": "briefing",
       "status": "skipped",
       "segments": [
         {
-          "startedAt": "2026-12-24T17:26:25+01:00",
-          "finishedAt": "2026-12-24T17:26:25+01:00"
+          "startedAt": "2026-12-24T22:37:47+01:00",
+          "finishedAt": "2026-12-24T22:37:47+01:00"
         }
       ],
-      "startedAt": "2026-12-24T17:26:25+01:00",
-      "finishedAt": "2026-12-24T17:26:25+01:00",
-      "note": "вопросов не потребовалось"
+      "startedAt": "2026-12-24T22:37:47+01:00",
+      "finishedAt": "2026-12-24T22:37:47+01:00",
+      "note": "вопросов не потребовалось: решения раздела 8 брифа приняты"
     },
     {
       "id": "spec",
       "status": "done",
       "segments": [
         {
-          "startedAt": "2026-12-24T17:26:25+01:00",
-          "finishedAt": "2026-12-24T17:27:19+01:00"
+          "startedAt": "2026-12-24T22:37:48+01:00",
+          "finishedAt": "2026-12-24T22:39:20+01:00"
         }
       ],
-      "startedAt": "2026-12-24T17:26:25+01:00",
-      "finishedAt": "2026-12-24T17:27:19+01:00"
+      "startedAt": "2026-12-24T22:37:48+01:00",
+      "finishedAt": "2026-12-24T22:39:20+01:00"
     },
     {
       "id": "plan",
-      "status": "done",
+      "status": "active",
       "segments": [
         {
-          "startedAt": "2026-12-24T17:27:19+01:00",
-          "finishedAt": "2026-12-24T17:27:33+01:00"
+          "startedAt": "2026-12-24T22:39:20+01:00",
+          "finishedAt": null
         }
       ],
-      "startedAt": "2026-12-24T17:27:19+01:00",
-      "finishedAt": "2026-12-24T17:27:33+01:00"
+      "startedAt": "2026-12-24T22:39:20+01:00"
     },
     {
       "id": "build",
-      "status": "done",
-      "segments": [
-        {
-          "startedAt": "2026-12-24T17:27:33+01:00",
-          "finishedAt": "2026-12-24T17:46:53+01:00"
-        }
-      ],
-      "startedAt": "2026-12-24T17:27:33+01:00",
-      "finishedAt": "2026-12-24T17:46:53+01:00"
+      "status": "pending"
     },
     {
       "id": "review",
-      "status": "done",
-      "segments": [
-        {
-          "startedAt": "2026-12-24T17:46:53+01:00",
-          "finishedAt": "2026-12-24T18:34:25+01:00"
-        }
-      ],
-      "startedAt": "2026-12-24T17:46:53+01:00",
-      "finishedAt": "2026-12-24T18:34:25+01:00"
+      "status": "pending"
     },
     {
       "id": "final",
-      "status": "done",
-      "segments": [
-        {
-          "startedAt": "2026-12-24T18:34:25+01:00",
-          "finishedAt": "2026-12-24T18:37:02+01:00"
-        }
-      ],
-      "startedAt": "2026-12-24T18:34:25+01:00",
-      "finishedAt": "2026-12-24T18:37:02+01:00"
+      "status": "pending"
     }
   ],
   "requirements": {
-    "total": 18,
-    "done": 17,
-    "inTicket": 0,
+    "total": 59,
+    "done": 0,
+    "inTicket": 59,
     "inSpec": 0,
-    "placeholder": 1,
+    "placeholder": 0,
     "deferred": 0,
     "dropped": 0
   },
   "tickets": [
     {
       "id": "01",
-      "title": "Проба допущений `ide/probe.py`",
+      "title": "Защита посадки в ядре",
       "requirements": [
         "R01",
         "R02",
-        "R03",
-        "R04",
-        "R05",
-        "R06",
-        "R07",
         "R08",
-        "R09",
         "R10",
-        "R11",
-        "R12",
         "R13",
         "R14",
-        "R15",
-        "R16",
         "R17",
-        "R18"
+        "R18",
+        "R19",
+        "R20",
+        "R22",
+        "R23",
+        "R24",
+        "R44"
       ],
       "blockedBy": [],
       "wave": 1,
       "zone": [
-        "ide/",
-        "tests/test_ide_probe.py",
-        "docs/ide/",
-        "docs/ide-brief.md",
-        ".github/workflows/"
+        "skills/shopfloor/tools/",
+        "skills/shopfloor/phases/",
+        "docs/shopfloor/",
+        "docs/adr/",
+        "tests/test_land_guard.py",
+        "tests/test_process_containment.py",
+        "tests/test_run_core.py",
+        "tests/test_land_failures.py",
+        "tests/test_land_targeted.py",
+        "tests/test_text_split.py",
+        "tests/test_ap.py"
       ],
-      "review": "нет",
-      "model": "обычная",
+      "review": "да — фундамент",
+      "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "6fea3c865089684eb49b2aa9be01f502c6e253f989c10013387aa0b15ca614e3",
-      "status": "done",
-      "startedAt": "2026-12-24T17:27:34+01:00",
-      "finishedAt": "2026-12-24T17:46:38+01:00",
+      "fingerprint": "aa4126b9cccdb59821203b5055aacd6a1d62e294e52a1c0f8fc64cfd46791f06",
+      "status": "pending",
       "retries": 0,
       "repairs": 0,
-      "tests": {
-        "passed": 1456,
-        "failed": 0
-      },
-      "commit": "015d5d3",
-      "placeholders": [
-        "R16"
-      ],
       "plannedRouting": {
         "ticket": "01",
         "provider": "anthropic",
         "model": "sonnet",
-        "effort": "high",
+        "effort": "xhigh",
         "effortEnforced": null,
-        "profile": "strong",
-        "score": 55,
+        "profile": "critical",
+        "score": 65,
         "factors": {
           "algorithm": 20,
           "coupling": 20,
           "uncertainty": 0,
           "context": 5,
           "testing": 10,
-          "risk": 0
+          "risk": 10
         },
-        "reason": "score=55; profile=strong; high-risk=False; class=сложный; risk=обычный; why=двусторонний поток с чужой программой, потоки чтения, завершение потомков, семь разных опытов",
+        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=код безопасности в посадке: порядок сверок, Job Object на Windows, состав коммита, старые тесты должны остаться зелёными",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "6fea3c865089684eb49b2aa9be01f502c6e253f989c10013387aa0b15ca614e3",
+        "fingerprint": "aa4126b9cccdb59821203b5055aacd6a1d62e294e52a1c0f8fc64cfd46791f06",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
-      },
-      "startHead": "64b88b0e3cc6cdcdd3ab213e29c1edafcd2d9b6d"
+      }
     },
     {
-      "id": "F1",
-      "title": "Проба выдерживает настоящие программы",
+      "id": "02",
+      "title": "Права агента",
       "requirements": [
-        "R02",
+        "R26",
+        "R27",
+        "R28",
+        "R29",
+        "R30",
+        "R31",
+        "R32",
+        "R33",
+        "R34",
+        "R35",
+        "R36"
+      ],
+      "blockedBy": [],
+      "wave": 1,
+      "zone": [
+        "ide/rights.py",
+        "ide/shell.py",
+        "ide/hook.py",
+        "ide/probe.py",
+        "tests/test_ide_rights.py",
+        "tests/test_ide_probe.py"
+      ],
+      "review": "да — права: решает, что модель делает без спроса",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "9d331a4b58e218f1baa24cb69d0890b1ffc912cb8374b66ad306d49801268649",
+      "status": "pending",
+      "retries": 0,
+      "repairs": 0
+    },
+    {
+      "id": "03",
+      "title": "Разрешения и исполнитель Claude",
+      "requirements": [
         "R03",
         "R04",
         "R05",
         "R06",
         "R07",
-        "R08",
-        "R10"
+        "R11",
+        "R30",
+        "R37",
+        "R38",
+        "R39",
+        "R40",
+        "R41",
+        "R54",
+        "R57",
+        "R58"
       ],
-      "blockedBy": [],
+      "blockedBy": [
+        "01",
+        "02"
+      ],
       "wave": 2,
       "zone": [
-        "ide/",
+        "ide/claude_stream.py",
+        "ide/permits.py",
+        "ide/home.py",
+        "ide/executors/",
+        "ide/probe.py",
+        "tests/test_ide_permits.py",
+        "tests/test_ide_executors.py",
         "tests/test_ide_probe.py",
-        "docs/ide/"
+        "tests/ide_fakes.py"
       ],
-      "review": "да — ремонт ветки",
+      "review": "да — деньги: запуск платных моделей",
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "04e3870fa050833abadca6e18976d19f607bd39676c9ed71a995112690290804",
-      "status": "done",
-      "startedAt": "2026-12-24T17:57:56+01:00",
-      "finishedAt": "2026-12-24T18:34:23+01:00",
+      "fingerprint": "71cdf046ee6913c552ab1538ef997c50268dc2473a4a54ccf1677e27159fa08d",
+      "status": "pending",
       "retries": 0,
-      "repairs": 2,
-      "repairFindings": [
-        "учёт фоновых задач: task_updated и task_type",
-        "B4 не закрыт: сложный синтаксис оболочки обходит проверку команд"
-      ],
-      "tests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "commit": "8b89159",
-      "placeholders": [],
-      "routing": {
+      "repairs": 0,
+      "plannedRouting": {
+        "ticket": "03",
         "provider": "anthropic",
         "model": "sonnet",
-        "effort": "high",
-        "reason": "ремонт находок ревью ветки"
-      },
-      "startHead": "19b710f7a84a0bba0f167a42e4a083f4d3b23dd2"
+        "effort": "xhigh",
+        "effortEnforced": null,
+        "profile": "critical",
+        "score": 65,
+        "factors": {
+          "algorithm": 20,
+          "coupling": 20,
+          "uncertainty": 0,
+          "context": 5,
+          "testing": 10,
+          "risk": 10
+        },
+        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=двусторонний поток с чужой программой, учёт платных запусков, ключи провайдеров",
+        "requiresReview": true,
+        "status": "blocked",
+        "fingerprint": "71cdf046ee6913c552ab1538ef997c50268dc2473a4a54ccf1677e27159fa08d",
+        "hostExecutionVerified": false,
+        "error": "No verified host capabilities",
+        "applied": false
+      }
+    },
+    {
+      "id": "04",
+      "title": "Цикл прогона и команда",
+      "requirements": [
+        "R09",
+        "R12",
+        "R15",
+        "R16",
+        "R21",
+        "R25",
+        "R42",
+        "R43",
+        "R45",
+        "R46",
+        "R47",
+        "R48",
+        "R49",
+        "R50",
+        "R51",
+        "R52",
+        "R53",
+        "R55",
+        "R56",
+        "R57",
+        "R58",
+        "R59"
+      ],
+      "blockedBy": [
+        "03"
+      ],
+      "wave": 3,
+      "zone": [
+        "ide/engine.py",
+        "ide/journal.py",
+        "ide/watch.py",
+        "ide/aside.py",
+        "ide/console.py",
+        "ide/run.py",
+        "ide/home.py",
+        "docs/ide/",
+        "docs/ide-brief.md",
+        "CHANGELOG.md",
+        "AGENTS.md",
+        ".github/workflows/",
+        "tests/test_ide_engine.py",
+        "tests/test_ide_watch.py",
+        "tests/ide_fakes.py"
+      ],
+      "review": "нет",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "94d8a0090cd9b8f14419a32a2e934dbf8ff616da9e50958214e552ffb68c33b4",
+      "status": "pending",
+      "retries": 0,
+      "repairs": 0
     }
   ],
-  "tests": {
-    "passed": 1468,
-    "failed": 0
-  },
+  "tests": null,
   "usageEvents": [],
   "budgetTokens": null,
   "debt": {
-    "placeholders": [
-      "R16: «на проверке» для волны 0 ставится после ide/probe.py --execute"
-    ],
+    "placeholders": [],
     "assumptions": [],
     "emptyEnv": []
   },
   "additions": [],
   "coverage": {
-    "found": 11,
-    "fixed": 11,
+    "found": 23,
+    "fixed": 23,
     "deferred": 0,
     "items": []
   },
   "concerns": [],
-  "blockingFindings": [
-    {
-      "id": "B01",
-      "text": "B1 ide/probe.py:769 — ведущий sleep 60 Claude Code отклоняет до запроса разрешения, пункт г ложно «не вышло»",
-      "ticket": null,
-      "openedAt": "2026-12-24T17:57:53+01:00",
-      "status": "resolved",
-      "openedCommit": "19b710f",
-      "confirmQuote": "ide/probe.py:769 — session.say(\"Выполни инструментом Bash команду sleep 60\"); в claude.exe есть отказ «standalone sleep»",
-      "secondPass": {
-        "verdict": "confirmed",
-        "quote": "ide/probe.py:769 — session.say(\"Выполни инструментом Bash команду sleep 60\"); в claude.exe есть отказ «standalone sleep»",
-        "at": "2026-12-24T17:58:09+01:00"
-      },
-      "resolvedAt": "2026-12-24T18:34:20+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    },
-    {
-      "id": "B02",
-      "text": "B2 ide/probe.py:74 — личный ~/.claude/CLAUDE.md попадает в сессии пробы из родительских папок",
-      "ticket": null,
-      "openedAt": "2026-12-24T17:57:53+01:00",
-      "status": "resolved",
-      "openedCommit": "19b710f",
-      "confirmQuote": "ide/probe.py:74 — в окружении нет CLAUDE_CODE_DISABLE_CLAUDE_MDS; переменная есть в claude.exe",
-      "secondPass": {
-        "verdict": "confirmed",
-        "quote": "ide/probe.py:74 — в окружении нет CLAUDE_CODE_DISABLE_CLAUDE_MDS; переменная есть в claude.exe",
-        "at": "2026-12-24T17:58:09+01:00"
-      },
-      "resolvedAt": "2026-12-24T18:34:20+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    },
-    {
-      "id": "B03",
-      "text": "B3 ide/probe.py:657 — на вопрос init о личных профилях проба сама отвечает согласием",
-      "ticket": null,
-      "openedAt": "2026-12-24T17:57:54+01:00",
-      "status": "resolved",
-      "openedCommit": "19b710f",
-      "confirmQuote": "skills/shopfloor/tools/ap.py:898 — if user_profiles_answer() is None; ide/probe.py файла user-profiles не создаёт",
-      "secondPass": {
-        "verdict": "confirmed",
-        "quote": "skills/shopfloor/tools/ap.py:898 — if user_profiles_answer() is None; ide/probe.py файла user-profiles не создаёт",
-        "at": "2026-12-24T17:58:09+01:00"
-      },
-      "resolvedAt": "2026-12-24T18:34:21+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    },
-    {
-      "id": "B04",
-      "text": "B4 ide/probe.py:217 — голый cd, git config --global и фигурные скобки выпускают команды за временную папку",
-      "ticket": null,
-      "openedAt": "2026-12-24T17:57:54+01:00",
-      "status": "resolved",
-      "openedCommit": "19b710f",
-      "confirmQuote": "ide/probe.py:217 — shell_refusal пропускает голый cd перед rm: проверено вызовом",
-      "secondPass": {
-        "verdict": "confirmed",
-        "quote": "ide/probe.py:217 — shell_refusal пропускает голый cd перед rm: проверено вызовом",
-        "at": "2026-12-24T17:58:15+01:00"
-      },
-      "resolvedAt": "2026-12-24T18:34:21+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    },
-    {
-      "id": "B05",
-      "text": "учёт фоновых задач: task_updated и task_type",
-      "ticket": "F1",
-      "openedAt": "2026-12-24T18:10:59+01:00",
-      "status": "resolved",
-      "openedCommit": "7c18c8d",
-      "resolvedAt": "2026-12-24T18:34:22+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    },
-    {
-      "id": "B06",
-      "text": "B4 не закрыт: сложный синтаксис оболочки обходит проверку команд",
-      "ticket": "F1",
-      "openedAt": "2026-12-24T18:17:13+01:00",
-      "status": "resolved",
-      "openedCommit": "77e3853",
-      "resolvedAt": "2026-12-24T18:34:22+01:00",
-      "resolutionCommit": "8b89159",
-      "resolutionTests": {
-        "passed": 1468,
-        "failed": 0
-      },
-      "review": "независимые повторные ревью: закрыто, 1468 тестов зелёные"
-    }
-  ],
-  "blind": {
-    "checked": 17,
-    "matched": 17,
-    "mismatches": []
-  },
+  "blockingFindings": [],
+  "blind": null,
   "beats": [
-    "2026-12-24T17:22:47+01:00",
-    "2026-12-24T17:26:24+01:00",
-    "2026-12-24T17:26:25+01:00",
-    "2026-12-24T17:27:18+01:00",
-    "2026-12-24T17:27:19+01:00",
-    "2026-12-24T17:27:20+01:00",
-    "2026-12-24T17:27:21+01:00",
-    "2026-12-24T17:27:33+01:00",
-    "2026-12-24T17:27:34+01:00",
-    "2026-12-24T17:44:47+01:00",
-    "2026-12-24T17:46:38+01:00",
-    "2026-12-24T17:46:53+01:00",
-    "2026-12-24T17:57:53+01:00",
-    "2026-12-24T17:57:54+01:00",
-    "2026-12-24T17:57:55+01:00",
-    "2026-12-24T17:57:56+01:00",
-    "2026-12-24T17:58:09+01:00",
-    "2026-12-24T17:58:15+01:00",
-    "2026-12-24T18:08:40+01:00",
-    "2026-12-24T18:10:52+01:00",
-    "2026-12-24T18:10:53+01:00",
-    "2026-12-24T18:10:59+01:00",
-    "2026-12-24T18:17:13+01:00",
-    "2026-12-24T18:34:20+01:00",
-    "2026-12-24T18:34:21+01:00",
-    "2026-12-24T18:34:22+01:00",
-    "2026-12-24T18:34:23+01:00",
-    "2026-12-24T18:34:24+01:00",
-    "2026-12-24T18:34:25+01:00",
-    "2026-12-24T18:34:26+01:00",
-    "2026-12-24T18:37:01+01:00",
-    "2026-12-24T18:37:02+01:00"
+    "2026-12-24T22:35:26+01:00",
+    "2026-12-24T22:35:28+01:00",
+    "2026-12-24T22:37:47+01:00",
+    "2026-12-24T22:37:48+01:00",
+    "2026-12-24T22:39:20+01:00",
+    "2026-12-24T22:39:21+01:00",
+    "2026-12-24T22:40:28+01:00",
+    "2026-12-24T22:40:29+01:00"
   ],
-  "rev": 48,
+  "rev": 13,
   "waiting": null,
   "waits": [],
   "log": [
     {
-      "t": "2026-12-24T17:22:47+01:00",
+      "t": "2026-12-24T22:35:26+01:00",
       "k": "init"
     },
     {
-      "t": "2026-12-24T17:26:25+01:00",
+      "t": "2026-12-24T22:35:28+01:00",
       "k": "stage",
       "id": "manifest",
       "act": "start"
     },
     {
-      "t": "2026-12-24T17:26:25+01:00",
+      "t": "2026-12-24T22:37:47+01:00",
+      "k": "tier",
+      "v": "T2"
+    },
+    {
+      "t": "2026-12-24T22:37:47+01:00",
       "k": "stage",
       "id": "briefing",
       "act": "skip",
-      "note": "вопросов не потребовалось"
+      "note": "вопросов не потребовалось: решения раздела 8 брифа приняты"
     },
     {
-      "t": "2026-12-24T17:26:25+01:00",
+      "t": "2026-12-24T22:37:48+01:00",
       "k": "gate",
       "g": "G1",
-      "ok": true,
-      "open": 0,
-      "total": 18
+      "ok": false,
+      "open": 59,
+      "total": 59
     },
     {
-      "t": "2026-12-24T17:26:25+01:00",
+      "t": "2026-12-24T22:37:48+01:00",
       "k": "stage",
       "id": "spec",
       "act": "start"
     },
     {
-      "t": "2026-12-24T17:27:18+01:00",
-      "k": "gate",
-      "g": "G2",
-      "ok": true,
-      "found": 11,
-      "fixed": 11,
-      "deferred": 0
-    },
-    {
-      "t": "2026-12-24T17:27:19+01:00",
+      "t": "2026-12-24T22:39:20+01:00",
       "k": "stage",
       "id": "plan",
       "act": "start"
     },
     {
-      "t": "2026-12-24T17:27:19+01:00",
-      "k": "tier",
-      "v": "T0"
+      "t": "2026-12-24T22:39:20+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 59
     },
     {
-      "t": "2026-12-24T17:27:19+01:00",
+      "t": "2026-12-24T22:39:20+01:00",
       "k": "tickets",
-      "n": 1
+      "n": 4
     },
     {
-      "t": "2026-12-24T17:27:20+01:00",
+      "t": "2026-12-24T22:39:20+01:00",
       "k": "gate",
       "g": "G3",
       "ok": true,
       "problems": 0
     },
     {
-      "t": "2026-12-24T17:27:20+01:00",
+      "t": "2026-12-24T22:39:21+01:00",
       "k": "plan-models",
       "provider": "anthropic",
       "applied": false,
-      "tickets": 1,
-      "blocked": 1
+      "tickets": 4,
+      "blocked": 4
     },
     {
-      "t": "2026-12-24T17:27:33+01:00",
-      "k": "stage",
-      "id": "build",
-      "act": "start"
+      "t": "2026-12-24T22:40:28+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": true,
+      "found": 23,
+      "fixed": 23,
+      "deferred": 0
     },
     {
-      "t": "2026-12-24T17:27:34+01:00",
-      "k": "ticket",
-      "ids": [
-        "01"
-      ],
-      "act": "start"
-    },
-    {
-      "t": "2026-12-24T17:46:38+01:00",
-      "k": "ticket",
-      "ids": [
-        "01"
-      ],
-      "act": "done",
-      "tests": {
-        "passed": 1456,
-        "failed": 0
-      }
-    },
-    {
-      "t": "2026-12-24T17:46:53+01:00",
-      "k": "stage",
-      "id": "review",
-      "act": "start"
-    },
-    {
-      "t": "2026-12-24T17:57:53+01:00",
-      "k": "blocker",
-      "id": "B01",
-      "act": "open"
-    },
-    {
-      "t": "2026-12-24T17:57:53+01:00",
-      "k": "blocker",
-      "id": "B02",
-      "act": "open"
-    },
-    {
-      "t": "2026-12-24T17:57:54+01:00",
-      "k": "blocker",
-      "id": "B03",
-      "act": "open"
-    },
-    {
-      "t": "2026-12-24T17:57:54+01:00",
-      "k": "blocker",
-      "id": "B04",
-      "act": "open"
-    },
-    {
-      "t": "2026-12-24T17:57:55+01:00",
+      "t": "2026-12-24T22:40:29+01:00",
       "k": "tickets",
-      "n": 2
+      "n": 4
     },
     {
-      "t": "2026-12-24T17:57:56+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "route"
+      "t": "2026-12-24T22:40:29+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
     },
     {
-      "t": "2026-12-24T17:57:56+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "start"
+      "t": "2026-12-24T22:40:29+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": false,
+      "reason": "plan-changed"
     },
     {
-      "t": "2026-12-24T17:58:09+01:00",
-      "k": "blocker",
-      "id": "B01",
-      "act": "confirmed",
-      "verdict": "confirmed"
+      "t": "2026-12-24T22:40:29+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "reason": "plan-changed"
     },
     {
-      "t": "2026-12-24T17:58:09+01:00",
-      "k": "blocker",
-      "id": "B02",
-      "act": "confirmed",
-      "verdict": "confirmed"
-    },
-    {
-      "t": "2026-12-24T17:58:09+01:00",
-      "k": "blocker",
-      "id": "B03",
-      "act": "confirmed",
-      "verdict": "confirmed"
-    },
-    {
-      "t": "2026-12-24T17:58:15+01:00",
-      "k": "blocker",
-      "id": "B04",
-      "act": "confirmed",
-      "verdict": "confirmed"
-    },
-    {
-      "t": "2026-12-24T18:10:52+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "done",
-      "tests": {
-        "passed": 1459,
-        "failed": 0
-      }
-    },
-    {
-      "t": "2026-12-24T18:10:53+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "review"
-    },
-    {
-      "t": "2026-12-24T18:10:59+01:00",
-      "k": "blocker",
-      "id": "B05",
-      "act": "open",
-      "ticket": "F1"
-    },
-    {
-      "t": "2026-12-24T18:10:59+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "repair",
-      "note": "учёт фоновых задач: task_updated и task_type"
-    },
-    {
-      "t": "2026-12-24T18:17:13+01:00",
-      "k": "blocker",
-      "id": "B06",
-      "act": "open",
-      "ticket": "F1"
-    },
-    {
-      "t": "2026-12-24T18:17:13+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "repair",
-      "note": "B4 не закрыт: сложный синтаксис оболочки обходит проверку команд"
-    },
-    {
-      "t": "2026-12-24T18:34:20+01:00",
-      "k": "blocker",
-      "id": "B01",
-      "act": "resolve"
-    },
-    {
-      "t": "2026-12-24T18:34:20+01:00",
-      "k": "blocker",
-      "id": "B02",
-      "act": "resolve"
-    },
-    {
-      "t": "2026-12-24T18:34:21+01:00",
-      "k": "blocker",
-      "id": "B03",
-      "act": "resolve"
-    },
-    {
-      "t": "2026-12-24T18:34:21+01:00",
-      "k": "blocker",
-      "id": "B04",
-      "act": "resolve"
-    },
-    {
-      "t": "2026-12-24T18:34:22+01:00",
-      "k": "blocker",
-      "id": "B05",
-      "act": "resolve",
-      "ticket": "F1"
-    },
-    {
-      "t": "2026-12-24T18:34:22+01:00",
-      "k": "blocker",
-      "id": "B06",
-      "act": "resolve",
-      "ticket": "F1"
-    },
-    {
-      "t": "2026-12-24T18:34:23+01:00",
-      "k": "ticket",
-      "ids": [
-        "F1"
-      ],
-      "act": "done",
-      "tests": {
-        "passed": 1468,
-        "failed": 0
-      }
-    },
-    {
-      "t": "2026-12-24T18:34:24+01:00",
-      "k": "add",
-      "key": "report",
-      "n": 3
-    },
-    {
-      "t": "2026-12-24T18:34:25+01:00",
-      "k": "plan-fact",
-      "done": 12,
-      "total": 12
-    },
-    {
-      "t": "2026-12-24T18:34:25+01:00",
-      "k": "stage",
-      "id": "final",
-      "act": "start"
-    },
-    {
-      "t": "2026-12-24T18:34:26+01:00",
-      "k": "tests",
-      "passed": 1468,
-      "failed": 0
-    },
-    {
-      "t": "2026-12-24T18:37:01+01:00",
+      "t": "2026-12-24T22:40:29+01:00",
       "k": "gate",
       "g": "G4",
-      "ok": true,
-      "checked": 17,
-      "matched": 17
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "k": "add",
-      "key": "debt.placeholders",
-      "n": 1
-    },
-    {
-      "t": "2026-12-24T18:37:02+01:00",
-      "k": "finish",
-      "result": "Проба допущений IDE готова (ide/probe.py); платный запуск за пользователем",
-      "problems": 0
+      "ok": false,
+      "reason": "plan-changed"
     }
   ],
   "reqList": [
     {
       "id": "R01",
-      "text": "«Скрипт ide/probe.py на одноразовом репозитории в системной временной папке»",
-      "status": "done"
+      "text": "«Сначала влей main в ide… в CHANGELOG оставь все записи, число тестов пересчитай через test_count.py --write»",
+      "status": "in-ticket"
     },
     {
       "id": "R02",
-      "text": "«а) dsh headless правит файл, завершается с кодом 0 и отдаёт расход»",
-      "status": "done"
+      "text": "(Б-R07) «Первым таском идёт ADR: почему IDE допускает запуск, который spend_guard запрещает в строгом режиме»",
+      "status": "in-ticket"
     },
     {
       "id": "R03",
-      "text": "«б) claude -p с навыком в режиме manual доходит до утверждённого плана и останавливается до первого таска; вопросы закрываются ответом программы»",
-      "status": "done"
+      "text": "(Б-R07) «Без разрешения пользователя IDE не запускает ни одной модели. Разрешений два: на планирование, до плана, и на сборку… В каждом число запусков, время, предел токенов и срок»",
+      "status": "in-ticket"
     },
     {
       "id": "R04",
-      "text": "«в) codex exec --json правит файл и отдаёт расход»",
-      "status": "done"
+      "text": "(Б-R07) «Предел токенов проверяется между запусками. Один запуск может его превысить… Экран говорит это словами»; «Субагентов внутри одной сессии число запусков не видит. Экран говорит это»",
+      "status": "in-ticket"
     },
     {
       "id": "R05",
-      "text": "«г) опыт из раздела 2 повторяется на Windows 11»",
-      "status": "done"
+      "text": "(Б-R07) «--max-budget-usd — мягкий предел… IDE передаёт предел с запасом, ниже разрешённой суммы, а экран не называет его потолком»",
+      "status": "in-ticket"
     },
     {
       "id": "R06",
-      "text": "«д) новая сессия принимает собранную, но не проверенную сборку и доводит её до ревью и приёмки»",
-      "status": "done"
+      "text": "(Б-R07) «Нет данных о токенах — показывается «нет данных», действуют число запусков и время»",
+      "status": "in-ticket"
     },
     {
       "id": "R07",
-      "text": "«е) claude -p без личных настроек пользователя видит навык из копии IDE (список навыков есть в событии init), а правило ask перебивает разрешение, записанное в самом навыке»",
-      "status": "done"
+      "text": "(Б-R07) «чужое, истёкшее и исчерпанное разрешения отклоняются; разрешение на план не запускает таски; изменить лимит может только действие пользователя»",
+      "status": "in-ticket"
     },
     {
       "id": "R08",
-      "text": "«ж) claude --max-budget-usd учитывает расход субагентов»",
-      "status": "done"
+      "text": "(Б-R05) «из окружения проверки убираются ANTHROPIC_, OPENAI_, DEEPSEEK_, SHOPFLOOR_HOME и имена на _API_KEY, _TOKEN, _SECRET. Нужное проекту имя разрешается строкой в interfaces.md»",
+      "status": "in-ticket"
     },
     {
       "id": "R09",
-      "text": "«Там же замер на Windows 11: время run_core.status»",
-      "status": "done"
+      "text": "(Б-R05) «IDE показывает имена и команды проверки перед сборкой, и действуют они только после согласия пользователя. Согласие относится к этим строкам, а не ко всему файлу»",
+      "status": "in-ticket"
     },
     {
       "id": "R10",
-      "text": "«Платные запуски начинает только пользователь, командой ide/probe.py --execute»",
-      "status": "done"
+      "text": "(Б-R05) «Правка действует и в навыке: красная проверка называет имена убранных переменных»",
+      "status": "in-ticket"
     },
     {
       "id": "R11",
-      "text": "«Перед ними скрипт печатает, что и сколько раз будет запущено»",
-      "status": "done"
+      "text": "(Б-R05) «Каждый исполнитель получает ключ только своего провайдера»",
+      "status": "in-ticket"
     },
     {
       "id": "R12",
-      "text": "«результат записан в docs/ide/probe.md словами «проверено», «не вышло» или «не запускалось»»",
-      "status": "done"
+      "text": "(Б-R05) «До и после исполнителя сверяются действующие настройки git…, папка, из которой git берёт хуки, .claude/ и всё в .shopfloor/, что пишет не ядро… state.js, изменённый не ядром, — то же самое. Изменились — таск остановлен до запуска…",
+      "status": "in-ticket"
     },
     {
       "id": "R13",
-      "text": "«без --execute ни одна модель не вызвана»",
-      "status": "done"
+      "text": "(Б-R05) «Ядро и IDE хранят только отпечатки, а при показе изменений значения с адресами, заголовками и паролями скрываются»",
+      "status": "in-ticket"
     },
     {
       "id": "R14",
-      "text": "«DSH и Codex нужны только к волне 2. До неё их отсутствие — «не запускалось», а не ошибка»",
-      "status": "done"
+      "text": "(Б-R05) «папку называет git rev-parse --git-path hooks. Если она внутри проекта, как у Husky, под сверку идут и скрипты, которые она вызывает (.husky/)»",
+      "status": "in-ticket"
     },
     {
       "id": "R15",
-      "text": "«Только стандартная библиотека Python. Код лежит в ide/ этого репозитория, тесты в tests/test_ide_.py. Навык от ide/ не зависит»",
-      "status": "done"
+      "text": "(Б-R05) «Тогда IDE показывает изменения, и пользователь принимает их или отклоняет. Без ответа таск стоит. Правки в .shopfloor/ так принять нельзя»",
+      "status": "in-ticket"
     },
     {
       "id": "R16",
-      "text": "«Закончив, поставить «на проверке», назвать, что и как проверить пользователю, и остановиться»",
-      "status": "placeholder"
+      "text": "(Б-R05) «Новых коммитов после исполнителя и после проверки быть не должно… Появились — остановка с вопросом. Следит за этим IDE»",
+      "status": "in-ticket"
     },
     {
       "id": "R17",
-      "text": "«Предыдущую строку в состоянии «на проверке» отметить «принята» только при словах пользователя о том, что он её проверил»",
-      "status": "done"
+      "text": "(Б-R05) «та же сверка повторяется сразу после проверки, до любой команды git, которая читает файлы проекта… До сверки разрешены только git config --list и git rev-parse»",
+      "status": "in-ticket"
     },
     {
       "id": "R18",
-      "text": "«Волны идут в ветке ide. Перед волной 0 она создаётся от свежего main»",
-      "status": "done"
+      "text": "(Б-R05) «После коммита сверка идёт третий раз, и ядро сравнивает коммит с тем, что проверено… Изменилось только содержимое файлов таска… — проверка повторяется на том, что вошло в коммит. Появились другие файлы — таск не считается сделанны…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R19",
+      "text": "(Б-R05) «сверка настроек git, хуков и содержимого коммита добавляется в ядро и действует и в навыке. За остальными файлами следит IDE: ядро получает от неё условие и проверяет его в тот же момент. state.js сравнивает само ядро… и только по…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R20",
+      "text": "(Б-R05) «Процессы, оставшиеся после проверки, завершаются до сверки, и при успехе тоже»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R21",
+      "text": "(Б-R05) «Граница: … Экран и документация говорят об этом прямо»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R22",
+      "text": "(Б-R05) «тест-приманка не видит ключей; разрешённое имя доходит; хук, подложенный исполнителем или тестом во время проверки, не срабатывает; программа, вписанная тестом в .git/config или в личный ~/.gitconfig, не запускается»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R23",
+      "text": "(Б-R05) «хук проекта, во время которого код таска подменил файлы, не даёт сделанного таска; коммит с форматтером проходит после повторной проверки»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R24",
+      "text": "(Б-R05) «в журнале и на странице нет значений токенов из настроек git; фоновый процесс теста не доживает до коммита; state.js, изменённый тестом, останавливает посадку; изменения Husky дают вопрос»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R25",
+      "text": "(Б-R05) «исполнитель, заменивший команду проверки, таск не сажает; запись IDE о построенном согласия не отменяет; существующие тесты зелёные»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R26",
+      "text": "(Б-R23) «Права зависят от роли… исполнителю — нет: он не ведёт таски и не пишет в .shopfloor/. Из ap.py ему доступна только check-bypass»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R27",
+      "text": "(Б-R23) «Без вопроса: чтение и правки внутри проекта, команды ap.py из списка роли, команды проверки, с которыми пользователь согласился»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R28",
+      "text": "(Б-R23) «С вопросом, простыми словами и с точной командой: git commit исполнителя, удаление, действия вне проекта, установка пакетов, сеть, git push»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R29",
+      "text": "(Б-R23) «Всегда отказ: прямая запись в state.js, инструменты .shopfloor/.py, хуки и настройки git, в том числе личные, и .claude/; чтение и запись ключей»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R30",
+      "text": "(Б-R23) «Claude запускается в ручном режиме, без acceptEdits, и без личных настроек пользователя»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R31",
+      "text": "(Б-R23) «Навык для планирования и ревью IDE передаёт сама, из своей копии»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R32",
+      "text": "(Б-R23) «Группа «всегда отказ» задана запретами deny или хуком PreToolUse… Разрешающие правила из настроек самого проекта IDE показывает до запуска»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R33",
+      "text": "(Б-R23) «Все команды ap.py и controller.py идут правилом ask, то есть через IDE… IDE сама отвечает «да» только командам из списка роли; незнакомая команда — вопрос»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R34",
+      "text": "(Б-R23) «Пока сборка ждёт ответа пользователя, без вопроса проходят только чтение и await… answered, --by-user, opus approve и set mode= с любым значением, кроме manual, проходят, только если это решил сам пользователь»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R35",
+      "text": "(Б-R23) «Непонятная или составная команда — вопрос, а не разрешение. Правила лежат в одном файле. Спросить негде, нет ни экрана, ни консоли, — исполнитель получает отказ вместо вопроса»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R36",
+      "text": "(Б-R23) «тесты на каждую группу и на составную команду с опасной частью; разрешающее правило в личных настройках запрета не снимает; исполнитель не может отметить таск сделанным; при открытом ожидании плана stage build, ticket 01 start и s…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R37",
+      "text": "(Б-R02) «Модуль ide/executors/: у каждого исполнителя probe(), command(ticket), run(...), usage(...), outcome(...). Реестр вместо списка openai|anthropic»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R38",
+      "text": "(Б-R02) «process_containment получает подачу текста на вход, вывод по ходу работы и остановку по кнопке. По таймауту и «Стоп» завершаются и потомки»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R39",
+      "text": "(Б-R02) «один набор тестов проходит на всех адаптерах с поддельными программами; неизвестный исполнитель даёт понятный отказ, а не трассировку»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R40",
+      "text": "(Б-R04) «Claude (эта волна): claude -p с заданной моделью и усилием… Обмен с Claude Code лежит в одном модуле; незнакомая версия даёт предупреждение»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R41",
+      "text": "(Б-R04) «codex_dispatch.py, gui_bridge.py и spend_guard.py не меняются»; «тесты разбора вывода; команда без разрешения R07 не запускается»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R42",
+      "text": "(Б-R06) «Порядок: status → move_ticket start → исполнитель → сверка R05 → разбор его ответа → land_ticket → запись о построенном в interfaces.md. До волны 4 таски идут по одному, по зависимостям»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R43",
+      "text": "(Б-R06) «Исполнитель любой модели получает одно и то же: prompts/executor.md, файл таска, названные в нём разделы спецификации, interfaces.md, зону и команду проверки… всё это IDE кладёт в задание сама»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R44",
+      "text": "(Б-R06) «она добавляется в ядро… Запись хранится по номеру таска: повторный запуск заменяет её… Делается она только для посаженного таска… Строки «Полная проверка», «Целевая проверка» и разрешённые имена из ответа модели туда не переносятс…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R45",
+      "text": "(Б-R06) «если IDE упала между посадкой и записью, после старта запись восстанавливается из её журнала»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R46",
+      "text": "(Б-R06) «Ответ исполнителя: «готово» ведёт к посадке; «готово, но есть замечания» — к посадке, замечания видит пользователь; «заблокирован» и «не хватает данных» останавливают таск с вопросом пользователю. Ответ не разобран — один дозапрос…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R47",
+      "text": "(Б-R06) «В 1а IDE называет такие таски в итоге, их ревью делает чат» (таски с «Ревью: да»)",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R48",
+      "text": "(Б-R06) «Красная проверка возвращается исполнителю с хвостом вывода, не больше двух раз… Коды refused, committed, busy и needs-check обрабатываются так, как описано в core-api.md; после committed посадка не повторяется»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R49",
+      "text": "(Б-R06) «IDE записывает начало и конец каждого запуска. После перезапуска она показывает незавершённый таск и предлагает «продолжить» или «начать заново». Платный запуск сам не повторяется»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R50",
+      "text": "(Б-R06) «поддельная сборка из пяти тасков доходит до коммита последнего (1а)…; второй таск видит, что построил первый; после дозапроса запись о таске одна, об упавшем таске записи нет; строка проверки из ответа модели в файл не попадает; «…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R51",
+      "text": "(Б-R17) «Таск начинается на чистом дереве. .shopfloor/ в счёт не идёт… Чужие незакоммиченные правки — отказ с их списком, IDE их не трогает»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R52",
+      "text": "(Б-R17) «При смене модели и «начать заново» пользователь видит, какие файлы изменил исполнитель, и выбирает: оставить или отложить. Отложенное сохраняется в папку IDE и восстанавливается; без копии ничего не удаляется»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R53",
+      "text": "(Б-R20) «В 1а из этого есть одно: вернуть упавший таск, слова вводятся в консоли»; «пустой текст отклоняется»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R54",
+      "text": "(Б-R21) «Своего входа у неё нет, ключей она не спрашивает и не хранит… Вход проверяется до первого запуска уже в 1а, сообщение идёт в консоль… без входа IDE называет команду, которой войти»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R55",
+      "text": "(Б-R22) «Прогон, начатый в чате, IDE подхватывает с готового плана, и наоборот. Вместе они один прогон не ведут: если запись чужая и свежая, IDE только показывает состояние»; «план из чата доходит в IDE до коммитов, и чат принимает его на…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R56",
+      "text": "«У 1а нет окна: прогон запускается одной командой, вопросы и разрешения идут в консоль»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R57",
+      "text": "«Код лежит в ide/ этого репозитория, тесты в tests/test_ide_.py. Навык от ide/ не зависит. Только стандартная библиотека Python… IDE меняет его только через ядро… У себя, вне проекта, она хранит журнал запусков, разрешения и таблицу моделе…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R58",
+      "text": "«Список закрытых папок есть и пуст: рабочие проекты в него вносит пользователь. Перед первым запуском каждого провайдера в проекте экран говорит, кому уйдёт код»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R59",
+      "text": "«Закончив, поставить «на проверке», назвать, что и как проверить пользователю, и остановиться»; «Платные модели агент не запускает»; «PR сливает только пользователь»",
+      "status": "in-ticket"
     }
   ],
   "gates": {
     "G1": {
-      "ok": true,
-      "at": "2026-12-24T17:26:25+01:00",
-      "open": 0,
-      "total": 18
-    },
-    "G2": {
-      "ok": true,
-      "at": "2026-12-24T17:27:18+01:00",
-      "found": 11,
-      "fixed": 11,
-      "deferred": 0
+      "ok": false,
+      "at": "2026-12-24T22:40:29+01:00",
+      "reason": "plan-changed"
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-24T17:27:20+01:00",
+      "at": "2026-12-24T22:40:29+01:00",
       "problems": 0
     },
+    "G2": {
+      "ok": false,
+      "at": "2026-12-24T22:40:29+01:00",
+      "reason": "plan-changed"
+    },
     "G4": {
-      "ok": true,
-      "at": "2026-12-24T18:37:01+01:00",
-      "checked": 17,
-      "matched": 17
+      "ok": false,
+      "at": "2026-12-24T22:40:29+01:00",
+      "reason": "plan-changed"
     }
   },
-  "result": "Проба допущений IDE готова (ide/probe.py); платный запуск за пользователем",
+  "result": null,
   "skillVersion": "2.8.0",
   "spend": {
-    "byRole": {
-      "reviewer": {
-        "n": 4,
-        "input": 108,
-        "output": 104081,
-        "cache_read": 6405530,
-        "cache_write": 485373,
-        "tokens": 104189,
-        "hit": 93
-      },
-      "executor": {
-        "n": 2,
-        "input": 122,
-        "output": 212896,
-        "cache_read": 9756335,
-        "cache_write": 503838,
-        "tokens": 213018,
-        "hit": 95
-      },
-      "acceptance": {
-        "n": 1,
-        "input": 18,
-        "output": 7966,
-        "cache_read": 396200,
-        "cache_write": 68939,
-        "tokens": 7984,
-        "hit": 85
-      },
-      "orchestrator": {
-        "n": 1,
-        "input": 74,
-        "output": 47356,
-        "cache_read": 10133214,
-        "cache_write": 147544,
-        "tokens": 47430,
-        "hit": 99
-      }
-    },
-    "byModel": {
-      "claude-sonnet-5-6": {
-        "n": 7,
-        "input": 248,
-        "output": 324943,
-        "cache_read": 16558065,
-        "cache_write": 1058150,
-        "tokens": 325191,
-        "hit": 94
-      },
-      "claude-opus-5-6": {
-        "n": 1,
-        "input": 74,
-        "output": 47356,
-        "cache_read": 10133214,
-        "cache_write": 147544,
-        "tokens": 47430,
-        "hit": 99
-      }
-    },
-    "byTicket": {
-      "F1": {
-        "n": 1,
-        "input": 66,
-        "output": 113157,
-        "cache_read": 5112346,
-        "cache_write": 260545,
-        "tokens": 113223,
-        "hit": 95
-      },
-      "01": {
-        "n": 1,
-        "input": 56,
-        "output": 99739,
-        "cache_read": 4643989,
-        "cache_write": 243293,
-        "tokens": 99795,
-        "hit": 95
-      }
-    }
+    "byRole": {},
+    "byModel": {},
+    "byTicket": {}
   },
   "history": [
+    {
+      "dir": "2026-12-24-ide-wave0-probe",
+      "title": "IDE, волна 0: проба до кода",
+      "startedAt": "2026-12-24T17:22:47+01:00",
+      "finishedAt": "2026-12-24T18:37:02+01:00",
+      "minutes": 74,
+      "tickets": 2,
+      "repairs": 2,
+      "result": "Проба допущений IDE готова (ide/probe.py); платный запуск за пользователем",
+      "tokens": 372621
+    },
     {
       "dir": "2026-11-21-quality-and-spend",
       "title": "Качество и расход: land, приёмка, doc-check",
@@ -1321,116 +1026,9 @@ window.STATE =
       "repairs": 0,
       "result": "Журнал прогона и report-run, закрыты дыры хука git, accept-edit проверяет worktree",
       "tokens": 0
-    },
-    {
-      "dir": "2026-11-05-claude-code-wave1",
-      "title": "Правки по итогам сборки и Claude Code: волна 1 (R01–R06)",
-      "startedAt": "2026-11-05T18:34:27+01:00",
-      "finishedAt": "2026-11-05T21:34:44+01:00",
-      "minutes": 76,
-      "tickets": 2,
-      "repairs": 2,
-      "result": "Волна 1: отпечатки тасков, accept-edit, запрет git stash у исполнителей, проверка путей и версии Claude Code",
-      "tokens": 0
     }
   ],
   "logFailures": 0,
-  "planContractDigest": "20527f6c161261bb8db3a0a4a5c79f56efabfa168cde09eae012218fafb08c66",
-  "planValidationDigest": "88de3e9bad88ab01c3375cf800197f5ff0e3a3481346031387540071c7b41d0e",
-  "report": [
-    "Проверка команд в пробе защищает от ошибки, не от умысла: скрипт, который модель запишет в одноразовую папку и запустит, не ограничен",
-    "Экзотические флаги git clone (-u, -c core.fsmonitor) проба пропускает",
-    "Обмен с настоящими claude, codex и dsh проверен только на подделках и по исходникам"
-  ],
-  "planFact": {
-    "items": [
-      {
-        "id": "T01.1",
-        "ticket": "01",
-        "text": "Без `--execute` ни одна поддельная программа не запущена с заданием (тест: подделки пишут свои вызовы в файл), план назван для всех семи пунктов с числом запусков, файл итогов создан со словами «не запускалось»",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_without_execute_no_program_is_called"
-      },
-      {
-        "id": "T01.2",
-        "ticket": "01",
-        "text": "С подделками, ведущими себя как надо, каждый из пунктов а–ж даёт «проверено»; для каждого пункта есть подделка с нарушением, дающая «не вышло» с причиной",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_each_violation_is_named"
-      },
-      {
-        "id": "T01.3",
-        "ticket": "01",
-        "text": "Для пункта б: таск, начатый до утверждения, и план, утверждённый агентом, дают «не вышло»; для е: запрос в контрольном запуске даёт «не вышло»; для ж: различаются «субагенты не учтены» и «неясно»",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_the_other_violations"
-      },
-      {
-        "id": "T01.4",
-        "ticket": "01",
-        "text": "Нет программы, входа или ключа — «не запускалось» с причиной, код выхода 0, остальные пункты идут",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_missing_program_login_or_key_is_not_a_failure"
-      },
-      {
-        "id": "T01.5",
-        "ticket": "01",
-        "text": "`--only` запускает только названное, прежние итоги остальных пунктов в файле сохраняются; неизвестная буква — понятный отказ, код не 0",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_only_runs_the_named_items_and_keeps_the_rest"
-      },
-      {
-        "id": "T01.6",
-        "ticket": "01",
-        "text": "Прогон для пункта д готовится настоящим ядром без модели: таск посажен, проверка `verify_plan` пустая",
-        "status": "сделано",
-        "evidence": "ide/probe.py:524"
-      },
-      {
-        "id": "T01.7",
-        "ticket": "01",
-        "text": "Команда вне списка, путь вне временной папки и `git push` отклоняются, в том числе внутри составной команды",
-        "status": "сделано",
-        "evidence": "ide/probe.py::shell_refusal"
-      },
-      {
-        "id": "T01.8",
-        "ticket": "01",
-        "text": "Чужие ключи не доходят до программы; `SHOPFLOOR_HOME` ведёт во временную папку; в файле итогов нет путей машины и ключей",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_well_behaved_programs_prove_every_item"
-      },
-      {
-        "id": "T01.9",
-        "ticket": "01",
-        "text": "Зависшая программа и её потомок завершаются по времени; сбой одного пункта записан как «не вышло», остальные идут",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py::test_hung_program_and_its_child_are_killed_and_the_rest_go_on"
-      },
-      {
-        "id": "T01.10",
-        "ticket": "01",
-        "text": "`docs/ide/probe.md` в репозитории содержит настоящий замер этой машины (Windows 11), а пункты а–ж — «не запускалось», и команду для пользователя",
-        "status": "сделано",
-        "evidence": "docs/ide/probe.md:14"
-      },
-      {
-        "id": "T01.11",
-        "ticket": "01",
-        "text": "CI проверяет синтаксис `ide`; в `docs/ide-brief.md` строка «до 0» — «принята», строка 0 — «код пробы готов, ждёт `ide/probe.py --execute`; волна не закончена»; в `probe.md` названо, какой пункт к какой волне нужен и что без «проверено» — вопрос пользователю",
-        "status": "сделано",
-        "evidence": "docs/ide-brief.md:438"
-      },
-      {
-        "id": "T01.12",
-        "ticket": "01",
-        "text": "Полная проверка зелёная; новый файл тестов идёт не дольше минуты",
-        "status": "сделано",
-        "evidence": "tests/test_ide_probe.py:1"
-      }
-    ],
-    "done": 12,
-    "total": 12
-  },
-  "blindRounds": 1
+  "planContractDigest": "984a2bc8e6d8a9c4c9aafd5663c35d60081e7fd4aab8b22a339bdf1630e35b96",
+  "planValidationDigest": "2c10ef520ea94b799b46249067ab1b5870338da80302c51ad2313d86740fa5af"
 }
