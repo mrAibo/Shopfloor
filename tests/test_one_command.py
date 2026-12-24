@@ -344,18 +344,18 @@ class LandWithoutLock(LandProject):
 class CountTests(unittest.TestCase):
     def test_unittest_pytest_and_cargo_outputs(self):
         ap = load_ap()
-        self.assertEqual(ap.count_tests("Ran 987 tests in 5.0s\n\nOK (skipped=5)\n"), (982, 0))
-        self.assertEqual(ap.count_tests("Ran 10 tests in 1s\n\nFAILED (failures=2, errors=1)\n"), (7, 3))
-        self.assertEqual(ap.count_tests("===== 2 failed, 31 passed, 1 skipped in 3.20s =====\n"), (31, 2))
-        self.assertEqual(ap.count_tests("34 passed in 0.5s\n"), (34, 0))
-        self.assertEqual(ap.count_tests("test result: ok. 5 passed; 0 failed; 0 ignored\n"
+        self.assertEqual(ap.run_land.count_tests("Ran 987 tests in 5.0s\n\nOK (skipped=5)\n"), (982, 0))
+        self.assertEqual(ap.run_land.count_tests("Ran 10 tests in 1s\n\nFAILED (failures=2, errors=1)\n"), (7, 3))
+        self.assertEqual(ap.run_land.count_tests("===== 2 failed, 31 passed, 1 skipped in 3.20s =====\n"), (31, 2))
+        self.assertEqual(ap.run_land.count_tests("34 passed in 0.5s\n"), (34, 0))
+        self.assertEqual(ap.run_land.count_tests("test result: ok. 5 passed; 0 failed; 0 ignored\n"
                                         "test result: FAILED. 2 passed; 1 failed; 0 ignored\n"), (7, 1))
-        self.assertIsNone(ap.count_tests("всё хорошо\n"))
+        self.assertIsNone(ap.run_land.count_tests("всё хорошо\n"))
 
     def test_expected_failures_are_not_failures(self):
         ap = load_ap()
-        self.assertEqual(ap.count_tests("Ran 3 tests in 0.1s\n\nOK (expected failures=1)\n"), (3, 0))
-        self.assertEqual(ap.count_tests("Ran 4 tests in 0.1s\n\nFAILED (failures=1, expected failures=2)\n"), (3, 1))
+        self.assertEqual(ap.run_land.count_tests("Ran 3 tests in 0.1s\n\nOK (expected failures=1)\n"), (3, 0))
+        self.assertEqual(ap.run_land.count_tests("Ran 4 tests in 0.1s\n\nFAILED (failures=1, expected failures=2)\n"), (3, 1))
 
     def test_javascript_and_go_outputs(self):
         # строки сняты с настоящих запусков jest, vitest 5, mocha, node 22 и go
@@ -373,7 +373,7 @@ class CountTests(unittest.TestCase):
                           "--- SKIP: TestS (0.00s)\nFAIL\tx/a\t0.002s\n", (1, 1)),
                 ("go без -v", "ok  \tx/b\t0.002s\n", None)):
             with self.subTest(name):
-                self.assertEqual(ap.count_tests(text), want)
+                self.assertEqual(ap.run_land.count_tests(text), want)
 
 
 class Bootstrap(Project):

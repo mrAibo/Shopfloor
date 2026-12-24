@@ -110,14 +110,13 @@ from run_core import (  # noqa: E402
     ticket_files, plan_contract_digest, plan_validation_digest, recount, close_passed, audit)
 from run_moves import (  # noqa: E402
     tests_pair, blocker_ledger, open_blocker, verified_commit, commit_descends_from, profile_ok, _gs,
-    gate_signed, require_key, sign_routing, evidence_signature_ok, verified_host_required,
-    sequential_occupied, route_fields, reconcile_requirements, publish_to, check_plan_to,
-    TICKET_STATUSES, ACTIVE_EXECUTOR, accept_edit, stage_to, ticket_to)
+    gate_signed, sign_routing, verified_host_required, route_fields, reconcile_requirements, publish_to, check_plan_to,
+    TICKET_STATUSES, ACTIVE_EXECUTOR, accept_edit, stage_to, ticket_to,
+    opus_approval, opus_profile, opus_sig_state, route_to, run_id)
 from run_land import (  # noqa: E402
-    UNCOUNTED, commit_paths, count_tests, covers, full_check_command, interfaces_text, last_line, porcelain,
-    red_check_text, run_key, run_shell)
+    commit_paths, covers, full_check_command, interfaces_text, last_line, porcelain, run_key, run_shell)
 from run_life import (  # noqa: E402
-    run_id, skill_pin_path, _skill_key, drop_run_record, _version, BLIND_ROUNDS)
+    skill_pin_path, _skill_key, drop_run_record, _version, BLIND_ROUNDS)
 RUN_LOG_WARNING = None
 try:
     import run_log  # noqa: E402
@@ -1085,51 +1084,6 @@ def opus_propose(state):
             ["Его «да» — `opus approve --tickets <id,…> --by-user \"<его слова>\"`; «нет» — ничего не делать."])
 
 
-def opus_sig_state(state, cur):
-    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.autopilot."""
-    try:
-        gs = _gs()
-    except ImportError:                      # харнесс без gate_sign: сверять нечем
-        return "nokey"
-    if gs.load_key() is None:
-        return "nokey"
-    ok = gs.verify({"tickets": cur.get("tickets"), "roles": cur.get("roles"), "run": run_id(state)}, cur.get("sig"))
-    return "ok" if ok else "bad"
-
-
-def opus_profile(state, role):
-    """Имя Opus-профиля роли `reviewer`/`repair`, если роль подтверждена, обе подписи верны и профиль есть, иначе None.
-    Неверная `sig` останавливает команду (opus_approval); неверная `agentsSig` — просто закрывает Opus, как в guard."""
-    cur = opus_approval(state)
-    agents = state.get("opusAgents")
-    name = agents.get(role) if isinstance(agents, dict) else None
-    if role not in (cur.get("roles") or []) or not isinstance(name, str) or not name:
-        return None
-    if opus_sig_state(state, cur) != "ok":
-        return None
-    return name if _gs().verify({"opusAgents": agents, "run": run_id(state)}, cur.get("agentsSig")) else None
-
-
-def opus_repair_entry(name):
-    """Запись агента ремонта для Opus-профиля: модель и effort читаются из самого файла профиля."""
-    if not name:
-        return None
-    rel = ".claude/agents/%s.md" % name
-    try:
-        with open(os.path.join(ROOT, rel), "rb") as stream:
-            raw = stream.read()
-    except OSError:
-        return None
-    head = raw.decode("utf-8", "replace").split("\n---", 1)[0]
-    fields = dict(re.findall(r"(?m)^(model|effort): (\S+)\s*$", head))
-    if "model" not in fields:
-        return None
-    # effort в файле нет, когда хост его не держит; политика премиума — high
-    return {"agentType": name, "agentFile": rel, "model": fields["model"],
-            "effort": fields.get("effort", "high"), "effortEnforced": "effort" in fields,
-            "profileSha": hashlib.sha256(raw).hexdigest()}
-
-
 OPUS_REVIEW_DIFF = 3000        # ревью ветки длиннее этого — на Opus-ревьюера, если роль подтверждена
 
 
@@ -1144,7 +1098,7 @@ def cmd_agent_for(state, pos, opt):
             die("agent-for: --diff-lines — число строк диффа")
         lines = 0
     if role == "repair" or int(lines) > OPUS_REVIEW_DIFF:
-        name = opus_profile(state, role)
+        name = opus_profile(A, state, role)
         if name:
             return name
     plain = (state.get("repairAgent") if role == "repair" else (state.get("roleAgents") or {}).get("reviewer"))
@@ -1223,21 +1177,6 @@ def opus_approve(state, opt):
     return (["Opus подтверждён: таски %s; роли %s" % (", ".join(tickets) or "—", ", ".join(roles) or "—")] +
             ["! таск %s уже получил маршрут: Opus на него не перейдёт (подтверждать надо до plan-models --apply)" % i
              for i in late] + no_agents)
-
-
-def opus_approval(state):
-    """Подтверждение Opus (plan-models и расширение в approve): {} если его нет.
-    Неверная подпись (правка state.js, другой прогон) — остановка в любом прогоне, где есть ключ, чтобы
-    законный approve не подписал чужую правку; строгий прогон без ключа тоже стоит."""
-    cur = state.get("opusApproval")
-    if not isinstance(cur, dict) or not (cur.get("tickets") or cur.get("roles")):
-        return {}
-    verdict = opus_sig_state(state, cur)
-    if verdict == "bad" or (verdict == "nokey" and (
-            state.get("strictRouting") is True or state.get("gateMark") is not None)):
-        die("подпись подтверждения Opus отсутствует или неверна: state.js правили без ключа "
-            "или подтверждение из другого прогона")
-    return cur
 
 
 def cmd_plan_models(state, opt):
@@ -1473,162 +1412,26 @@ def cmd_ticket(state, pos, opt):
     if len(acts) != 1 or not ids:
         die("ticket <id…> start|review|repair|done|fail|retry|reset")
     if acts[0] == "route":
-        return cmd_route(state, ids, opt)
+        if opt.get("escalate"):
+            die("--escalate работает только с `ticket NN retry --cause tests`")
+        return route_to(A, state, ids, **{k: opt.get(k) for k in (
+            "provider", "model", "effort", "reason", "capabilities", "policy", "scores")})
     for line in ticket_to(A, state, ids, acts[0], escalate=bool(opt.get("escalate")), by_user=opt.get("by-user"),
                           **{k: opt.get(k) for k in ("tests", "commit", "note", "cause", "placeholder")}):
         print(line)
 
 
-def cmd_route(state, ids, opt):
-    """`ticket NN route` — модель, усилие и профиль агента для таска."""
-    if opt.get("escalate"):
-        die("--escalate работает только с `ticket NN retry --cause tests`")
-    known = {t["id"]: t for t in state.get("tickets") or []}
-    for i in ids:
-        tk = known.get(i)
-        if tk is None:
-            die("таска %s нет — сначала `ap.py tickets`" % i)
-        if state.get("sequentialHost"):
-            die("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
-        provider = opt.get("provider")
-        model = opt.get("model")
-        effort = opt.get("effort")
-        reason = opt.get("reason")
-        cap = opt.get("capabilities") or os.path.join(A, "model-capabilities.json")
-        policy_arg = opt.get("policy")
-        policy_path = None
-        policy_relative = None
-        policy_digest = None
-        if policy_arg is not None:
-            if not isinstance(policy_arg, str) or not policy_arg.strip():
-                die("route: --policy требует файл JSON внутри проекта")
-            policy_path = os.path.realpath(os.path.join(ROOT, policy_arg))
-            root_path = os.path.realpath(ROOT)
-            try:
-                if os.path.commonpath((policy_path, root_path)) != root_path:
-                    die("route: policy должна находиться внутри проекта")
-            except ValueError:
-                die("route: недопустимый путь policy")
-            if not os.path.isfile(policy_path):
-                die("route: policy файл отсутствует")
-            policy_relative = os.path.relpath(policy_path, root_path).replace("\\", "/")
-            with open(policy_path, "rb") as policy_stream:
-                policy_digest = hashlib.sha256(policy_stream.read()).hexdigest()
-        repair = state.get("repairAgent")
-        if (provider == "anthropic" and state.get("strictRouting") is True
-                and re.fullmatch(r"F\d+", i) and isinstance(repair, dict)):
-            # A profile created now is invisible to this Claude session (T17):
-            # fix tickets go to the repair executor registered in Phase 4
-            # (the opus one when the user approved role `repair`: signed, profile present).
-            repair = opus_repair_entry(opus_profile(state, "repair")) or repair
-            if not isinstance(reason, str) or not reason.strip():
-                die("route требует --reason")
-            if model not in (None, repair.get("model")) or effort not in (None, repair.get("effort")):
-                die("route: таск %s идёт на агента ремонта (%s/%s)" %
-                    (i, repair.get("model"), repair.get("effort")))
-            if len(ticket_files(run_dir(state), "%s-*.md" % i)) != 1:
-                die("route: не удалось однозначно найти файл таска %s" % i)
-            tk["routing"] = dict({k: repair[k] for k in (
-                "agentType", "agentFile", "model", "effort", "effortEnforced",
-                "profileSha", "policyFile", "policySha") if k in repair},
-                provider="anthropic", reason=reason, verified=True)
-            sign_routing(A, state, i, tk["routing"])
-            if not profile_ok(A, tk):
-                die("route: профиль агента ремонта отсутствует или изменён")
-            tk.pop("plannedRouting", None)
-            continue
-        if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
-            # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
-            # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
-            import model_router
-            if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
-                       for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
-                die("route: fix-таск %s требует --model --effort --reason" % i)
-            if not model_router.is_allowed_subagent_model(
-                    model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
-                die("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "
-                    "пользователя, Fable никогда" % model)
-            tk["routing"] = {"provider": "anthropic", "model": model.strip(), "effort": effort.strip(),
-                             "reason": reason.strip()}
-            continue
-        if provider not in ("openai", "anthropic") or not all(
-                isinstance(x, str) and x.strip() for x in (model, effort, reason)):
-            die("route требует --provider --model --effort --reason")
-        module_path = os.path.join(A, "model_router.py")
-        if not os.path.isfile(module_path) or not os.path.isfile(cap):
-            die("route: требуется model_router.py и проверенный файл возможностей harness")
-        try:
-            spec = importlib.util.spec_from_file_location("model_router", module_path)
-            router = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(router)
-            candidates = ticket_files(run_dir(state), "%s-*.md" % i)
-            if len(candidates) != 1:
-                die("route: не удалось однозначно найти файл таска %s" % i)
-            source = open(candidates[0], encoding="utf-8").read()
-            scores = json.loads(opt["scores"]) if opt.get("scores") else router.assess_ticket(source)
-            route = router.choose_route(
-                provider, scores, policy=router.load_policy(policy_path),
-                capabilities=router.load_json(cap), note=router.planner_note(source))
-        except (ValueError, OSError, TypeError) as err:
-            die("route: %s" % err)
-        if (route["status"] != "ready" or route["model"] != model
-                or route["effort"] != effort):
-            die("route: заданная модель или effort не одобрены: %s" % route.get("error", "несовпадение"))
-        try:
-            import agent_profiles
-            profile = agent_profiles.prepare(
-                ROOT, candidates[0], provider, cap, "executor",
-                policy=policy_path, scores=scores, install=True)
-            if profile["model"] != model or profile["effort"] != effort:
-                die("route: профиль агента не совпадает с одобренной моделью")
-            filename = profile["agent_file"]
-            with open(os.path.join(ROOT, filename), "rb") as stream:
-                digest = hashlib.sha256(stream.read()).hexdigest()
-        except (ValueError, OSError, ImportError, TypeError) as err:
-            die("route: не удалось создать нативный профиль субагента: %s" % err)
-        tk["routing"] = {"provider": provider, "model": model,
-                         "effort": effort,
-                         "effortEnforced": route["effort_enforced"],
-                         "score": route["score"],
-                         "reason": reason, "verified": True,
-                         "agentType": profile["agent_type"],
-                         "agentFile": filename, "profileSha": digest}
-        # `routing` is authoritative; a Phase-4 advisory beside it only misleads (T16).
-        tk.pop("plannedRouting", None)
-        if policy_relative is not None:
-            tk["routing"].update(policyFile=policy_relative,
-                                 policySha=policy_digest)
-        sign_routing(A, state, i, tk["routing"])
-    log(state, "ticket", ids=ids, act="route")
-
-
 # ── chore и ticket land: команды из interfaces.md, коммит только названных путей ──
 
 def full_check_gate(state, who):
-    """`stage review` и `finish`: пока в `state["targetedLands"]` есть посадки по целевой проверке, гоняет полную.
-    Красная, ноль тестов, таймаут — печать и код 2, список остаётся. Зелёная — `state["tests"]`
-    = итог, список очищен. Нет строки «Полная проверка» — строка «!» вместо запуска. → список строк для notes."""
-    lands = state.get("targetedLands") or []
-    if not lands:
-        return []
-    check = full_check_command(A, state)
-    if not check:
-        return ["! %s: в interfaces.md нет строки «Полная проверка: `команда`» — полная проверка после целевых посадок (%s) не запущена"
-                % (who, ", ".join(lands))]
-    code, out = unlocked(state, lambda: run_shell(A, check, 1800))
-    late = [x for x in state.get("targetedLands") or [] if x not in lands]
-    if late:
-        die("%s: пока шла полная проверка, посажены таски %s — повтори команду" % (who, ", ".join(late)))
-    counts = None if code is None else count_tests(out)
-    why = ("таймаут 1800 с" if code is None else "красная: код %d" % code if code
-           else UNCOUNTED if counts is None
-           else "ноль тестов" if counts[0] < 1 else "упало %d" % counts[1] if counts[1] else None)
-    if why:
-        print(red_check_text("%s: стоп — полная проверка после целевых посадок (%s) %s" % (who, ", ".join(lands), why), out))
+    """Полная проверка после целевых посадок (`run_land.full_check_to`); красная — печать и код 2."""
+    try:
+        return run_land.full_check_to(A, state, who, lambda check: unlocked(state, lambda: run_shell(A, check, 1800)))
+    except run_core.RunError as exc:
+        if exc.code != "refused":
+            raise
+        print(exc)
         sys.exit(2)
-    state["tests"] = {"passed": counts[0], "failed": 0}
-    state["targetedLands"] = []
-    return ["полная проверка после целевых посадок (%s): %d тестов" % (", ".join(lands), counts[0])]
 
 
 def generators(state):
@@ -1920,217 +1723,13 @@ def lessons_note():
 
 
 def cmd_worktree(state, pos, opt):
-    """Plan-aware, explicit isolation lifecycle; no automatic agent spawning."""
-    if len(pos) != 2 or pos[1] not in ("prepare", "status", "verify", "finalize", "land", "release", "recover"):
+    if len(pos) != 2 or pos[1] not in run_land.TREE_ACTIONS:
         die("worktree <ticket-id> prepare|status|verify|finalize|land|release|recover [--tests N/0]; verify --suite test.py|cargo:name")
-    ident, action = pos
-    known = {t["id"]: t for t in state.get("tickets") or []}
-    tk = known.get(ident)
-    if not tk:
-        die("worktree: неизвестный таск " + ident)
-    try:
-        import worktrees
-        if action == "status":
-            info = worktrees.status(ROOT, ident)
-            return "worktree %s: %s%s" % (ident, info.get("status"),
-                    " · dirty" if info.get("dirty") else "")
-        if action == "recover":
-            record = tk.get("worktree") or {}
-            actual = worktrees.status(ROOT, ident)
-            if not record:
-                # Crash after git worktree add but before ap.py persisted state.
-                if (tk.get("status") != "pending" or actual.get("status") != "present"
-                        or actual.get("dirty")):
-                    die("worktree: нельзя безопасно восстановить неподтверждённую подготовку")
-                head = worktrees.git(ROOT, "rev-parse", "HEAD").stdout.strip()
-                if actual.get("commit") != head:
-                    die("worktree: базовый коммит расходится; ручная проверка обязательна")
-                tk["worktree"] = {"status": "prepared", "baseCommit": head,
-                                  "cwd": actual["cwd"]}
-                log(state, "worktree", act="recover-prepare", ticket=ident)
-                return "worktree %s: восстановлено состояние prepared" % ident
-            if record.get("status") == "landed":
-                if not verified_commit(A, record.get("landedCommit")):
-                    die("worktree: сохранённый коммит недоступен в текущей истории")
-                if actual.get("status") == "missing" and tk.get("status") == "done":
-                    # Crash after Git worktree remove but before the state write.
-                    record["status"] = "released"
-                    log(state, "worktree", act="recover-release", ticket=ident)
-                    return "worktree %s: восстановлено состояние released" % ident
-                return "worktree %s: интеграция уже зарегистрирована"
-            if record.get("status") == "released":
-                return "worktree %s: уже освобождён" % ident
-            if record.get("status") != "prepared":
-                die("worktree: неизвестный этап восстановления")
-            if actual.get("status") != "present":
-                die("worktree: рабочая копия пропала; проверить вручную")
-            if actual.get("dirty"):
-                die("worktree: незакоммиченные изменения; восстановление не изменяет их")
-            if actual.get("commit") == record.get("baseCommit"):
-                return "worktree %s: подготовлен, исполнитель ещё не создал коммит" % ident
-            recovered = worktrees.recover(ROOT, ident, record["baseCommit"])
-            if recovered["status"] == "not-landed":
-                return "worktree %s: коммит исполнителя есть, ещё не интегрирован" % ident
-            if verified_host_required(state):
-                import test_evidence
-                evidence = tk.get("testEvidence")
-                if record.get("sourceCommit") == recovered["sourceCommit"]:
-                    if not evidence or evidence.get("status") != "verified":
-                        die("worktree: отсутствует подтверждение тестов после финализации")
-                    if not evidence_signature_ok(A, state, ident, evidence):
-                        die("worktree: подпись результатов тестов отсутствует или неверна")
-                    check = {"passed": evidence["passed"], "failed": evidence["failed"]}
-                else:
-                    check = test_evidence.check(ROOT, ident, record["baseCommit"], evidence,
-                                                gate_signed(A, state))
-                if opt.get("tests") and tests_pair(opt["tests"]) != check:
-                    die("worktree: числа тестов не совпадают с результатом хоста")
-            else:
-                check = tests_pair(opt.get("tests") or "")
-            if check["passed"] < 1 or check["failed"] != 0:
-                die("worktree: подтверждение интеграции требует пройденных тестов N/0")
-            record.update(status="landed", sourceCommit=recovered["sourceCommit"],
-                          landedCommit=recovered["landedCommit"])
-            tk["commit"] = recovered["landedCommit"][:12]
-            tk["tests"] = check
-            state["tests"] = check
-            log(state, "worktree", act="recover-land", ticket=ident)
-            return "worktree %s: восстановлена уже выполненная интеграция" % ident
-        if action == "release":
-            record = tk.get("worktree") or {}
-            if record.get("status") == "released":
-                return "worktree %s: уже освобождён" % ident
-            if (record.get("status") != "landed" or tk.get("status") != "done"
-                    or not verified_commit(A, record.get("landedCommit"))):
-                die("worktree: освобождение требует принятого таска и интегрированного коммита")
-            result = worktrees.remove(ROOT, ident, acknowledge_loss=True)
-            record["status"] = "released"
-            log(state, "worktree", act="release", ticket=ident)
-            return "worktree %s освобождён" % ident
-        if action == "prepare":
-            if tk.get("status") != "pending":
-                die("worktree: сначала переведи таск %s в pending" % ident)
-            if any(known.get(dep, {}).get("status") != "done" for dep in tk.get("blockedBy", [])):
-                die("worktree: зависимости таска %s не закрыты" % ident)
-            if state.get("strictRouting") and not profile_ok(A, tk):
-                die("worktree: сначала подтверди модель таска %s" % ident)
-            if state.get("sequentialHost") and sequential_occupied(state, ident):
-                die("worktree: sequential-host допускает только один подготовленный/активный таск")
-            if tk.get("worktree"):
-                die("worktree: для %s уже существует запись, проверь status" % ident)
-            result = worktrees.create(ROOT, ident)
-            tk["worktree"] = {"status": "prepared", "baseCommit": result["baseCommit"],
-                              "cwd": result["cwd"]}
-            log(state, "worktree", act="prepare", ticket=ident)
-            try:
-                deps = worktrees.link_deps(ROOT, result["cwd"])
-            except Exception as exc:                  # копия зависимостей — удобство, prepare она не роняет
-                deps = "skipped: %s" % type(exc).__name__
-            return "worktree %s подготовлен: %s · зависимости: %s" % (ident, result["cwd"], deps)
-        if action == "verify":
-            record = tk.get("worktree") or {}
-            if (record.get("status") != "prepared" or
-                    tk.get("status") not in ("in-progress", "review", "repair")):
-                die("worktree: тесты требуют работающую задачу и prepared checkout")
-            suite = opt.get("suite")
-            timeout = opt.get("timeout") or "90"
-            if not isinstance(timeout, str) or not re.fullmatch(r"\d{1,3}", timeout):
-                die("worktree: --timeout должен быть целым числом секунд")
-            import test_evidence
-            require_key(A, state)
-            started = time.monotonic()
-            signed = gate_signed(A, state)
-            result = unlocked(state, lambda: test_evidence.verify(
-                ROOT, ident, record["baseCommit"], suite, int(timeout), sign=signed))
-            seconds = round(time.monotonic() - started, 1)
-            tk = next((x for x in state.get("tickets") or [] if x["id"] == ident), {})
-            if ((tk.get("worktree") or {}).get("status") != "prepared"
-                    or tk["worktree"].get("baseCommit") != record["baseCommit"]
-                    or tk.get("status") not in ("in-progress", "review", "repair")):
-                die("worktree: таск %s изменился, пока шли тесты — проверь status" % ident)
-            tk["testEvidence"] = result
-            check = {"passed": result["passed"], "failed": 0}
-            tk["tests"] = check
-            state["tests"] = check
-            log(state, "worktree", act="verify", ticket=ident,
-                tests=result["passed"], suite=result["suite"], journal={"seconds": seconds})
-            return "worktree %s: %d/%d тестов подтверждено на хосте" % (
-                ident, result["passed"], result["failed"])
-        if action == "finalize":
-            record = tk.get("worktree") or {}
-            if (record.get("status") != "prepared" or
-                    tk.get("status") not in ("in-progress", "review", "repair")):
-                die("worktree: для финализации требуется запущенная задача и prepared checkout")
-            if verified_host_required(state):
-                import test_evidence
-                check = test_evidence.check(ROOT, ident, record["baseCommit"],
-                                            tk.get("testEvidence"), gate_signed(A, state))
-                if opt.get("tests") and tests_pair(opt["tests"]) != check:
-                    die("worktree: указанные тесты не совпадают с проверенными на хосте")
-            else:
-                check = tests_pair(opt.get("tests") or "")
-            if check["passed"] < 1 or check["failed"] != 0:
-                die("worktree: сначала независимо проверь тесты N/0")
-            result = worktrees.finalize(ROOT, ident, record["baseCommit"],
-                                        tk.get("zone") or [], check["passed"], check["failed"])
-            record["sourceCommit"] = result["sourceCommit"]
-            tk["tests"] = check
-            state["tests"] = check
-            log(state, "worktree", act="finalize", ticket=ident)
-            return "worktree %s: подготовлен проверенный коммит %s" % (
-                ident, result["sourceCommit"][:12])
-        record = tk.get("worktree") or {}
-        if record.get("status") != "prepared" or tk.get("status") not in ("in-progress", "review", "repair"):
-            die("worktree: %s не запущен в подготовленной рабочей копии" % ident)
-        if verified_host_required(state):
-            import test_evidence
-            evidence = tk.get("testEvidence")
-            if record.get("sourceCommit"):
-                # Host finalize consumed and committed the exact verified edit.
-                if not evidence or evidence.get("status") != "verified":
-                    die("worktree: нет подтверждения тестов на хосте")
-                if not evidence_signature_ok(A, state, ident, evidence):
-                    die("worktree: подпись результатов тестов отсутствует или неверна")
-                if worktrees.source_commit(ROOT, ident, record["baseCommit"]) != record["sourceCommit"]:
-                    die("worktree: коммит изменился после финализации")
-                check = {"passed": evidence["passed"], "failed": evidence["failed"]}
-            else:
-                check = test_evidence.check(ROOT, ident, record["baseCommit"], evidence,
-                                            gate_signed(A, state))
-            if opt.get("tests") and tests_pair(opt["tests"]) != check:
-                die("worktree: указанные тесты не совпадают с проверенными на хосте")
-            source = "host"
-        else:
-            check = tests_pair(opt.get("tests") or "")
-            # "host" only if the receipt is bound to the current HEAD and fingerprint.
-            import test_evidence
-            try:
-                observed = test_evidence.check(ROOT, ident, record["baseCommit"],
-                                               tk.get("testEvidence"))
-            except test_evidence.EvidenceError:
-                observed = None
-            source = "host" if observed == check else "claimed"
-        if check["passed"] < 1 or check["failed"] != 0:
-            die("worktree: для интеграции нужны пройденные тесты N/0")
-        result = worktrees.land(ROOT, ident, record["baseCommit"], tk.get("zone") or [],
-                                active_zones={x["id"]: x.get("zone") or [] for x in known.values()
-                                              if x["id"] != ident and x.get("status") in ACTIVE_EXECUTOR})
-        tk["testsSource"] = source
-        if source == "claimed":
-            note = "тесты тикета %s не перепроверены хостом" % ident
-            assumptions = state.setdefault("debt", {}).setdefault("assumptions", [])
-            if note not in assumptions:
-                assumptions.append(note)
-            print("предупреждение: " + note + " (числа заявлены оркестратором)")
-        record.update(status="landed", sourceCommit=result["sourceCommit"],
-                      landedCommit=result["landedCommit"])
-        tk["commit"] = result["landedCommit"][:12]
-        tk["tests"] = check
-        state["tests"] = check
-        log(state, "worktree", act="land", ticket=ident)
-        return "worktree %s интегрирован: %s" % (ident, tk["commit"])
-    except (worktrees.WorktreeError, OSError, ImportError, ValueError) as exc:
-        die("worktree %s: %s" % (ident, exc))
+    done, notes = run_land.worktree_to(A, state, pos[0], pos[1], lambda work: unlocked(state, work),
+                                       opt.get("tests"), opt.get("suite"), opt.get("timeout"))
+    for line in notes:
+        print(line)
+    return done
 
 
 def positive_int_option(opt, name, default=None):
