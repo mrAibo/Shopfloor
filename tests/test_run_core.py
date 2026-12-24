@@ -12,6 +12,7 @@ from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1] / "skills" / "shopfloor" / "tools"
 sys.path[:0] = [str(TOOLS), str(Path(__file__).resolve().parent)]
+import migrate  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
@@ -307,6 +308,21 @@ class PlanAndLand(Harness):
         for h in (cli, core):
             self.assertEqual(h.git("log", "-1", "--format=%s", "--name-only").stdout.split(), ["T01:", "каркас", "src/core/a.py"])
             self.assertIn("Shopfloor-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
+
+    def test_leftovers_of_the_old_folder_do_not_stop_a_land(self):
+        """Остатки `.autopilot/` после `git pull` скрыты строкой, которую пишет `migrate` (docs/adr/0037)."""
+        h = self.project()
+        migrate.hide_leftovers(Path(h.root))
+        h.git("add", ".gitignore")
+        h.git("commit", "-qm", "перенос")
+        (Path(h.root) / ".autopilot").mkdir()
+        (Path(h.root) / ".autopilot" / "serve.token").write_text("x", encoding="utf-8")
+        for args in (["tickets"], ["check-plan"], ["ticket", "01", "start"]):
+            code, out = h.ap(*args)
+            self.assertEqual(code, 0, out)
+        self.code(h)
+        code, out = h.ap("ticket", "01", "land", "--message", "T01: каркас")
+        self.assertEqual(code, 0, out)
 
     def test_a_bad_plan_is_recorded_and_a_red_land_commits_nothing(self):
         h = self.project()

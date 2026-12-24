@@ -14,6 +14,7 @@ SKILL = os.path.join(os.path.dirname(HERE), "skills", "shopfloor")
 TOOLS = os.path.join(SKILL, "tools")
 sys.path.insert(0, TOOLS)
 import migrate  # noqa: E402
+import worktrees  # noqa: E402
 
 MEMORY = """<!-- autopilot:start -->
 # Мой Autopilot для теплицы
@@ -170,7 +171,8 @@ class Migrate(unittest.TestCase):
         self.assertIn("`.shopfloor/2026-11-01-old/`", read(base, "PROGRESS.md"))
         ignore = read(root, ".gitignore").splitlines()
         self.assertIn(".shopfloor/serve.*", ignore)
-        self.assertEqual([x for x in ignore if ".autopilot" in x], [])
+        self.assertEqual([x for x in ignore if ".autopilot" in x], ["/.autopilot/"])
+        self.assertIn("/.claude/agents/autopilot-*.md", ignore)
         self.assertEqual(len(ignore), len(set(ignore)))
         self.assertIn("AUTOPILOT_HOME", out)
         hint = next(x for x in out.splitlines() if "git add" in x).split("перенос: ", 1)[1]
@@ -232,6 +234,42 @@ class Migrate(unittest.TestCase):
         self.assertIn("shopfloor:start", read(root, "AGENTS.md"))
         self.assertIn("`.shopfloor/2026-11-01-old/`", read(base, "PROGRESS.md"))
         self.assertEqual(self.tool(base, SIGNED), (0, "signed True\n"))
+
+    def test_leftovers_line_survives_an_interrupted_and_a_repeated_move(self):
+        for eol in ("\n", "\r\n"):
+            text = ("/.autopilot/\n.autopilot/serve.*\n" + migrate.LEFTOVERS).replace("\n", eol)
+            want = ("/.shopfloor/\n.shopfloor/serve.*\n" + migrate.LEFTOVERS).replace("\n", eol)
+            self.assertEqual(migrate.renamed(text), want)                    # строка пользователя — новая, наша — прежняя
+            self.assertEqual(migrate.renamed(want.replace("/.shopfloor/" + eol, "", 1)), want.replace("/.shopfloor/" + eol, "", 1))
+        root = self.project()
+        self.assertEqual(self.migrate(root)[0], 0)
+        before = read(root, ".gitignore")
+        with open(os.path.join(root, ".shopfloor", migrate.MARK), "w") as f:  # оборвалось уже после правки .gitignore
+            f.write("x")
+        for _ in range(2):
+            code, out = self.migrate(root)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(read(root, ".gitignore"), before)
+        self.assertNotIn("/.shopfloor/", before.splitlines())
+
+    def test_leftovers_after_git_pull_do_not_make_the_tree_dirty(self):
+        first = self.project()
+        second = os.path.join(self.tmp, "second")
+        self.git(self.tmp, "clone", "-q", first, second)
+        os.makedirs(os.path.join(second, ".claude", "agents"), exist_ok=True)
+        for name in (".autopilot/serve.token", ".autopilot/run-log.jsonl", ".autopilot/local.py",
+                     ".claude/agents/autopilot-reviewer.md"):                                   # файлы вне git
+            with open(os.path.join(second, *name.split("/")), "w") as f:
+                f.write("x")
+        code, out = self.migrate(first)
+        self.assertEqual(code, 0, out)
+        for part in next(x for x in out.splitlines() if "git add" in x).split("перенос: ", 1)[1].split(" && "):
+            self.git(first, *shlex.split(part)[1:])
+        self.assertEqual(self.git(first, "status", "--porcelain"), "")
+        self.git(second, "pull", "-q")
+        self.assertEqual(sorted(os.listdir(os.path.join(second, ".autopilot"))), ["local.py", "run-log.jsonl", "serve.token"])
+        self.assertEqual(self.git(second, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertTrue(os.path.isdir(worktrees.create(second, "01")["cwd"]))
 
     def test_folder_brought_by_git_pull_gets_key_and_missing_record(self):
         root = self.project()

@@ -33,3 +33,7 @@ state.lock
 mockups/dashboard-2026/shots/*
 !mockups/dashboard-2026/shots/thumb-*.png
 graphify-out/
+# остатки старых имён после git pull (Shopfloor, ADR 0037)
+/.autopilot/
+/.claude/agents/autopilot-*.md
+/.codex/agents/autopilot-*.toml

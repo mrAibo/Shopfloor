@@ -24,6 +24,12 @@ ROLES = "(?:executor|reviewer|acceptance|explorer)"
 # Файлы проекта, где встречаются имена; PROGRESS.md и profile.md — живая память, а не архив.
 TEXTS = ("AGENTS.md", "CLAUDE.md", "CONTEXT.md", "GLOSSARY.md", ".gitignore", ".claude/settings.json",
          ".claude/settings.local.json", NEW + "/PROGRESS.md", NEW + "/profile.md")
+# После `git pull` на втором компьютере остаются файлы вне git: старая папка и профили. Без этих строк они видны git, и `land`
+# с worktree считают их чужими правками. Комментарий отличает блок от таких же строк пользователя: те переименовываются.
+LEFTOVERS = ("# остатки старых имён после git pull (Shopfloor, ADR 0037)\n"
+             "/.autopilot/\n/.claude/agents/autopilot-*.md\n/.codex/agents/autopilot-*.toml\n")
+_NOTE, *_LINES = LEFTOVERS.splitlines()
+KEPT = re.compile(r"(%s\r?\n(?:(?:%s)(?:\r?\n|$))*)" % (re.escape(_NOTE), "|".join(map(re.escape, _LINES))))
 # Только наши имена: слово «autopilot» в тексте пользователя может значить другое.
 NAMES = [
     # срез истории в памяти проекта должен находить и старые, и новые коммиты: до общих замен
@@ -47,9 +53,11 @@ NAMES = [
 
 def renamed(text):
     """Текст с новыми именами. Повтор на своём же результате ничего не меняет: прерванный перенос продолжается."""
-    for pattern, new in NAMES:
-        text = pattern.sub(new, text)
-    return text
+    parts = KEPT.split(text)                               # нечётные части — блок LEFTOVERS, он остаётся как есть
+    for i in range(0, len(parts), 2):
+        for pattern, new in NAMES:
+            parts[i] = pattern.sub(new, parts[i])
+    return "".join(parts)
 
 
 def _read(path):
@@ -139,6 +147,14 @@ def _same_run(record, state):
         return False
 
 
+def hide_leftovers(root):
+    """Блок LEFTOVERS в `.gitignore`, один раз."""
+    path = root / ".gitignore"
+    text = _read(path) if path.is_file() else ""
+    if _NOTE not in text:
+        path.write_bytes((text + ("\n" if text and not text.endswith("\n") else "") + LEFTOVERS).encode("utf-8"))
+
+
 def rename_profiles(root):
     """Профили агентов проекта — под новые имена. Файл с новым именем уже есть — старый остаётся. → (строки, пути)."""
     notes, touched = [], []
@@ -205,6 +221,7 @@ def move(root, stop_server, install):
     more, touched = rename_profiles(root)
     notes += more
     run_life.ensure_gitignore(str(new))
+    hide_leftovers(root)
     install()
     (new / MARK).unlink()
     left = sorted(k for k in os.environ if k.startswith("AUTOPILOT_"))
