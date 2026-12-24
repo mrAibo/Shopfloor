@@ -49,6 +49,7 @@
     python3 .autopilot/ap.py upgrade-tools              # обновить .autopilot/*.py из навыка (init и stage делают сами)
     python3 .autopilot/ap.py stage build done | fail --note "…"
     python3 .autopilot/ap.py add concerns "src/notify.ts:40 — два формата даты"
+    python3 .autopilot/ap.py remove concerns "src/notify.ts:40"   # исправлено или снято ревью: текст или его часть
     python3 .autopilot/ap.py add debt.emptyEnv TELEGRAM_BOT_TOKEN
     python3 .autopilot/ap.py coverage found=2 fixed=1 deferred=1 --item "R07 — отложено: …"
     python3 .autopilot/ap.py add report "Два формата даты в уведомлениях — оставлено"
@@ -2237,12 +2238,13 @@ def blocker_confirm(state, opt):
 
 
 def plan_items_by_ticket(state):
-    """Пункты плана по таскам прогона: {id таска: [текст…]} из файлов тасков (раздел критериев)."""
+    """Пункты плана по таскам прогона: {id таска: [текст…]} из файлов тасков (раздел критериев).
+    Ремонтных `F<n>` здесь нет: они появляются после ревью, их проверяет перепроверка ремонта."""
     import plan_items
     out = {}
     for tk in state.get("tickets") or []:
         files = ticket_files(run_dir(state), "%s-*.md" % tk["id"])
-        if len(files) != 1:
+        if tk["id"].startswith("F") or len(files) != 1:
             continue
         with open(files[0], encoding="utf-8") as stream:
             items = plan_items.parse_items(stream.read())
@@ -2382,6 +2384,18 @@ def cmd_add(state, pos):
     tgt.extend(dict.fromkeys(fresh))
     if fresh:
         log(state, "add", key=key, n=len(fresh))
+
+
+def cmd_remove(state, pos):
+    """remove concerns "текст или его часть" — замечание исправлено или снято; часть обязана указывать на одно."""
+    if len(pos) != 2 or pos[0] != "concerns" or not pos[1].strip():
+        die("remove concerns \"текст замечания или его часть\"")
+    concerns = state.get("concerns") or []
+    hit = [c for c in concerns if c == pos[1]] or [c for c in concerns if pos[1] in c]
+    if len(hit) != 1:
+        die("remove concerns: подходит замечаний: %d, нужно одно — уточни текст" % len(hit))
+    concerns.remove(hit[0])
+    return ["замечание снято: " + hit[0]]
 
 
 NUMBERS = {"coverage": ("found", "fixed", "deferred"), "blind": ("checked", "matched")}
@@ -3289,6 +3303,8 @@ def main():
                 log(state, "tier", v=state.get("tier"))
         elif cmd == "add":
             cmd_add(state, rest)
+        elif cmd == "remove":
+            notes += cmd_remove(state, rest)
         elif cmd == "blocker":
             cmd_blocker(state, rest, opt)
         elif cmd == "plan-fact":
@@ -3363,8 +3379,8 @@ def main():
 def compute_model_report(records, run):
     """По каждой модели: таски, доля сданных с первого раза, починки, токены на таск.
     Модель таска — у его последнего запуска исполнителя (эскалация Haiku → Sonnet — на Sonnet);
-    нет строки расхода или в ней нет модели — «не указана»."""
-    tickets, usage = {}, {}
+    нет строки расхода или в ней нет модели — модель маршрута из строк таска, нет и её — «не указана»."""
+    tickets, usage, model = {}, {}, {}
     for r in records:
         if not (isinstance(r, dict) and r.get("k") == "ticket" and run_key(r.get("run")) == run_key(run)):
             continue
@@ -3372,6 +3388,8 @@ def compute_model_report(records, run):
         if not isinstance(tid, str):
             continue
         t = tickets.setdefault(tid, {"done": False, "again": False, "repairs": 0})
+        if isinstance(r.get("model"), str) and r["model"]:
+            model[tid] = r["model"]
         if r.get("act") == "done":
             t["done"] = True
         elif r.get("act") == "repair":
@@ -3379,11 +3397,11 @@ def compute_model_report(records, run):
             t["again"] = True
         elif r.get("act") in ("retry", "fail"):
             t["again"] = True
-    model = {}
     for r in executor_rows(records, run):
         tid = row_ticket(r)
         if tid in tickets:
-            model[tid] = r.get("model") if isinstance(r.get("model"), str) and r.get("model") else UNKNOWN_MODEL
+            if isinstance(r.get("model"), str) and r["model"]:
+                model[tid] = r["model"]
             usage[tid] = usage.get(tid, 0) + _tokens(r, "input") + _tokens(r, "output")
     rows = {}
     for tid, t in tickets.items():

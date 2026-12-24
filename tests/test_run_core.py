@@ -232,6 +232,9 @@ class Life(Harness):
         run_life.finish_run(core, "готово")
         self.assertEqual(self.shape(core), self.shape(h.a))
         self.assertFalse(run_core.status(core)["run"]["dir"].endswith("--wip"))
+        report = h.ap("report-run")[1]
+        for sid in ("spec", "final"):                                              # этапы сданной сборки закончены
+            self.assertRegex(report, r"\| %s \| \S+ \| \S+T\S+ \| done \| \d+ \|" % sid)
         self.assertEqual(h.ap("reopen")[0], 0)
         run_life.reopen_run(core)
         self.assertEqual(self.shape(core), self.shape(h.a))

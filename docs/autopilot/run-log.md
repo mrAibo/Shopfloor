@@ -27,8 +27,8 @@ Every line has `t` (local time, ISO with offset), `run` (run folder name) and `k
 
 | `k` | Fields | When |
 |---|---|---|
-| `phase` | `id`, `act` = start / done / skip / fail | `stage` |
-| `ticket` | `id`, `act` = start / done / retry / fail / repair / review / escalate, `cause`; on `start` also `class` (from `class=` in the routing reason), `model`, `effort` (from `routing`, else `plannedRouting`) | `ticket NN <act>`; `cause` is `tests-failed` or the short tag from `--cause`; `escalate` is the single Haiku -> Sonnet move of `retry --cause tests --escalate` (`retry-policy.md`) |
+| `phase` | `id`, `act` = start / done / skip / fail | `stage`; `finish` writes `final` done. A stage closed by the run itself has no `done` line: `report-run` ends it when the next one starts |
+| `ticket` | `id`, `act` = start / done / retry / fail / repair / review / escalate, `cause`; on `start` also `class` (from `class=` in the routing reason), `model`, `effort` (from `routing`, else `plannedRouting`); on `escalate` the new `model` | `ticket NN <act>`; `cause` is `tests-failed` or the short tag from `--cause`; `escalate` is the single Haiku -> Sonnet move of `retry --cause tests --escalate` (`retry-policy.md`) |
 | `gate` | `g`, `ok`, `reason` | G1-G4 decided; `reason` = `plan-changed` after a plan change |
 | `tests` | `passed`, `failed`, `seconds`, `source` = ticket / host / manual | `tests N/M [--seconds S]`, `ticket ... --tests`, `worktree NN verify` (measured) |
 | `reset` | `what` = ticket / gate, `id`, `reason` | edited unfinished ticket (`ticket-edited`), `ticket NN reset` (`manual`), gate reset (`plan-changed`) |

@@ -317,7 +317,7 @@ def summarize(records, run=None, skipped=0):
     `skipped` — сколько строк не прочитано ранее; испорченные по структуре прибавляются."""
     records = list(records)
     skipped += sum(1 for r in records if not _sound(r))
-    rows = [r for r in records if _sound(r) and (run is None or r.get("run") == run)]
+    rows = [r for r in records if _sound(r) and (run is None or run_key(r.get("run")) == run_key(run))]
     out = {"run": run or (rows[-1].get("run") if rows else None), "skipped": skipped, "phases": [], "tickets": [],
            "gates": [], "tests": {"runs": 0, "seconds": 0, "passed": None, "failed": None},
            "resets": [], "waits": {"count": 0, "seconds": 0}, "tokens": []}
@@ -328,7 +328,7 @@ def summarize(records, run=None, skipped=0):
         except Exception:                                # отчёт не должен падать на одной строке
             out["skipped"] += 1
     for p in phases.values():
-        p["seconds"] = _seconds(p["start"], p["end"]) if p["end"] else None
+        p.pop("open")
     out["phases"], out["tickets"] = list(phases.values()), list(tickets.values())
     out["tokens"] = collapse_agents(out["tokens"])
     last = {}                                        # оркестратор: последняя строка на модель, как в compute_spend
@@ -339,15 +339,26 @@ def summarize(records, run=None, skipped=0):
     return out
 
 
+def _close_phase(p, t, act):
+    """Конец отрезка этапа; вернувшийся этап складывает отрезки, простой между ними не считается."""
+    if p["open"]:
+        p["seconds"] = (p["seconds"] or 0) + (_seconds(p["open"], t) or 0)
+    p["end"], p["act"], p["open"] = t, act, None
+
+
 def _fold(r, out, phases, tickets, open_waits):
     k, t = r.get("k"), r.get("t")
     if k == "phase":
-        p = phases.setdefault(r.get("id"), {"id": r.get("id"), "start": None, "end": None, "act": None})
+        p = phases.setdefault(r.get("id"), {"id": r.get("id"), "start": t, "end": None, "act": None,
+                                            "seconds": None, "open": t})
+        if r.get("act") == "start" or r.get("id") == "final":
+            for other in phases.values():                # открытый этап закрывает сам прогон, строки `done` нет
+                if other is not p and other["open"]:
+                    _close_phase(other, t, "done")
         if r.get("act") == "start":
-            p["start"] = p["start"] or t
+            p["open"], p["end"], p["act"] = p["open"] or t, None, None
         else:
-            p["start"] = p["start"] or t
-            p["end"], p["act"] = t, r.get("act")
+            _close_phase(p, t, r.get("act"))
     elif k == "ticket":
         x = tickets.setdefault(r.get("id"), {"id": r.get("id"), "starts": 0, "retries": 0,
                                              "repairs": 0, "fails": 0, "reviews": 0,

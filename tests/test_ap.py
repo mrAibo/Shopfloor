@@ -495,6 +495,15 @@ class Run(unittest.TestCase):
         self.assertEqual(self.stage("plan")["status"], "done")
 
     # ── lists and numbers ──────────────────────────────────────────────────
+    def test_remove_concerns_takes_exactly_one(self):
+        self.init()
+        self.ap("add", "concerns", "a.py:4 — раз", "a.py:40 — два", "a.py:4")
+        for text in ("a.py", "нет такого", " "):
+            self.assertEqual(self.ap("remove", "concerns", text)[0], 1, text)
+        self.ap("remove", "concerns", "a.py:4")                    # полное совпадение важнее части
+        self.ap("remove", "concerns", "два")
+        self.assertEqual(self.state()["concerns"], ["a.py:4 — раз"])
+
     def test_add_set_and_numbers(self):
         self.init()
         self.ap("add", "concerns", "src/x.ts:4 — два формата даты")

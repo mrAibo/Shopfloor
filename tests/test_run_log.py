@@ -109,6 +109,14 @@ class RunLogTests(unittest.TestCase):
         p = self.transcript(line, line.replace('"a"', '"b"'))
         self.assertEqual(run_log.usage_from_transcript(p, max_bytes=len(line) + 5)["turns"], 1)
 
+    def test_phase_without_done_ends_when_the_next_one_opens(self):
+        rows = [{"k": "phase", "run": "r", "t": "2026-01-01T10:%02d:00+00:00" % m, "id": i, "act": a}
+                for m, i, a in ((0, "spec", "start"), (2, "plan", "start"), (5, "spec", "start"),
+                                (6, "plan", "start"), (10, "final", "start"), (11, "final", "done"))]
+        rows.append(dict(rows[0], t="2026-01-01T10:20:00+00:00", id="build"))
+        got = {p["id"]: (p["act"], p["seconds"]) for p in run_log.summarize(rows)["phases"]}
+        self.assertEqual(got, {"spec": ("done", 180), "plan": ("done", 420), "final": ("done", 60), "build": (None, None)})
+
     def test_summary_and_share_report(self):
         run = "2026-01-01-secret-slug"
         t = lambda m: "2026-01-01T10:%02d:00+00:00" % m

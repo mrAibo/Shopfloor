@@ -435,14 +435,15 @@ class ReportRun(unittest.TestCase):
             t("02", "start"), spent("autopilot-executor-02-b", 200, 300, "sonnet"), t("02", "repair"), t("02", "done"),
             t("03", "start"), spent("autopilot-executor-03-c", 20, 40), t("03", "done"),
             t("04", "start"), spent("autopilot-executor-04-d", 100, 300, "haiku"), t("04", "retry"), t("04", "done"),
-            t("F1", "start"), t("F1", "done")])
+            t("F1", "start"), t("F1", "done"),
+            dict(t("05", "start"), model="haiku"), dict(t("05", "escalate"), model="sonnet"), t("05", "done")])
         code, out = h.ap("report-run")
         self.assertEqual(code, 0, out)
         block = out[out.index("## Модели"):].split("## Класс", 1)[0]
         self.assertIn("| модель | тасков | сдано с первого раза | починок | токенов на таск |", block)
         rows = [x for x in block.splitlines() if x.startswith("| ") and "модель" not in x]
         self.assertEqual(rows, ["| haiku | 2 | 50% | 0 | 700 |",
-                                "| sonnet | 1 | 0% | 1 | 500 |",
+                                "| sonnet | 2 | 50% | 1 | 250 |",
                                 "| не указана | 2 | 100% | 0 | 30 |"])      # таск 03 и fix-таск F1 (строки расхода нет)
 
 
