@@ -2,7 +2,7 @@
 
 Working digest of `phases/8-final.md`. **Read the full text only if something below is not enough** — and always read the full text for **the blind checker's prompt (round 1 and round 2) verbatim**, the report template, and the progress-file template: they are written out there and must be copied, not paraphrased.
 
-`ap.py stage final`. Three isolated subagents, one question each. Blind checker and ADR agent go out **in one message**; the memory agent after the checker returns (it needs the commands the checker proved). Each gets a routing brief / ready router verdict, `model`+`effort` in the call (ordinary run: blind checker `shopfloor-acceptance`; memory and ADR agents `shopfloor-executor`; strict: `roleAgents`). Never inherit Astra/Fable.
+`ap.py stage final`. Three isolated subagents, one question each. Blind checker and ADR agent go out **in one message**; the memory agent after the checker returns (it needs the commands the checker proved). Each gets a routing brief / ready router verdict, `model`+`effort` in the call (ordinary run: blind checker `shopfloor-acceptance`; memory and ADR agents `shopfloor-executor`; strict: `roleAgents`). Never inherit Astra/Fable. **Ordinary Claude Code run only:** router answer `blocked` with exactly `No verified host capabilities` → launch the agent, passing that answer's `model` and `effort` in the call. Any other `blocked` reason = no spawn; strict runs, Codex, the Fable/Astra ban and Opus approval are unchanged.
 
 | Agent | Receives | Never receives |
 |---|---|---|
