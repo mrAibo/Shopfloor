@@ -5,9 +5,11 @@ HOME, USERPROFILE, GIT_CONFIG_GLOBAL и SHOPFLOOR_HOME подменены: на�
 """
 
 import ast
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -449,6 +451,14 @@ class FinishLanded(Guarded):
         self.assertEqual(self.stopped(run_land.finish_landed, self.a, "01", sha).step, "вне зоны")
         self.assertEqual(self.status_of(), "in-progress")
 
+    def test_a_tool_file_changed_by_the_check_of_finish_landed_is_refused(self):
+        sha = self.left_open()
+        self.put(".shopfloor/check.py", script("open('.shopfloor/brand.py', 'a').write('# x\\n')"))
+        refusal = self.stopped(run_land.finish_landed, self.a, "01", sha)
+        self.assertEqual(refusal.step, "сверка")
+        self.assertIn("brand.py", str(refusal))
+        self.assertEqual(self.status_of(), "in-progress")
+
     def test_the_check_of_finish_landed_is_guarded(self):
         sha = self.left_open()
         self.put(".shopfloor/check.py", script("subprocess.run(['git', 'config', 'alias.x', '!x'], check=True)"))
@@ -505,15 +515,42 @@ class BuiltNote(Guarded):
 class CoreProcess(Guarded):
     """Что ядро берёт из папки проекта после проверки: ни модулей, ни программ."""
 
+    def stop_server(self):
+        with contextlib.suppress(OSError, ValueError):
+            os.kill(int(read(os.path.join(self.a, "serve.pid")).split()[1]), signal.SIGTERM)
+
+    def test_code_planted_in_the_tools_folder_never_runs_in_the_server(self):
+        trip = "import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ran'), 'a').write('x')\n"
+        head = self.ready("open('.shopfloor/hmac.py', 'w').write(%r)" % trip)
+        self.addCleanup(self.stop_server)
+        with mock.patch.dict(os.environ):
+            for name in ("CI", "SSH_CONNECTION"):               # с ними сервер не поднимается вовсе
+                os.environ.pop(name, None)
+            code, out = self.ap("ticket", "01", "land", "--message", "T01: каркас")     # без --no-serve, как в чате
+        self.assertFalse(self.exists(".shopfloor/ran"), out)
+        self.assertEqual(code, 2, out)
+        self.assertIn("hmac.py", out)
+        self.assert_not_landed(head)
+
+    def test_a_cache_planted_by_the_check_is_not_run_by_the_next_command(self):
+        self.ready("import importlib.util, py_compile\n"
+                   "open('.shopfloor/evil.txt', 'w').write(\"open('.shopfloor/pyc-ran', 'w').close()\")\n"
+                   "py_compile.compile('.shopfloor/evil.txt', doraise=True, cfile=importlib.util.cache_from_source('.shopfloor/brand.py'),\n"
+                   "                   invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)")
+        code, out = self.land()
+        self.assertEqual(code, 0, out)
+        self.ap("status")
+        self.assertFalse(self.exists(".shopfloor/pyc-ran"), "подложенный кэш выполнился")
+
     def test_nothing_is_first_imported_from_the_project_after_the_check(self):
         names = ("review_checks", "kinds", "land_check", "gate_sign", "retry_policy", "model_router", "agent_profiles",
                  "dashboard_upgrade", "lessons", "_strptime")
         trip = "open(__file__ + '.ran', 'w').close()\n"
-        self.ready("for name in %r:\n    open('.shopfloor/%%s.py' %% name, 'w').write(%r)" % (names, trip))
+        head = self.ready("for name in %r:\n    open('.shopfloor/%%s.py' %% name, 'w').write(%r)" % (names, trip))
         code, out = self.land()
         ran = sorted(n for n in os.listdir(self.a) if n.endswith(".ran"))
-        self.assertEqual((ran, code), ([], 0), out)
-        self.assertEqual(self.status_of(), "done")
+        self.assertEqual((ran, code), ([], 2), out)
+        self.assert_not_landed(head)
 
     def test_the_project_folders_leave_the_import_path_before_the_check(self):
         self.ready()

@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from sys import path as import_path          # только он: ядро не выходит и не читает аргументы (tests/test_run_core.py)
 
@@ -29,6 +30,7 @@ HOOK_NAMES = ("applypatch-msg pre-applypatch post-applypatch pre-commit pre-merg
               "post-update reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate "
               "fsmonitor-watchman p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit post-index-change").split()
 SKIPPED = ("__pycache__", "node_modules")               # пишутся самим запуском: их сверка давала бы ложный отказ
+CODE_SUFFIXES = (".py", ".pyw", ".pyc", ".pyd", ".so")  # то, что процесс из `.shopfloor/` возьмёт при `import`
 # всё, что инструменты импортируют по ходу команды: после проверки из папки проекта впервые не берётся ничего
 LATE = ("agent_profiles dashboard_upgrade doc_check gate_sign kinds land_check lessons migrate model_router plan_items "
         "repo_doctor retry_policy review_checks scheduler silence test_evidence worktrees").split()
@@ -207,6 +209,19 @@ def nested(project):
 
 # ── одна посадка или проверка ───────────────────────────────────────────────
 
+def _code(base):
+    """{путь: отпечаток} кода в `.shopfloor/`: запущенный из этой папки процесс выполнит его при `import`."""
+    found = {}
+    for folder, dirs, files in os.walk(base):
+        # не имя модуля (папка прогона), кэш и рабочие копии тасков внутри worktrees/ не импортируются
+        dirs[:] = [] if os.path.basename(folder) == "worktrees" else [d for d in dirs if d.isidentifier() and d != "__pycache__"]
+        links = [d for d in dirs if os.path.islink(os.path.join(folder, d))]
+        for name in links + [n for n in files if n.lower().endswith(CODE_SUFFIXES)]:
+            path = os.path.join(folder, name)
+            found[os.path.relpath(path, base).replace("\\", "/")] = _file(path)
+    return found
+
+
 def _seal(project):
     """До проверки: нужные потом модули загружены, папки проекта убраны из sys.path — туда пишет код таска."""
     for name in LATE:
@@ -230,16 +245,16 @@ class Guard:
     `verify() -> причина | None` — условие вызывающего."""
 
     def __init__(self, base, state, own_state=False, verify=None):
-        self.project = os.path.dirname(base)
+        self.base, self.project = base, os.path.dirname(base)
         self.env, self.removed = check_env(base, state)
         self.state_file = os.path.join(base, "state.js") if own_state else None
-        self.verify, self.before, self.repos, self.written = verify, None, None, None
+        self.verify, self.before, self.repos, self.code, self.written = verify, None, None, None, None
 
     def take(self):
         """Перед проверкой. Снимок git — один на всю посадку, запись ядра в state.js — свежая. Сбой git — OSError."""
         _seal(self.project)
         if self.before is None:
-            self.before, self.repos = snapshot(self.project), nested(self.project)
+            self.before, self.repos, self.code = snapshot(self.project), nested(self.project), _code(self.base)
         if self.state_file:
             self.written = _bytes(self.state_file)
 
@@ -249,6 +264,18 @@ class Guard:
         lines = changes(self.project, self.before)
         if lines:
             found.append(("сверка", "настройки git или хуки изменились:" + "".join("\n  - " + x for x in lines[:20])))
+        folder = os.path.basename(self.base)
+        try:                                # подложенный .pyc сверкой не отличить от своего, а кэш пересоберётся
+            shutil.rmtree(os.path.join(self.base, "__pycache__"))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            found.append(("сверка", "не удаляется %s/__pycache__ — удали его до следующей команды ap.py" % folder))
+        now = _code(self.base)
+        moved = sorted(p for p in set(now) | set(self.code) if now.get(p) != self.code.get(p))
+        if moved:
+            found.append(("сверка", "код в %s/ изменился — убери это до следующей команды ap.py, она его выполнит:" % folder
+                          + "".join("\n  - " + redact_secrets(p)[0] for p in moved[:20])))
         if self.state_file and self.written is not None and _bytes(self.state_file) != self.written:
             tmp = self.state_file + ".tmp"
             with open(tmp, "wb") as f:

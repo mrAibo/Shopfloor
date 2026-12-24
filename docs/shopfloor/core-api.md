@@ -103,7 +103,9 @@ The check and the hooks of the commit run the code of the ticket, so landing is 
   `SHOPFLOOR_HOME`. A line of `interfaces.md`, «Переменные проверки: `NAME`, `NAME2`», gives named variables back.
 - The processes they leave behind are ended, also after a success.
 - The effective git settings and the hooks folder, also those of nested repositories, are compared right after the check
-  and again after the commit. A difference before the commit means no commit; after it the ticket stays open.
+  and again after the commit.
+- Code in `.shopfloor/` is compared too: a new or changed file is refused before anything is started from that folder.
+  `.shopfloor/__pycache__` is removed after the check. A difference before the commit means no commit; after it the ticket stays open.
 - The commit must hold what was checked. A project hook that changes only the files of the ticket gets one more check.
 
 The core process itself takes nothing from the project: before the check it loads the modules it will need and removes the
