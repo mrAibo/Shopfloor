@@ -31,7 +31,7 @@ The strict-run, `--apply` and Opus parts of Phase 4 live in `phases/4-plan-stric
 
 1. Phase 4 creates `tickets/01-*.md`, `02-*.md`, etc. and validates their requirements/zones/dependencies with `ap.py tickets` and `ap.py check-plan`.
 2. `ap.py plan-models --provider openai` **automatically** scores *all* published tickets in one run, selects a tier and exact model/Effort, and stores `plannedRouting` for each. Without a trusted catalog, the result is **`blocked`/advisory** with the diagnostic `No verified host capabilities`. This is a useful readable proposal, **not** verified provider availability.
-3. After obtaining actual *host*-supported capability data and confirming **model selection** (and effort only if supported), one `ap.py plan-models --provider openai --capabilities .autopilot/model-capabilities.json --apply` **atomically validates the full plan** and creates all approved native project profiles. **`--apply` requires a successful, still-current G3 `ap.py check-plan`:** the exact ticket and requirement contract **and** the manifest statuses at validation must still match. If G3 is missing/failed, a ticket or requirement changes, statuses change, a model/Effort pair is unavailable, or a profile conflicts, the batch is refused *before* any profile is created. Run `tickets`, `check-plan`, and recalculate/reapply the plan after reviewing the changes; never silently downgrade or skip G3.
+3. After obtaining actual *host*-supported capability data and confirming **model selection** (and effort only if supported), one `ap.py plan-models --provider openai --capabilities .shopfloor/model-capabilities.json --apply` **atomically validates the full plan** and creates all approved native project profiles. **`--apply` requires a successful, still-current G3 `ap.py check-plan`:** the exact ticket and requirement contract **and** the manifest statuses at validation must still match. If G3 is missing/failed, a ticket or requirement changes, statuses change, a model/Effort pair is unavailable, or a profile conflicts, the batch is refused *before* any profile is created. Run `tickets`, `check-plan`, and recalculate/reapply the plan after reviewing the changes; never silently downgrade or skip G3.
 4. Phase 5 calls exact already assigned `agentType`, only after checking the profile integrity and live host functionality. **A profile on disk does not prove GUI dispatch or the effective model.** If actual host selection cannot be established, no subagent is spawned. An explicitly chosen `--sequential-host` run does not create named child agents and rejects `plan-models`.
 
 Example of an automatic table (illustrative **policy**, not measured runtime):
@@ -115,7 +115,7 @@ Scores of 0–25 use `cheap`, 26–55 `balanced`, 56–100 `strong`. High risk i
 The default provider and tier policy remains fully usable without a policy
 file. To change one profile without losing the other tiers or provider,
 create a JSON file inside the application project, for example
-`.autopilot/model-policy.json`:
+`.shopfloor/model-policy.json`:
 
 ```json
 {
@@ -143,10 +143,10 @@ must advertise and enforce the exact selected model/Effort.
 For an active ticket, route using that same policy file:
 
 ```bash
-python3 .autopilot/ap.py ticket 01 route --provider anthropic \
+python3 .shopfloor/ap.py ticket 01 route --provider anthropic \
   --model haiku --effort medium --reason "small task, approved profile" \
-  --capabilities .autopilot/model-capabilities.json \
-  --policy .autopilot/model-policy.json
+  --capabilities .shopfloor/model-capabilities.json \
+  --policy .shopfloor/model-policy.json
 ```
 
 The `ticket route` command passes the **same file** to both the model
@@ -174,9 +174,9 @@ Create the *runtime* capability advertisement from what Codex or Claude Code **a
 Usage:
 
 ```bash
-python3 .autopilot/model_router.py .autopilot/<run>/tickets/02-example.md \
+python3 .shopfloor/model_router.py .shopfloor/<run>/tickets/02-example.md \
   --provider anthropic \
-  --capabilities .autopilot/model-capabilities.json
+  --capabilities .shopfloor/model-capabilities.json
 ```
 
 OpenAI example: `--provider openai` and capability entries for `gpt-6-luna` and `gpt-6.1-sol`.
@@ -186,33 +186,33 @@ Exit 0 + `"status": "ready"` means *eligible for host dispatch*. Exit 2 + `"stat
 The agent records an approved decision for the dashboard:
 
 ```bash
-python3 .autopilot/ap.py ticket 02 route --provider anthropic \
+python3 .shopfloor/ap.py ticket 02 route --provider anthropic \
   --model haiku --effort low \
   --reason "limited documentation edit; low risk" \
-  --capabilities .autopilot/model-capabilities.json
+  --capabilities .shopfloor/model-capabilities.json
 ```
 
-The `route` event recomputes the model recommendation and checks the capabilities file, then creates a **native project agent** at `.claude/agents/autopilot-executor-<ticket>.md` or `.codex/agents/autopilot-executor-<ticket>.toml`, records its name/path/SHA256 in state, and sets `verified=true`. On strict starts, the SHA256 must still match. Start new runs with `ap.py init ... --strict-routing` to enforce presence of that checked assignment at `ticket ... start`. This does **not** cryptographically authenticate the capabilities file or prove that an external harness billed the selected model. The recorded assignment is a plan, not proof that tokens were billed to that model. The dashboard shows cost as unavailable until real usage telemetry is connected.
+The `route` event recomputes the model recommendation and checks the capabilities file, then creates a **native project agent** at `.claude/agents/shopfloor-executor-<ticket>.md` or `.codex/agents/shopfloor-executor-<ticket>.toml`, records its name/path/SHA256 in state, and sets `verified=true`. On strict starts, the SHA256 must still match. Start new runs with `ap.py init ... --strict-routing` to enforce presence of that checked assignment at `ticket ... start`. This does **not** cryptographically authenticate the capabilities file or prove that an external harness billed the selected model. The recorded assignment is a plan, not proof that tokens were billed to that model. The dashboard shows cost as unavailable until real usage telemetry is connected.
 
 ## Native Codex and Claude Code agent profiles
 
 `agent_profiles.py` creates project-scoped agent definitions with explicit model and reasoning effort (without launching agents):
 
 ```bash
-python3 .autopilot/agent_profiles.py --root . \
-  --ticket ".autopilot/<run>/tickets/01-example.md" \
-  --provider anthropic --capabilities .autopilot/model-capabilities.json \
+python3 .shopfloor/agent_profiles.py --root . \
+  --ticket ".shopfloor/<run>/tickets/01-example.md" \
+  --provider anthropic --capabilities .shopfloor/model-capabilities.json \
   --role executor --install
 ```
 
-For Codex use `--provider openai`; it writes `.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`, `model`, `model_reasoning_effort`. Claude writes `.claude/agents/<name>.md` with `model` and `effort` frontmatter. Agents are named `autopilot-executor-...` and must be launched by that **exact name**. Existing files are left untouched unless identical (idempotent). Claude Code sees only agents that existed when its session started, so a strict Claude run creates every profile at the end of Phase 4 and continues in a new session (`claude-code.md`). Once a ticket has `routing`, that record is authoritative: `ticket NN route` drops the ticket's earlier advisory `plannedRouting`. Project/managed configuration and environment variables may override lower-priority settings; confirm host behavior.
+For Codex use `--provider openai`; it writes `.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`, `model`, `model_reasoning_effort`. Claude writes `.claude/agents/<name>.md` with `model` and `effort` frontmatter. Agents are named `shopfloor-executor-...` and must be launched by that **exact name**. Existing files are left untouched unless identical (idempotent). Claude Code sees only agents that existed when its session started, so a strict Claude run creates every profile at the end of Phase 4 and continues in a new session (`claude-code.md`). Once a ticket has `routing`, that record is authoritative: `ticket NN route` drops the ticket's earlier advisory `plannedRouting`. Project/managed configuration and environment variables may override lower-priority settings; confirm host behavior.
 
 When `ap.py ticket NN route ...` runs, it generates the executor profile, saves `agentType`, `agentFile` and a SHA256 hash; strict `start` checks this hash. This validates the project file, **not** the actual model chosen by an external process.
 
 ### Claude Code optional PreToolUse gate
 
 ```bash
-python .autopilot/claude_agent_guard.py --install-hook --root .
+python .shopfloor/claude_agent_guard.py --install-hook --root .
 ```
 
 This opt-in command merges a project hook into `.claude/settings.json`, preserving unrelated settings. During an unfinished `strictRouting` run it denies generic `Agent`/`Task` calls, premium/inherited profiles, explicit model/effort overrides, missing capability entries, and executor profiles whose hash no longer matches the approved route. The `SubagentStart` event **cannot** prevent spawning; `PreToolUse` can deny a tool invocation. Hooks can be disabled or bypassed by the host, so this is not a sandbox/security guarantee. Only enable this project-wide guard when you intend to route every subagent through Shopfloor definitions; it will intentionally reject generic Explore calls during a strict run.
@@ -245,7 +245,7 @@ Default concurrency is two, with a hard policy maximum of three; never launch ag
 
 ## Main session model
 
-Routing covers subagents only; the model of your main session is your choice and usually the biggest cost, because it lives through the whole run and re-reads its growing context at every step. For ordinary work run `/shopfloor` on Sonnet. Opus is worth it only for a complex or fuzzy idea: (1) start `/shopfloor` on Opus through briefing, spec and plan (`check-plan` green, plan approved); (2) open a new chat in the same folder with Sonnet selected (desktop: model picker; CLI: `claude --model sonnet` or `/model sonnet` before typing); (3) type `/shopfloor` — the run resumes at Phase 5 from `.autopilot/` (`phases/0-resume.md`) and the fresh chat starts with a small context. Leave the old chat idle. Phase 4 offers this at the end of the plan. In one small measured run (T13, 3 tickets, Claude desktop app) the main session on Opus was about 1.40 USD and all three subagents together about 0.054 USD (~96 % of the estimate); a terminal run (T15, 2 tickets, Opus) came to about 1.20 USD. These are `cost.usage` estimates, not subscription charges, from small runs; larger projects shift the share toward subagents.
+Routing covers subagents only; the model of your main session is your choice and usually the biggest cost, because it lives through the whole run and re-reads its growing context at every step. For ordinary work run `/shopfloor` on Sonnet. Opus is worth it only for a complex or fuzzy idea: (1) start `/shopfloor` on Opus through briefing, spec and plan (`check-plan` green, plan approved); (2) open a new chat in the same folder with Sonnet selected (desktop: model picker; CLI: `claude --model sonnet` or `/model sonnet` before typing); (3) type `/shopfloor` — the run resumes at Phase 5 from `.shopfloor/` (`phases/0-resume.md`) and the fresh chat starts with a small context. Leave the old chat idle. Phase 4 offers this at the end of the plan. In one small measured run (T13, 3 tickets, Claude desktop app) the main session on Opus was about 1.40 USD and all three subagents together about 0.054 USD (~96 % of the estimate); a terminal run (T15, 2 tickets, Opus) came to about 1.20 USD. These are `cost.usage` estimates, not subscription charges, from small runs; larger projects shift the share toward subagents.
 
 ## Development status and limits
 

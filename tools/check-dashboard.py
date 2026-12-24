@@ -20,7 +20,7 @@ def main():
     if not source:
         print("Dashboard has no inline scripts", file=sys.stderr)
         return 2
-    with tempfile.TemporaryDirectory(prefix="autopilot-js-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="shopfloor-js-") as tmp:
         for i, js in enumerate(source):
             output = pathlib.Path(tmp) / ("inline-%s.js" % i)
             output.write_text(js, encoding="utf-8")

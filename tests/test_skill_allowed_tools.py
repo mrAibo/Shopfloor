@@ -8,9 +8,9 @@ SKILL = ROOT / "skills" / "shopfloor" / "SKILL.md"
 
 
 def doc_files():
-    """README×3, every docs/autopilot page and every markdown under skills/ — not a hand-kept list."""
+    """README×3, every docs/shopfloor page and every markdown under skills/ — not a hand-kept list."""
     found = {ROOT / n for n in ("README.md", "README.ru.md", "README.de.md")}
-    found.update((ROOT / "docs" / "autopilot").glob("*.md"))
+    found.update((ROOT / "docs" / "shopfloor").glob("*.md"))
     found.update((ROOT / "skills").rglob("*.md"))
     return sorted(found)
 
@@ -41,7 +41,7 @@ class SkillAllowedToolsTests(unittest.TestCase):
     def test_every_rule_is_bash_ap_py_only(self):          # bootstrap и doctor из папки навыка — по запросу, без маски
         for rule in self.rules():
             with self.subTest(rule=rule):
-                self.assertRegex(rule, r"^Bash\((python3?|py -3) \.autopilot/(ap|controller)\.py \*\)$")
+                self.assertRegex(rule, r"^Bash\((python3?|py -3) \.shopfloor/(ap|controller)\.py \*\)$")
 
     def test_no_mask_lets_a_foreign_script_or_inline_code_through(self):
         import fnmatch
@@ -58,18 +58,18 @@ class SkillAllowedToolsTests(unittest.TestCase):
     def test_doc_scan_covers_every_docs_page_and_the_resume_phase(self):
         names = {p.relative_to(ROOT).as_posix() for p in doc_files()}
         self.assertGreaterEqual(len(names), 20)
-        self.assertIn("docs/autopilot/sequential-host.md", names)
+        self.assertIn("docs/shopfloor/sequential-host.md", names)
         self.assertIn("skills/shopfloor/phases/0-resume.md", names)
 
     def test_worktrees_land_example_names_the_zone(self):
-        text = (ROOT / "docs" / "autopilot" / "worktrees.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs" / "shopfloor" / "worktrees.md").read_text(encoding="utf-8")
         lands = [l for l in text.splitlines() if "worktrees.py land" in l]
         self.assertTrue(lands)
         for line in lands:
             self.assertIn("--zone", line)
 
     def test_claude_code_doc_states_key_per_machine_and_run_record_per_project(self):
-        text = (ROOT / "docs" / "autopilot" / "claude-code.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs" / "shopfloor" / "claude-code.md").read_text(encoding="utf-8")
         for needle in ("belongs to the machine", "belongs to the project", "runs/<sha256",
                        "moved or renamed", "reads as unsigned", "rewrite or delete the record"):
             self.assertIn(needle, text)
@@ -79,8 +79,8 @@ class SkillAllowedToolsTests(unittest.TestCase):
         # Both scripts under all three launchers must be pre-approved.
         for script in ("ap.py", "controller.py"):
             for launcher in ("python", "python3", "py -3"):
-                self.assertIn("Bash(%s .autopilot/%s *)" % (launcher, script), rules)
-        launch = re.compile(r"\b(python3?|py -3(?:\.\d+)?)\s+(\.autopilot/(?:ap|controller)\.py)\b")
+                self.assertIn("Bash(%s .shopfloor/%s *)" % (launcher, script), rules)
+        launch = re.compile(r"\b(python3?|py -3(?:\.\d+)?)\s+(\.shopfloor/(?:ap|controller)\.py)\b")
         for path in doc_files():
             name = path.relative_to(ROOT).as_posix()
             text = path.read_text(encoding="utf-8")

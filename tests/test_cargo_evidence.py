@@ -22,19 +22,19 @@ class CargoEvidenceTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.git("init", "-q")
-        self.git("config", "user.name", "Autopilot Cargo Test")
+        self.git("config", "user.name", "Shopfloor Cargo Test")
         self.git("config", "user.email", "test@example.invalid")
         (self.root / ".gitignore").write_text(
-            ".autopilot/worktrees/\ntarget/\n", encoding="utf-8")
+            ".shopfloor/worktrees/\ntarget/\n", encoding="utf-8")
         (self.root / "Cargo.toml").write_text(
-            '[package]\nname = "autopilot_fixture"\nversion = "0.1.0"\nedition = "2021"\n',
+            '[package]\nname = "shopfloor_fixture"\nversion = "0.1.0"\nedition = "2021"\n',
             encoding="utf-8")
         (self.root / "src").mkdir()
         (self.root / "src" / "lib.rs").write_text(
             "pub fn add(a: i32, b: i32) -> i32 { a - b }\n", encoding="utf-8")
         (self.root / "tests").mkdir()
         (self.root / "tests" / "smoke.rs").write_text(
-            "use autopilot_fixture::add;\n"
+            "use shopfloor_fixture::add;\n"
             "#[test]\nfn adds() { assert_eq!(add(2, 3), 5); }\n",
             encoding="utf-8")
         generate = subprocess.run(
@@ -157,7 +157,7 @@ class CargoEvidenceTests(unittest.TestCase):
 
     def test_ignored_rust_source_blocks_verification(self):
         ignore = self.wt / ".gitignore"
-        ignore.write_text(".autopilot/worktrees/\ntarget/\nhidden_helper.rs\n")
+        ignore.write_text(".shopfloor/worktrees/\ntarget/\nhidden_helper.rs\n")
         (self.wt / "hidden_helper.rs").write_text("pub fn hidden() {}\n")
         with self.assertRaisesRegex(test_evidence.EvidenceError, "Ignored Cargo"):
             test_evidence.verify(self.root, "01", self.base, "cargo:smoke")
@@ -165,7 +165,7 @@ class CargoEvidenceTests(unittest.TestCase):
     def test_ignored_rust_after_success_invalidates_evidence(self):
         proof = test_evidence.verify(self.root, "01", self.base, "cargo:smoke")
         ignore = self.wt / ".gitignore"
-        ignore.write_text(".autopilot/worktrees/\ntarget/\nhidden.rs\n")
+        ignore.write_text(".shopfloor/worktrees/\ntarget/\nhidden.rs\n")
         (self.wt / "hidden.rs").write_text("pub fn bypass() {}\n")
         with self.assertRaises(test_evidence.EvidenceError):
             test_evidence.check(self.root, "01", self.base, proof)

@@ -34,7 +34,7 @@
 - Spec or tickets that exist only in the dialogue.
 - The dashboard disagreeing with the chat — a stage still active after you moved on, a ticket running while the screen says it has not started, `state.js` edited by hand.
 - The announced depth and the spec diverge: a bare restatement of the brief at normal or deep, any `A##` at strict.
-- G2 or G4 judged by you, or a blind checker / coverage checker / memory agent handed the spec, the manifest or the tickets — or left free to open `.autopilot/`.
+- G2 or G4 judged by you, or a blind checker / coverage checker / memory agent handed the spec, the manifest or the tickets — or left free to open `.shopfloor/`.
 - The report composed from memory instead of from the files and the checkers' returns.
 - A T2+ run that ended with no ADR.
 - The finished project never actually run.
@@ -47,7 +47,7 @@
 - A process question outside manual — which tracker, which memory file, ticket granularity.
 - A requirement quietly narrowed to whatever worked, or the spec amended with no `D##`.
 - Two tickets in one context or one commit; a commit that took files outside the ticket's zone, or swept in work the user had in the tree.
-- The orchestrator editing a file outside `.autopilot/`, the memory files, `.gitignore` and `.env.example`.
+- The orchestrator editing a file outside `.shopfloor/`, the memory files, `.gitignore` and `.env.example`.
 - A diff or a raw test log read into the orchestrator's context.
 - A дозапрос carrying more than the reviewer's `BLOCKING` lines.
 - A reviewer kept alive across tickets, a ticket marked `Ревью: да` finished without its review, or a wave held back to wait for one.
@@ -55,4 +55,4 @@
 - A subagent launched without `interfaces.md` or `prompts/executor.md`, or finishing without the contract block.
 - A secret asked for, repeated back, or written anywhere.
 - A dependency the spec never decided on installed without the decision being made, or anything installed outside the project — global tools, system packages.
-- Text outside the `autopilot` markers edited, the user's own memory file written into without their yes, or a run ending with neither a memory file nor a proposal.
+- Text outside the `shopfloor` markers edited, the user's own memory file written into without their yes, or a run ending with neither a memory file nor a proposal.

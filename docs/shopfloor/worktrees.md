@@ -20,12 +20,12 @@ operator-reviewed test workflow outside strict isolated automation.
 ```powershell
 # Run from the PRIMARY repository, not inside the worktree.
 # Must be an existing test module committed in the worktree baseline.
-py -3 .autopilot/ap.py worktree 01 verify --suite test_calc.py
+py -3 .shopfloor/ap.py worktree 01 verify --suite test_calc.py
 # If Python unittest reports actual passes and the Git-visible source did not change:
-py -3 .autopilot/ap.py worktree 01 finalize
-py -3 .autopilot/ap.py worktree 01 land
-py -3 .autopilot/ap.py ticket 01 done --commit <landedSHA>
-py -3 .autopilot/ap.py worktree 01 release
+py -3 .shopfloor/ap.py worktree 01 finalize
+py -3 .shopfloor/ap.py worktree 01 land
+py -3 .shopfloor/ap.py ticket 01 done --commit <landedSHA>
+py -3 .shopfloor/ap.py worktree 01 release
 ```
 
 `verify` executes the literal interpreter command
@@ -81,10 +81,10 @@ can run project tests independently from the worktree, then call:
 # Prevent Python tests from creating unwanted __pycache__/ artifacts.
 $env:PYTHONDONTWRITEBYTECODE = "1"
 py -3 -m unittest -q test_calc.py   # EXAMPLE; run inside worker cwd
-py -3 .autopilot/ap.py worktree 01 finalize --tests 2/0
-py -3 .autopilot/ap.py worktree 01 land --tests 2/0
-py -3 .autopilot/ap.py ticket 01 done --commit <landedSHA>
-py -3 .autopilot/ap.py worktree 01 release
+py -3 .shopfloor/ap.py worktree 01 finalize --tests 2/0
+py -3 .shopfloor/ap.py worktree 01 land --tests 2/0
+py -3 .shopfloor/ap.py ticket 01 done --commit <landedSHA>
+py -3 .shopfloor/ap.py worktree 01 release
 ```
 
 `finalize` creates a single host-side Git commit **only** when test totals are
@@ -111,7 +111,7 @@ Git integration but **before** the state file is saved, do not cherry-pick again
 Use:
 
 ```bash
-python .autopilot/ap.py worktree 03 recover --tests 34/0
+python .shopfloor/ap.py worktree 03 recover --tests 34/0
 ```
 
 This validates the source commit, exact cherry-pick marker and stable patch ID,
@@ -133,7 +133,7 @@ retry a controlled landing; after continuation, verify provenance and use
 The read-only scheduler command
 
 ```bash
-python .autopilot/ap.py schedule --max-parallel 2
+python .shopfloor/ap.py schedule --max-parallel 2
 ```
 
 outputs JSON `selected` actions `route`, `prepare`, `start`; its
@@ -149,19 +149,19 @@ commit setup file changes such as `.gitignore` before worktree preparation.
 Run the following commands from the **primary project directory**:
 
 ```bash
-python .autopilot/ap.py worktree 03 prepare
-python .autopilot/ap.py ticket 03 start
+python .shopfloor/ap.py worktree 03 prepare
+python .shopfloor/ap.py ticket 03 start
 # Dispatch the executor with cwd returned by prepare; it writes exactly one
 # Git commit to that detached checkout (it must not edit the primary sources).
-python .autopilot/ap.py worktree 03 land --tests 34/0
-python .autopilot/ap.py ticket 03 done --commit <landedCommit>
-python .autopilot/ap.py worktree 03 release  # only AFTER accepted done
+python .shopfloor/ap.py worktree 03 land --tests 34/0
+python .shopfloor/ap.py ticket 03 done --commit <landedCommit>
+python .shopfloor/ap.py worktree 03 release  # only AFTER accepted done
 ```
 
 `ap.py worktree 03 status` reports the current checkout state. Dependencies
 must be satisfied before `prepare`. Landing checks that an executor has exactly
 one clean commit directly after its recorded base and the main **source** checkout
-is clean; the changing internal `.autopilot` run ledger is excluded from that
+is clean; the changing internal `.shopfloor` run ledger is excluded from that
 cleanliness check. The worktree landing step records the actual integrated SHA
 after cherry-pick (it can differ from the source SHA). Ticket `done` rejects
 unlanded or mismatched commits. `release` will remove only a clean worktree
@@ -181,17 +181,17 @@ truly isolated. If it cannot, run work sequentially.
 
 ```bash
 # From the project root, after the base commit is established:
-python .autopilot/worktrees.py create 03 --root . --base HEAD
-# Returns .autopilot/worktrees/T03; launch the executor with this exact cwd.
+python .shopfloor/worktrees.py create 03 --root . --base HEAD
+# Returns .shopfloor/worktrees/T03; launch the executor with this exact cwd.
 
 # Executor edits and commits in its detached worktree; no direct edits in the primary tree.
-python .autopilot/worktrees.py status 03 --root .
+python .shopfloor/worktrees.py status 03 --root .
 
 # The orchestrator serializes integration, verifies tests and lands ONE commit:
-python .autopilot/worktrees.py land 03 --root . --base <base-commit-SHA> --zone <path>
+python .shopfloor/worktrees.py land 03 --root . --base <base-commit-SHA> --zone <path>
 
 # Only after verifying the landed change, explicitly discard detached source:
-python .autopilot/worktrees.py remove 03 --root . --acknowledge-loss
+python .shopfloor/worktrees.py remove 03 --root . --acknowledge-loss
 ```
 
 The baseline commit is recorded when the worktree is created. `land` requires a clean primary checkout, clean executor checkout and exactly one commit after that base. On merge conflicts, it aborts the cherry-pick. It does **not** automatically resolve conflicts or repair tests. Never remove a worktree with uncommitted files.
@@ -204,7 +204,7 @@ The `--acknowledge-loss` option is deliberately explicit because cherry-picking 
 - Each parallel executor must use separate temp directories, services, ports, database schemas and build outputs. Git isolation alone does not isolate PostgreSQL or other shared services.
 - Do not run `land` for multiple executors simultaneously. The primary Git tree is a single-writer integration target.
 - A task that creates multiple commits, has uncommitted modifications, or needs history rewrites requires explicit manual integration rather than automatic `land`.
-- `.autopilot/worktrees/` must be Git-ignored. Reused dependency installations may need their own isolated setup.
+- `.shopfloor/worktrees/` must be Git-ignored. Reused dependency installations may need their own isolated setup.
 
 ## Dependency copy (`worktrees.link_deps`)
 

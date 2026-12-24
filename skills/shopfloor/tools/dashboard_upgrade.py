@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Safely refresh a project's copied Dashboard HTML without resetting its run.
 
-The template belongs to the installed Autopilot skill. Project state.js is the
+The template belongs to the installed Shopfloor skill. Project state.js is the
 authority; no application source code or ticket ledger is modified.
 """
 import argparse
@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 
+import brand
 import state_io
 
 
@@ -39,11 +40,11 @@ def read_project_state(path):
 
 def prepare(project, template):
     root = Path(project).resolve()
-    storage = root / ".autopilot"
+    storage = root / brand.FOLDER
     page = storage / "dashboard.html"
     state_path = storage / "state.js"
     if not storage.is_dir():
-        raise UpgradeError("This project has no .autopilot folder")
+        raise UpgradeError("This project has no .shopfloor folder")
     if page.is_symlink() or state_path.is_symlink():
         raise UpgradeError("Refusing symlinked project Dashboard/state")
     if not page.is_file() or not state_path.is_file():
@@ -95,7 +96,7 @@ def upgrade(project, template, backup_dir=None, dry_run=False):
               "project": slug, "dashboard": str(page), "backup": None}
     if dry_run or unchanged:
         return result
-    folder = Path(backup_dir) if backup_dir else Path(tempfile.gettempdir()) / "autopilot-dashboard-backups"
+    folder = Path(backup_dir) if backup_dir else Path(tempfile.gettempdir()) / "shopfloor-dashboard-backups"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder.is_symlink():
         raise UpgradeError("Backup folder must not be a symlink")
@@ -130,7 +131,7 @@ def upgrade(project, template, backup_dir=None, dry_run=False):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--project", default=".", help="Existing Autopilot project path")
+    p.add_argument("--project", default=".", help="Existing Shopfloor project path")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--backup-dir", type=Path)
     args = p.parse_args(argv)

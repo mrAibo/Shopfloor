@@ -1,10 +1,12 @@
-"""Уроки сборки (`.autopilot/lessons.md`) и профиль проекта (`.autopilot/profile.md`).
-Пишет только в `.autopilot/`; урок без секретов, абсолютных путей и переводов строки."""
+"""Уроки сборки (`.shopfloor/lessons.md`) и профиль проекта (`.shopfloor/profile.md`).
+Пишет только в `.shopfloor/`; урок без секретов, абсолютных путей и переводов строки."""
 import datetime as dt
 import hashlib
 import json
 import os
 import re
+
+import brand
 
 LESSONS_LIMIT_BYTES = 2048
 DEFAULT_MAX = 5
@@ -143,8 +145,8 @@ def profile_text(root, check=None):
 
 
 def refresh_profile(root, check=None):
-    """Пишет `.autopilot/profile.md`, только если текст изменился → записано ли."""
-    path = os.path.join(root, ".autopilot", "profile.md")
+    """Пишет `.shopfloor/profile.md`, только если текст изменился → записано ли."""
+    path = os.path.join(root, brand.FOLDER, "profile.md")
     text = profile_text(root, check)
     try:
         with open(path, encoding="utf-8") as f:

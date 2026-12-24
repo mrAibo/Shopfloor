@@ -22,6 +22,7 @@ import codex_dispatch
 import codex_capabilities
 import spend_guard
 import controller
+import brand
 import worktrees
 
 
@@ -77,9 +78,9 @@ def consent_preflight(root, ticket, executable=None, sandbox="workspace-write",
 
 
 def receipt_dir(root):
-    base = Path(root) / ".autopilot"
+    base = Path(root) / brand.FOLDER
     if not base.is_dir() or base.is_symlink():
-        raise BridgeError("Unsafe project Autopilot directory")
+        raise BridgeError("Unsafe project Shopfloor directory")
     receipts = base / "gui-dispatch"
     if receipts.is_symlink():
         raise BridgeError("Refusing redirected dispatch receipts directory")
@@ -91,7 +92,7 @@ def receipt_dir(root):
 
 
 def receipt_path(root, ticket):
-    return Path(root) / ".autopilot" / "gui-dispatch" / (ticket + ".json")
+    return Path(root) / brand.FOLDER / "gui-dispatch" / (ticket + ".json")
 
 
 def receipt_status(root, ticket):

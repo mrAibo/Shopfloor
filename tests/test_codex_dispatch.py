@@ -22,21 +22,21 @@ class DispatchTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Autopilot CI")
+        self.git("config", "user.name", "Shopfloor CI")
         (self.root / ".gitignore").write_text(
-            ".autopilot/worktrees/\n.codex/agents/autopilot-*.toml\n", encoding="utf-8")
+            ".shopfloor/worktrees/\n.codex/agents/shopfloor-*.toml\n", encoding="utf-8")
         (self.root / "README.md").write_text("Synthetic, no secrets.\n", encoding="utf-8")
         self.git("add", ".gitignore", "README.md")
         self.git("commit", "-qm", "bootstrap")
-        a = self.root / ".autopilot"
+        a = self.root / ".shopfloor"
         ticketdir = a / "test-run" / "tickets"
         ticketdir.mkdir(parents=True)
         ticket = ticketdir / "01-hello.md"
         ticket.write_text("# T01 — docs\nUpdate README safely.", encoding="utf-8")
-        profile = self.root / ".codex" / "agents" / "autopilot-executor-01-hello.toml"
+        profile = self.root / ".codex" / "agents" / "shopfloor-executor-01-hello.toml"
         profile.parent.mkdir(parents=True)
         profile.write_text(
-            'name = "autopilot-executor-01-hello"\n'
+            'name = "shopfloor-executor-01-hello"\n'
             'description = "Test"\n'
             'model = "gpt-6-luna"\n'
             'model_reasoning_effort = "low"\n'
@@ -54,8 +54,8 @@ class DispatchTests(unittest.TestCase):
                           "routing": {
                               "provider": "openai", "verified": True,
                               "model": "gpt-6-luna", "effort": "low",
-                              "agentType": "autopilot-executor-01-hello",
-                              "agentFile": ".codex/agents/autopilot-executor-01-hello.toml",
+                              "agentType": "shopfloor-executor-01-hello",
+                              "agentFile": ".codex/agents/shopfloor-executor-01-hello.toml",
                               "profileSha": hashlib.sha256(profile.read_bytes()).hexdigest()},
                           "worktree": {"status": "prepared",
                                        "cwd": wt["cwd"],
@@ -69,7 +69,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def save(self):
-        (self.root / ".autopilot" / "state.js").write_text(
+        (self.root / ".shopfloor" / "state.js").write_text(
             "window.STATE =\n" + json.dumps(self.state), encoding="utf-8")
 
     def checked(self):
@@ -77,7 +77,7 @@ class DispatchTests(unittest.TestCase):
             self.root, "01", executable=Path(sys.executable))
 
     def test_load_state_accepts_bom_and_reports_corruption(self):
-        state_file = self.root / ".autopilot" / "state.js"
+        state_file = self.root / ".shopfloor" / "state.js"
         state_file.write_bytes(bytes([0xEF, 0xBB, 0xBF]) + state_file.read_bytes() + b";")
         self.assertEqual(codex_dispatch.load_state(self.root)["tickets"][0]["id"], "01")
         self.checked()
@@ -125,7 +125,7 @@ class DispatchTests(unittest.TestCase):
             self.checked()
 
     def test_refuses_unpublished_ticket_change(self):
-        ticket = self.root / ".autopilot" / "test-run" / "tickets" / "01-hello.md"
+        ticket = self.root / ".shopfloor" / "test-run" / "tickets" / "01-hello.md"
         ticket.write_text("Changed ticket instructions", encoding="utf-8")
         with self.assertRaisesRegex(codex_dispatch.DispatchError, "changed"):
             self.checked()
@@ -141,7 +141,7 @@ class DispatchTests(unittest.TestCase):
         self.assertIsNone(codex_dispatch.parse_usage("not JSON")[1])
 
     def test_single_flight_blocks_duplicate_model_invocation(self):
-        lock = self.root / ".autopilot" / "dispatch-01.lock"
+        lock = self.root / ".shopfloor" / "dispatch-01.lock"
         with codex_dispatch.single_flight(self.root, "01"):
             self.assertTrue(lock.is_file())
             with self.assertRaisesRegex(codex_dispatch.DispatchError, "Existing dispatch lock"):
@@ -150,7 +150,7 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(lock.exists())
 
     def test_single_flight_releases_after_exception(self):
-        lock = self.root / ".autopilot" / "dispatch-01.lock"
+        lock = self.root / ".shopfloor" / "dispatch-01.lock"
         with self.assertRaisesRegex(RuntimeError, "simulated"):
             with codex_dispatch.single_flight(self.root, "01"):
                 raise RuntimeError("simulated")

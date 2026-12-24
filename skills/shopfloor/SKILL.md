@@ -3,7 +3,7 @@ name: shopfloor
 description: Builds an app, site, bot, or feature end-to-end from a dictated idea — requirements, briefing, spec, tickets, subagents, review, acceptance — with a live dashboard, for users who expect a finished result without reviewing specs or code. Starts only on /shopfloor; a bare /shopfloor resumes an interrupted run; /shopfloor audit writes a read-only findings report for an existing project.
 disable-model-invocation: true
 argument-hint: "[full|semi|interview|manual] [strict|deep] что нужно построить или путь к brief.md | audit[: фокус]"
-allowed-tools: Bash(python .autopilot/ap.py *) Bash(python3 .autopilot/ap.py *) Bash(py -3 .autopilot/ap.py *) Bash(python .autopilot/controller.py *) Bash(python3 .autopilot/controller.py *) Bash(py -3 .autopilot/controller.py *)
+allowed-tools: Bash(python .shopfloor/ap.py *) Bash(python3 .shopfloor/ap.py *) Bash(py -3 .shopfloor/ap.py *) Bash(python .shopfloor/controller.py *) Bash(python3 .shopfloor/controller.py *) Bash(py -3 .shopfloor/controller.py *)
 metadata:
   version: "2.8.0"
 ---
@@ -17,7 +17,8 @@ Shopfloor builds a dictated idea from words to a working project **in one dialog
 **The brief is the contract, not the design.** *Nothing may quietly vanish*: the user's words become a numbered manifest before anything else, and every phase is gated on it — what breaks naive vibecoding is a requirement that stopped existing around the third rewrite. And *the brief is a silhouette*: it describes the happy path and nothing underneath, so working out the empty states, failures and limits is legitimate work. How far to take it is the user's [depth](phases/0-modes.md) dial; depth that **detaches** from the brief is never allowed.
 
 **Invocation on existing code and recovery:** always inspect the
-current project directory and `.autopilot/state.js` **before any `init`**.
+current project directory and `.shopfloor/state.js` **before any `init`**.
+Only `.autopilot/`: 0-preflight.
 An already existing repository without Shopfloor state is a normal
 new run *on existing code* (preserve files, architecture and dirty Git
 changes). An unfinished `state.js` means **resume** the saved flight;
@@ -28,9 +29,9 @@ worktrees and tests before dispatch. Never invent recovered agent work.
 A finished run is a new feature or an explicitly requested `reopen`.
 See `phases/0-preflight.md` and the three language READMEs.
 
-**Audit is not a build.** When the first word after `/shopfloor` is `audit` in any language («аудит», «Audit»), optionally with a focus after it, read [`phases/audit.md`](phases/audit.md) **instead of every phase below**: read-only, no `init`, no run, one report in `.autopilot/audits/`. A path to an audit report (`/shopfloor .autopilot/audits/<file>.md`) is an ordinary build whose brief is the ticked findings (`phases/1-manifest.md`).
+**Audit is not a build.** When the first word after `/shopfloor` is `audit` in any language («аудит», «Audit»), optionally with a focus after it, read [`phases/audit.md`](phases/audit.md) **instead of every phase below**: read-only, no `init`, no run, one report in `.shopfloor/audits/`. A path to an audit report (`/shopfloor .shopfloor/audits/<file>.md`) is an ordinary build whose brief is the ticked findings (`phases/1-manifest.md`).
 
-**Product scope:** keep the original brief → manifest → briefing → spec → plan → build → review → acceptance experience intact. Optional host controllers and GUI-to-CLI fallbacks must not replace a verified native host workflow. Where the GUI cannot prove named-child model/Effort, a new run may explicitly select **`--sequential-host`**: one host-operated task at a time, Git-isolated with mandatory baseline-tracked host tests, **no claimed child/model enforcement**. Read [sequential host safety contract](../../docs/autopilot/sequential-host.md) before choosing it. The paid CLI bridge remains disabled. See [product scope and labs](../../docs/autopilot/scope-and-labs.md).
+**Product scope:** keep the original brief → manifest → briefing → spec → plan → build → review → acceptance experience intact. Optional host controllers and GUI-to-CLI fallbacks must not replace a verified native host workflow. Where the GUI cannot prove named-child model/Effort, a new run may explicitly select **`--sequential-host`**: one host-operated task at a time, Git-isolated with mandatory baseline-tracked host tests, **no claimed child/model enforcement**. Read [sequential host safety contract](../../docs/shopfloor/sequential-host.md) before choosing it. The paid CLI bridge remains disabled. See [product scope and labs](../../docs/shopfloor/scope-and-labs.md).
 
 ## Reading this skill
 
@@ -47,7 +48,7 @@ This file is the orchestrator: order, gates, the rules that never lose. Each pha
 | 6 Review | `phases/6-review.md` — at the first point review, and for the whole-branch review | reviewed code |
 | 8 Final | `phases/8-final.md`, and `phases/9-memory.md` before spawning | blind acceptance, memory, progress file, report |
 | — | `phases/0-resume.md` — instead of preflight, when resuming | |
-| — | `phases/audit.md` — instead of all phases, on `/shopfloor audit` | `.autopilot/audits/<YYYY-MM-DD>-audit.md`, nothing else |
+| — | `phases/audit.md` — instead of all phases, on `/shopfloor audit` | `.shopfloor/audits/<YYYY-MM-DD>-audit.md`, nothing else |
 | — | `phases/4-plan-strict.md` — in a strict Claude Code run (agents registered, new chat), or on a host that cannot `--apply` |  |
 | — | `phases/4-plan-opus.md` — only when `ap.py opus propose` lists candidates |  |
 | — | `phases/5-strict.md` — strict routing, `--isolated-tickets`, the host controller |  |
@@ -59,7 +60,7 @@ This file is the orchestrator: order, gates, the rules that never lose. Each pha
 | — | `phases/kind-refactor.md` — `kind=refactor`: green before and after, no edits to old tests | `baseline` |
 | — | `phases/kind-quick.md` — `kind=quick`: one ticket, short spec | |
 | — | `phases/5-parallel.md` — after a ticket returns: checks and review at once, one bundle message, silent agents | `ticket NN bundle`, `silence` |
-| — | `phases/9-lessons.md` — after `finish`: a light agent picks up to 5 lessons | `.autopilot/lessons.md`, `profile.md` |
+| — | `phases/9-lessons.md` — after `finish`: a light agent picks up to 5 lessons | `.shopfloor/lessons.md`, `profile.md` |
 | — | `phases/8-plan-fact.md` — before the report: the line «план: N из M» | |
 | — | `phases/9-memory.md` — also in Phase 5, when a ticket discovered something worth keeping | |
 | — | `phases/rationalizations.md` — on a failed gate, on catching yourself excusing something, once before the report | |
@@ -119,7 +120,7 @@ Binding on every phase; the phases do not restate it.
 ## Files this skill owns
 
 ```
-.autopilot/
+.shopfloor/
 ├── <YYYY-MM-DD>-<slug>--wip/   one run; the suffix comes off when it lands
 │   ├── <YYYY-MM-DD>-brief.md   the user's words, redacted; later changes appended
 │   ├── manifest.md             requirements and their status
@@ -143,11 +144,11 @@ docs/architecture.md, docs/adr/        at T2+: how it is built, and why
 CONTEXT.md                             at T2+: the project's words — or the user's own, only added to
 ```
 
-`.autopilot/` is committed — it is the user's record of what was promised and delivered. The memory file is the project as it stands for whoever opens it next; `docs/adr/` is why it stands that way; `CONTEXT.md` is what its words mean; `PROGRESS.md` is what is still open and what the user settled — the one file a session without Shopfloor updates; `spec.md` is throwaway once the work ships.
+`.shopfloor/` is committed — it is the user's record of what was promised and delivered. The memory file is the project as it stands for whoever opens it next; `docs/adr/` is why it stands that way; `CONTEXT.md` is what its words mean; `PROGRESS.md` is what is still open and what the user settled — the one file a session without Shopfloor updates; `spec.md` is throwaway once the work ships.
 
 ## Model routing (2.3 development)
 
-Before dispatch, **every subagent's** model and reasoning effort (executors, reviewers, exploration, memory, ADR, acceptance) are determined by `tools/model_router.py`, using the verified host capabilities and a fail-closed provider policy. OpenAI/Codex and Anthropic/Claude Code have separate profiles. Astra/Fable are not eligible subagent defaults. Opus is allowed only after the user's explicit confirmation (`ap.py opus approve --by-user`, signed with the gate key and bound to the run) for the named tickets and roles (repair, branch reviewer); the router never picks it alone — `ticket F<n> route` and `ap.py agent-for reviewer|repair` take the Opus profile by themselves, only when the signature holds. Fable stays closed under any spelling and any flag. A main orchestrator on an expensive model does not imply expensive workers. The route is logged per task and displayed on Dashboard 3.0. See `docs/autopilot/model-routing.md` in the repository; the skill alone cannot force an external harness to honor its selection.
+Before dispatch, **every subagent's** model and reasoning effort (executors, reviewers, exploration, memory, ADR, acceptance) are determined by `tools/model_router.py`, using the verified host capabilities and a fail-closed provider policy. OpenAI/Codex and Anthropic/Claude Code have separate profiles. Astra/Fable are not eligible subagent defaults. Opus is allowed only after the user's explicit confirmation (`ap.py opus approve --by-user`, signed with the gate key and bound to the run) for the named tickets and roles (repair, branch reviewer); the router never picks it alone — `ticket F<n> route` and `ap.py agent-for reviewer|repair` take the Opus profile by themselves, only when the signature holds. Fable stays closed under any spelling and any flag. A main orchestrator on an expensive model does not imply expensive workers. The route is logged per task and displayed on Dashboard 3.0. See `docs/shopfloor/model-routing.md` in the repository; the skill alone cannot force an external harness to honor its selection.
 
 ## Judgement
 
@@ -161,7 +162,7 @@ Numbers in this skill — tiers, question counts, wave widths — are **calibrat
 2. **A secret is never requested, echoed or written** — not into a file, a prompt, a commit or a report.
 3. **A fact about the user is never invented.** Prices, texts, addresses, accounts stay visible placeholders.
 4. **An irreversible or outward-facing action is a question** — deploy, publish, pay, message a third party, delete data, rewrite history.
-5. **The orchestrator does not write the project's code.** Its keyboard reaches `.autopilot/`, the memory files, `.gitignore`, `.env.example` and git; everything else goes to a subagent (`phases/5-subagents.md`). Running a generator command the plan declared in `interfaces.md` through `ap.py chore` is not writing code.
+5. **The orchestrator does not write the project's code.** Its keyboard reaches `.shopfloor/`, the memory files, `.gitignore`, `.env.example` and git; everything else goes to a subagent (`phases/5-subagents.md`). Running a generator command the plan declared in `interfaces.md` through `ap.py chore` is not writing code.
 
 ## When to use it
 

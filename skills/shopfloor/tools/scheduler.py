@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic Autopilot dispatch planner.
+"""Deterministic Shopfloor dispatch planner.
 
 Chooses at most two new tasks by default, respecting dependencies, active zones,
 prepared worktree reservations, verified routes and recorded-token thresholds.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Журнал прогона: .autopilot/run-log.jsonl, одна строка на событие, только метаданные.
+"""Журнал прогона: .shopfloor/run-log.jsonl, одна строка на событие, только метаданные.
 
 Журнал только пишет: `append` не бросает исключений, любой сбой — `False`. Он лежит вне
 state.js, отпечатков и подписанных гейтов. При размере больше 1 МБ файл уходит в
@@ -29,13 +29,13 @@ KINDS = {
     "spend": SPEND_FIELDS,
 }
 MACHINE_PATH = re.compile(r"[A-Za-z]:[\\/]|/(?:home|Users|root)/", re.I)
-ROLE = re.compile(r"autopilot-(executor|reviewer|explorer|acceptance)(?:-|$)")
+ROLE = re.compile(r"(?:shopfloor|autopilot)-(executor|reviewer|explorer|acceptance)(?:-|$)")
 TEXT_FIELDS = ("t", "run", "id", "act", "cause", "g", "reason", "what", "kind", "agent_type", "role",
                "source", "origin", "agent", "ticket", "class")
 
 
 def role_of(agent_type):
-    """Роль субагента по имени профиля `autopilot-<роль>` или `autopilot-<роль>-…` (ремонтный исполнитель — executor)."""
+    """Роль субагента по имени профиля `shopfloor-<роль>` или `shopfloor-<роль>-…` (ремонтный исполнитель — executor)."""
     m = ROLE.match(agent_type) if isinstance(agent_type, str) else None
     return m.group(1) if m else "agent"
 
@@ -50,7 +50,7 @@ def _clean(value):
     raise TypeError("поле журнала: только строка, число или bool")
 
 
-def append(autopilot_dir, kind, /, **fields):   # `kind` позиционный: у строки wait есть поле kind
+def append(shopfloor_dir, kind, /, **fields):   # `kind` позиционный: у строки wait есть поле kind
     """Дописать одну строку; `run` — имя прогона. Никогда не бросает, при сбое → False."""
     try:
         if kind not in KINDS:
@@ -59,25 +59,25 @@ def append(autopilot_dir, kind, /, **fields):   # `kind` позиционный:
                "run": _clean(fields.pop("run", None)), "k": kind}
         row.update({k: _clean(v) for k, v in fields.items() if k in KINDS[kind] and v is not None})
         line = json.dumps(row, ensure_ascii=False) + "\n"
-        path = os.path.join(autopilot_dir, NAME)
+        path = os.path.join(shopfloor_dir, NAME)
         try:
             big = os.path.getsize(path) > ROTATE_BYTES
         except OSError:
             big = False
         if big:
-            os.replace(path, os.path.join(autopilot_dir, ROTATED))
+            os.replace(path, os.path.join(shopfloor_dir, ROTATED))
         with open(path, "a", encoding="utf-8") as f:
             f.write(line)
         return True
     except Exception:
-        _count_failure(autopilot_dir)
+        _count_failure(shopfloor_dir)
         return False
 
 
-def _count_failure(autopilot_dir):
+def _count_failure(shopfloor_dir):
     """Число сбоев записи в run-log.fail: владелец видит, что журнал неполный. Не бросает."""
     try:
-        path = os.path.join(autopilot_dir, FAIL)
+        path = os.path.join(shopfloor_dir, FAIL)
         try:
             with open(path, encoding="utf-8") as f:
                 count = int(f.read().strip() or 0)
@@ -89,17 +89,17 @@ def _count_failure(autopilot_dir):
         pass
 
 
-def read_all(autopilot_dir):
+def read_all(shopfloor_dir):
     """Обе части журнала по порядку; битые строки и нечитаемые файлы молча пропускаются."""
-    return read_all_stats(autopilot_dir)[0]
+    return read_all_stats(shopfloor_dir)[0]
 
 
-def read_all_stats(autopilot_dir):
+def read_all_stats(shopfloor_dir):
     """(строки-словари обеих частей журнала, число нечитаемых непустых строк)."""
     rows, skipped = [], 0
     for name in (ROTATED, NAME):
         try:
-            with open(os.path.join(autopilot_dir, name), encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(shopfloor_dir, name), encoding="utf-8", errors="replace") as f:
                 lines = f.read().splitlines()
         except OSError:
             continue
@@ -247,7 +247,7 @@ def usage_by_agent(folder, since, until=None):
 
 def collapse_agents(rows):
     """Строки расхода (`executor`) без повторов: последняя строка на `agent`; строки журнала Claude Code
-    (с `agent`) профилей `autopilot-…` отбрасываются, только если хук записал строку с тем же `agent_type`:
+    (с `agent`) профилей `shopfloor-…` отбрасываются, только если хук записал строку с тем же `agent_type`:
     хук записал не всех агентов — расход остальных не теряется."""
     hooked = {r.get("agent_type") for r in rows if not r.get("agent") and r.get("role") != "orchestrator"}
     last, rest = {}, []
@@ -255,7 +255,7 @@ def collapse_agents(rows):
         a = r.get("agent")
         if not a:
             rest.append(r)
-        elif not (str(r.get("agent_type") or "").startswith("autopilot-") and r.get("agent_type") in hooked):
+        elif not (str(r.get("agent_type") or "").startswith(("shopfloor-", "autopilot-")) and r.get("agent_type") in hooked):
             last[a] = r
     return rest + list(last.values())
 

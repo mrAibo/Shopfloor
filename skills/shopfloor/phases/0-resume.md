@@ -1,11 +1,15 @@
 # Resuming an interrupted flight
 
-Read only when the project has `.autopilot/state.js` with
+Read only when the project has `.shopfloor/state.js` with
 `finishedAt: null` **and no other active writer owns this run**
 (`phases/0-preflight.md`). An empty `/shopfloor` invocation in a
-new session is an explicit request to resume **this existing project**,
+new session, «продолжи сборку» and the older «продолжи автопилот» are the same explicit request to resume **this existing project**,
 not to start another run. No agent runs in the background while the
 original conversation is closed.
+
+**An unfinished run in `.autopilot/`** (the folder's name before the rename, ADR 0037): `ap.py migrate` refuses it.
+Finish it in place, reading `.shopfloor` in these files as `.autopilot`: the tools inside that folder keep the old names
+(`python3 .autopilot/ap.py …`, profiles `autopilot-*`). After `finish` name the migrate command (`phases/0-preflight.md`).
 
 **Use the files as durable memory:** do not try to reconstruct the
 former chat's unrecorded thoughts, redo accepted stages, silently reask
@@ -13,17 +17,17 @@ answered questions, or run `init` on an unfinished run.
 
 1. **Read, in this order:** the project memory file indicated by
    `memoryFile` in `state.js` (usually `AGENTS.md` or `CLAUDE.md`);
-   `.autopilot/state.js` itself (`dir`, `skillDir`, `mode`, `depth`,
+   `.shopfloor/state.js` itself (`dir`, `skillDir`, `mode`, `depth`,
    `tier`, stages, tickets and any waiting question);
    `manifest.md` and `interfaces.md` in that run directory; all
    `*-brief.md` files there **oldest first**, including
    `## Дополнения`; optional `carried.md`; and
-   `.autopilot/PROGRESS.md` as complementary project history
+   `.shopfloor/PROGRESS.md` as complementary project history
    (never overriding the active `state.js`). Then read **only the
    file of the active phase**, not every phase in advance.
 2. **Inspect Git before any writes:** `git status --short --branch`,
    current `HEAD`, recorded ticket commits and any pending isolated
-   worktrees. Run `python3 .autopilot/ap.py commits`. A missing
+   worktrees. Run `python3 .shopfloor/ap.py commits`. A missing
    accepted commit may be due to branch checkout, reset or rebase;
    report the mismatch. Verify existing source and uncommitted diffs
    before changing the *ticket state*. Do **not** discard those changes,
@@ -33,11 +37,11 @@ answered questions, or run `init` on an unfinished run.
 3. **Restore the instruments:** use the current skill's Phase 0
    installation instructions (`phases/0-instruments.md`, §1) only
    after confirming no other session is writing the run: with no ticket
-   in `in-progress`/`review`/`repair`, `python3 .autopilot/ap.py upgrade-tools`
+   in `in-progress`/`review`/`repair`, `python3 .shopfloor/ap.py upgrade-tools`
    refreshes the `.py` tools from the skill (it also runs by itself at
    `stage <id>`); the manual `cp` of §1 stays only as a fallback before
-   the first `init` or when `.autopilot/ap.py` is missing. Run bare
-   `python3 .autopilot/ap.py` to reopen the existing Dashboard
+   the first `init` or when `.shopfloor/ap.py` is missing. Run bare
+   `python3 .shopfloor/ap.py` to reopen the existing Dashboard
    server/port; re-point the new pane or show the local URL.
    **Do not run `ap.py init`** and do not edit `state.js` manually.
 4. **Report one line of actual progress:** for example
@@ -64,7 +68,7 @@ answered questions, or run `init` on an unfinished run.
 8. **Continue from the verified frontier:** the active phase and
    next launchable ticket. The agent remains responsible for
    reconstruction and execution; the user should not be asked to
-   edit `.autopilot/` or resend the whole brief.
+   edit `.shopfloor/` or resend the whole brief.
 
 **Plan approved, build not started** (`plan` active or done, `baseCommit` set, no ticket started, `build` pending — typical after a plan-then-new-chat handoff on a cheaper model, or after `ap.py handoff` stopped a long chat, ADR 0034): go straight to Phase 5. Re-read `spec.md`, `interfaces.md` and the ticket files, run `check-plan` (must be green), then `ap.py stage build` and `phases/5-subagents.md`. No re-briefing, no re-planning, no second plan commit; only a red `check-plan` sends you back to `phases/4-plan.md`.
 
@@ -76,10 +80,10 @@ crashed and do not start a second writer. Follow
 `phases/0-preflight.md`, say which run is active and request
 an explicit choice of the continuing window.
 
-**Codex GUI strict-routing blocker:** if the run has not started any task and its only blocker is an unverified named subagent, inspect [sequential-host.md](../../../docs/autopilot/sequential-host.md) and use `py -3 .autopilot/ap.py execution sequential-host --no-serve` as an explicit, fail-closed opt-in. This preserves the existing run; never re-run `init`, edit `state.js` manually, or bypass Git/host-test requirements. The sequential acceptance verifier is currently Python-`unittest`-only; Rust/Node code remains blocked pending independently supported test evidence and a reviewed clean baseline.
+**Codex GUI strict-routing blocker:** if the run has not started any task and its only blocker is an unverified named subagent, inspect [sequential-host.md](../../../docs/shopfloor/sequential-host.md) and use `py -3 .shopfloor/ap.py execution sequential-host --no-serve` as an explicit, fail-closed opt-in. This preserves the existing run; never re-run `init`, edit `state.js` manually, or bypass Git/host-test requirements. The sequential acceptance verifier is currently Python-`unittest`-only; Rust/Node code remains blocked pending independently supported test evidence and a reviewed clean baseline.
 
-**Other cases:** an existing repository *without* `.autopilot/state.js`
-is a **new Autopilot run on existing code**, not a resume. A project
+**Other cases:** an existing repository *without* `.shopfloor/state.js`
+is a **new Shopfloor run on existing code**, not a resume. A project
 with a *completed* `finishedAt` starts a new feature run or, when
 explicitly extending that same completed run, follows the documented
 `reopen` path. None justifies overwriting existing application code.

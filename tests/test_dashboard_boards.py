@@ -23,8 +23,8 @@ const out = {pages: {}};
 (async () => {
   for (const [name, st] of Object.entries(input.fixtures)) for (const lang of ['en', 'ru'])
     out.pages[name + '/' + lang] = show(env(st, {}, false), lang);
-  // both boards stand on the page; the old "autopilot-boardmode" key is ignored and storage that throws changes nothing
-  out.boardmode = {base: show(env(input.fixtures.boards, {}, false), 'en'), tk: show(env(input.fixtures.boards, {'autopilot-boardmode': 'tk'}, false), 'en'),
+  // both boards stand on the page; the old "shopfloor-boardmode" key is ignored and storage that throws changes nothing
+  out.boardmode = {base: show(env(input.fixtures.boards, {}, false), 'en'), tk: show(env(input.fixtures.boards, {'shopfloor-boardmode': 'tk'}, false), 'en'),
     denied: show(env(input.fixtures.boards, {}, true), 'en')};
   // the side panel: open by click, close by button and by Esc, focus goes back to the card
   const p = env(input.fixtures.boards, {}, false), focused = [];
@@ -209,7 +209,7 @@ class Boards(unittest.TestCase):
         self.assertIn('data-rcol="read"', bm["base"])  # the requirement board ...
         self.assertEqual(len(ids(bm["base"])), 7)  # ... and the ticket board, both at once
         self.assertNotIn("rbmode", bm["base"])  # no switch between them
-        self.assertEqual(bm["tk"], bm["base"])  # "autopilot-boardmode" is not read
+        self.assertEqual(bm["tk"], bm["base"])  # "shopfloor-boardmode" is not read
         self.assertEqual(bm["denied"], bm["base"])  # storage that throws changes nothing
 
     # ---- the side panel

@@ -5,7 +5,7 @@
 ## Report a real model call
 
 ```bash
-python .autopilot/ap.py usage 03 --call-id claude:message-123 \
+python .shopfloor/ap.py usage 03 --call-id claude:message-123 \
   --input 5000 --output 1200 --cache-read 3000 --cache-write 400 \
   --source claude-jsonl
 ```
@@ -17,7 +17,7 @@ Claude and Codex differ in what they include in input and cache readings. **Do n
 ## Budget threshold
 
 ```bash
-python .autopilot/ap.py budget --tokens 120000
+python .shopfloor/ap.py budget --tokens 120000
 ```
 
 This sets a **threshold of recorded input + output tokens**. New `ticket start` events are blocked once recorded usage meets or exceeds it. It is *not* a pre-paid spending cap, cannot stop a running model turn mid-call, and can be circumvented if usage isn't reported. Displayed as a threshold, not a guaranteed account credit limit.

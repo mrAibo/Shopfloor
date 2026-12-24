@@ -52,14 +52,14 @@ class UsageByAgent(unittest.TestCase):
             "{не json",
             msg("m3", T % 4, usage=False),
             json.dumps({"type": "user", "timestamp": T % 5, "message": {"role": "user", "content": SECRET}})],
-            {"agentType": "autopilot-executor-01-x", "description": DESC})
+            {"agentType": "shopfloor-executor-01-x", "description": DESC})
         put_agent(self.d, "bbb", [msg("b1", T % 7, input_tokens=7)])                          # meta нет
         put_agent(self.d, "ccc", [msg("c1", T % 8, input_tokens=8)], "{битый")                # meta битый
         put_agent(self.d, "ddd", [msg("d1", "2026-06-01T08:00:00Z", input_tokens=1)])         # весь вне окна
         pathlib.Path(self.d, "other.jsonl").write_text(msg("x", T % 9, input_tokens=5), encoding="utf-8")
         got = run_log.usage_by_agent(self.d, SINCE)
         self.assertEqual(got, [
-            {"agent": "aaa", "agent_type": "autopilot-executor-01-x", "model": "claude-haiku-x", "first_at": T % 1,
+            {"agent": "aaa", "agent_type": "shopfloor-executor-01-x", "model": "claude-haiku-x", "first_at": T % 1,
              "turns": 2, "input": 8, "output": 10, "cache_read": 300, "cache_write": 30},
             {"agent": "bbb", "agent_type": "agent", "model": "claude-sonnet-x", "first_at": T % 7,
              "turns": 1, "input": 7, "output": 0, "cache_read": 0, "cache_write": 0},
@@ -92,14 +92,14 @@ class SpendSubagentsCommand(unittest.TestCase):
         tp, folder = session(hx)
         put_agent(folder, "aaa", [msg("m", T % 1, input_tokens=10, output_tokens=5, cache_read_input_tokens=70,
                                        cache_creation_input_tokens=20)],
-                  {"agentType": "autopilot-reviewer-x", "description": DESC})
+                  {"agentType": "shopfloor-reviewer-x", "description": DESC})
         code, out = hx.h.ap("spend-subagents", "--transcript", tp)
         self.assertEqual(code, 0, out)
         self.assertIn("расход субагентов", out)
         rows = self.sub_rows(hx)
         self.assertEqual([(r["k"], r["agent"], r["agent_type"], r["role"], r["model"], r["turns"], r["input"],
                            r["output"], r["cache_read"], r["cache_write"]) for r in rows],
-                         [("executor", "aaa", "autopilot-reviewer-x", "reviewer", "claude-sonnet-x", 1, 10, 5, 70, 20)])
+                         [("executor", "aaa", "shopfloor-reviewer-x", "reviewer", "claude-sonnet-x", 1, 10, 5, 70, 20)])
         raw = pathlib.Path(hx.h.a, "run-log.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(SECRET, raw)
         self.assertNotIn(DESC, raw)
@@ -114,10 +114,10 @@ class SpendSubagentsCommand(unittest.TestCase):
     def test_new_numbers_add_a_row_for_the_same_agent(self):
         hx = Harness(self)
         tp, folder = session(hx)
-        put_agent(folder, "aaa", [msg("m", T % 1, input_tokens=10)], {"agentType": "autopilot-reviewer-x"})
+        put_agent(folder, "aaa", [msg("m", T % 1, input_tokens=10)], {"agentType": "shopfloor-reviewer-x"})
         hx.h.ap("spend-subagents", "--transcript", tp)
         put_agent(folder, "aaa", [msg("m", T % 1, input_tokens=10), msg("n", T % 2, input_tokens=5)],
-                  {"agentType": "autopilot-reviewer-x"})
+                  {"agentType": "shopfloor-reviewer-x"})
         hx.h.ap("spend-subagents", "--transcript", tp)
         self.assertEqual([r["input"] for r in self.sub_rows(hx)], [10, 15])
 
@@ -178,13 +178,13 @@ class TicketByWindow(unittest.TestCase):
     def test_profile_ticket_wins_over_the_time_window(self):
         got = self.tickets_for([
             {"id": "02", "startedAt": "2026-06-01T11:00:00+00:00", "finishedAt": "2026-06-01T12:00:00+00:00"}],
-            agent_type="autopilot-executor-01-x")
+            agent_type="shopfloor-executor-01-x")
         self.assertEqual(got, ["01"])
 
     def test_reviewer_is_not_given_somebody_elses_ticket(self):
         got = self.tickets_for([
             {"id": "02", "startedAt": "2026-06-01T11:00:00+00:00", "finishedAt": "2026-06-01T12:00:00+00:00"}],
-            agent_type="autopilot-reviewer-x")
+            agent_type="shopfloor-reviewer-x")
         self.assertEqual(got, [None])
 
     def test_open_window_runs_until_now(self):
@@ -220,12 +220,12 @@ class DedupeInReaders(unittest.TestCase):
         self.assertEqual(sorted((e["agent"], e["input"]) for e in t["tokens"]), [("aaa", 10), ("bbb", 2)])
 
     def test_ticket_falls_back_to_profile_name(self):
-        s = self.ap.compute_spend([self.journal_row("autopilot-executor-07-x", "aaa", input=4)], RUN)
+        s = self.ap.compute_spend([self.journal_row("shopfloor-executor-07-x", "aaa", input=4)], RUN)
         self.assertEqual(list(s["byTicket"]), ["07"])
 
-    def test_hook_rows_win_over_journal_rows_of_autopilot_agents(self):
-        hook = row("autopilot-executor-01-x", role="executor", input=100, output=0)
-        mine = self.journal_row("autopilot-executor-01-x", "aaa", input=100)
+    def test_hook_rows_win_over_journal_rows_of_shopfloor_agents(self):
+        hook = row("shopfloor-executor-01-x", role="executor", input=100, output=0)
+        mine = self.journal_row("shopfloor-executor-01-x", "aaa", input=100)
         other = self.journal_row("general-purpose", "bbb", input=5)
         s = self.ap.compute_spend([hook, mine, other], RUN)
         self.assertEqual((s["byRole"]["executor"]["n"], s["byRole"]["executor"]["input"]), (1, 100))
@@ -238,7 +238,7 @@ class DedupeInReaders(unittest.TestCase):
 
     def test_orchestrator_row_is_not_a_hook_row(self):
         orch = row(None, role="orchestrator", agent_type=None, input=1)
-        mine = self.journal_row("autopilot-executor-01-x", "aaa", input=100)
+        mine = self.journal_row("shopfloor-executor-01-x", "aaa", input=100)
         self.assertEqual(self.ap.compute_spend([orch, mine], RUN)["byRole"]["executor"]["input"], 100)
 
 
@@ -259,7 +259,7 @@ class SessionTranscriptPrefix(unittest.TestCase):
 
     def find(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.cfg}), \
-                mock.patch.object(self.ap, "A", self.proj + "/.autopilot"):
+                mock.patch.object(self.ap, "A", self.proj + "/.shopfloor"):
             return self.ap.session_transcript()
 
     def test_truncated_name_is_found_by_common_prefix_and_decoys_lose(self):

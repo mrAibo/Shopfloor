@@ -1,10 +1,10 @@
 # Phase 3 — Spec
 
-`ap.py stage spec`. Turn the manifest and the answers into `.autopilot/<dir>/spec.md` — the contract for executors and reviewers. The user sees two lines; the file is the spec.
+`ap.py stage spec`. Turn the manifest and the answers into `.shopfloor/<dir>/spec.md` — the contract for executors and reviewers. The user sees two lines; the file is the spec.
 
-**An existing codebase is explored first.** When Phase 0 found code, one subagent on a verified cheaper permitted model (ordinary Claude Code run: `autopilot-explorer`, `5-host-claude.md`) answers the orchestrator's **narrow questions** (a list of «what exactly to find, in which files» — never «study the whole project») and writes `.autopilot/<dir>/notes.md`: where things live, conventions, the commands that run it, and **the exact names of the entities, fields and functions the work will touch** — so boundaries match the existing code and two parallel tickets do not call one field `blockedSince` and `blockedOn`. Every executor reads it instead of exploring. The scout works from those questions or from a ready `context-pack.md`.
+**An existing codebase is explored first.** When Phase 0 found code, one subagent on a verified cheaper permitted model (ordinary Claude Code run: `shopfloor-explorer`, `5-host-claude.md`) answers the orchestrator's **narrow questions** (a list of «what exactly to find, in which files» — never «study the whole project») and writes `.shopfloor/<dir>/notes.md`: where things live, conventions, the commands that run it, and **the exact names of the entities, fields and functions the work will touch** — so boundaries match the existing code and two parallel tickets do not call one field `blockedSince` and `blockedOn`. Every executor reads it instead of exploring. The scout works from those questions or from a ready `context-pack.md`.
 
-**The scout also writes a context pack.** When a ticket is cut for a Haiku or other cheap executor (`phases/4-plan.md`), the exploring subagent — on the `cheap_read` profile, Haiku at low effort — leaves `.autopilot/<dir>/context-pack.md` for the executors: the excerpts of the files they will touch (path and line range, the lines themselves) and the signatures of the interfaces they call, in one file, so the executor does not spend its first steps exploring. The pack is read-only material: no instructions, no secrets, no machine paths. `ap.py report-run` shows the tokens the readers spent, so the saving can be compared. An executor reads the pack first and **reads the source itself for anything the pack skips** (`prompts/executor.md`).
+**The scout also writes a context pack.** When a ticket is cut for a Haiku or other cheap executor (`phases/4-plan.md`), the exploring subagent — on the `cheap_read` profile, Haiku at low effort — leaves `.shopfloor/<dir>/context-pack.md` for the executors: the excerpts of the files they will touch (path and line range, the lines themselves) and the signatures of the interfaces they call, in one file, so the executor does not spend its first steps exploring. The pack is read-only material: no instructions, no secrets, no machine paths. `ap.py report-run` shows the tokens the readers spent, so the saving can be compared. An executor reads the pack first and **reads the source itself for anything the pack skips** (`prompts/executor.md`).
 
 **After a landed run, `carried.md` comes in twice** (`phases/0-preflight.md` §5). Its «Изменено после сборки» goes to the exploring subagent with the brief «эти места менялись после прошлой сборки — опиши их по коду, как они есть сейчас». Its «Договорились» goes into `interfaces.md` under the project rules, word for word: a spec section that would break one is rewritten or, if the new brief asks for exactly that, put to the user as one line — never decided by you.
 
@@ -59,7 +59,7 @@ Fresh-context executors build one project only if **module boundaries are alread
 
 For every unit: **what it owns**, **what it exposes** (signatures other units call — names and shapes, not implementations; names in English, never transliterated Russian, unless the existing code does otherwise), **what it hides**. Then the **test seams** — a subset of those boundaries, the fewer the better, existing ones preferred. Boundaries follow the depth pass, not the requirement list; a boundary no ticket crosses is not a boundary; a few deep modules beat many shallow ones.
 
-**Write this straight into `.autopilot/<dir>/interfaces.md`** under «Границы, решённые в спецификации» (every executor reads it first); the spec keeps only a pointer. In manual this is the part of the spec gate worth discussing — expensive to change later.
+**Write this straight into `.shopfloor/<dir>/interfaces.md`** under «Границы, решённые в спецификации» (every executor reads it first); the spec keeps only a pointer. In manual this is the part of the spec gate worth discussing — expensive to change later.
 
 ## The file
 
@@ -108,10 +108,10 @@ Which section covers which requirement lives in the manifest's «Где» column
 
 **1. Your own pass.** Every manifest row: `open` → `in-spec` with its section in «Где», or → `deferred` with its «Вне рамок» line. **Zero `open`**, or the spec is incomplete — write the missing section.
 
-**2. The independent coverage check** — you cannot see what you did not write. After an approved routing decision (verified provider capabilities; restricted models forbidden), spawn a subagent (ordinary Claude Code run: `autopilot-reviewer`, with `model` and `effort` in the call; `5-host-claude.md`) with **exactly the named files** — every `*-brief.md` in `dir`, oldest first, and `spec.md` — never the manifest, the conversation or a summary; and forbid looking further — the files sit in `.autopilot/` beside the manifest:
+**2. The independent coverage check** — you cannot see what you did not write. After an approved routing decision (verified provider capabilities; restricted models forbidden), spawn a subagent (ordinary Claude Code run: `shopfloor-reviewer`, with `model` and `effort` in the call; `5-host-claude.md`) with **exactly the named files** — every `*-brief.md` in `dir`, oldest first, and `spec.md` — never the manifest, the conversation or a summary; and forbid looking further — the files sit in `.shopfloor/` beside the manifest:
 
 > Открой только названные файлы и больше ничего — ни `manifest.md`,
-> ни остальное содержимое `.autopilot/`. Твоя ценность в том, что ты
+> ни остальное содержимое `.shopfloor/`. Твоя ценность в том, что ты
 > не видел, как автор спецификации читал задачу. Не вызывай скиллы
 > и не запускай своих агентов.
 >

@@ -7,12 +7,12 @@ worker or a missing test suite stops execution rather than fabricating success.
 
 ## Commands
 
-After Phase 0 installed `.autopilot/controller.py` in the actual project:
+After Phase 0 installed `.shopfloor/controller.py` in the actual project:
 
 ```powershell
-py -3 .autopilot/controller.py --root .               # read-only next step
-py -3 .autopilot/controller.py --root . --advance     # one safe host step
-py -3 .autopilot/controller.py --root . --suite test_calc.py --advance
+py -3 .shopfloor/controller.py --root .               # read-only next step
+py -3 .shopfloor/controller.py --root . --advance     # one safe host step
+py -3 .shopfloor/controller.py --root . --suite test_calc.py --advance
 ```
 
 `--advance` is deliberately a **single step**, not a hidden background loop.

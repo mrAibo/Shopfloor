@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 
+import brand
 from codex_dispatch import choose_binary
 
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
@@ -64,9 +65,9 @@ def discover(exe, timeout=30):
 
 def save_capabilities(root, models, binary, overwrite=False):
     root = Path(root).resolve()
-    ap = root / ".autopilot"
+    ap = root / brand.FOLDER
     if not ap.is_dir():
-        raise CatalogError("Initialize Autopilot first; .autopilot/ must exist")
+        raise CatalogError("Initialize Shopfloor first; .shopfloor/ must exist")
     dest = ap / "model-capabilities.json"
     if dest.is_symlink():
         raise CatalogError("Refusing capability file symlink")
@@ -102,7 +103,7 @@ def main(argv=None):
     parser.add_argument("--codex-exe", type=Path)
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--write", action="store_true",
-                        help="Write discovered catalog into .autopilot/model-capabilities.json")
+                        help="Write discovered catalog into .shopfloor/model-capabilities.json")
     parser.add_argument("--overwrite", action="store_true",
                         help="Permit refreshing an existing OpenAI capability catalog")
     args = parser.parse_args(argv)
@@ -114,7 +115,7 @@ def main(argv=None):
                   "models": models}
         if args.write:
             save_capabilities(args.root, models, exe, args.overwrite)
-            result["saved"] = ".autopilot/model-capabilities.json"
+            result["saved"] = brand.FOLDER + "/model-capabilities.json"
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (CatalogError, ValueError, OSError, subprocess.TimeoutExpired) as exc:

@@ -24,13 +24,13 @@ def caps(model, *efforts):
 
 class RiskByZoneTests(unittest.TestCase):
     def test_docs_zone_ignores_risky_words(self):
-        text = ticket(["README.md", "docs/autopilot/run-log.md"],
+        text = ticket(["README.md", "docs/shopfloor/run-log.md"],
                       "Опиши подписи, author, session, token и ключ в документации.")
         self.assertEqual(router.assess_ticket(text)["risk"], 0)
 
     def test_sensitive_zone_is_max_risk_even_without_words(self):
         for zone in ("skills/shopfloor/tools/gate_sign.py", "skills/shopfloor/tools/claude_agent_guard.py",
-                     "skills/shopfloor/tools/model_router.py", "skills/shopfloor/tools/state_io.py",
+                     "skills/shopfloor/tools/model_router.py", "skills/shopfloor/tools/state_io.py", "skills/shopfloor/tools/brand.py",
                      "src/auth/login.py", "src/payments/charge.py", "db/migrations/001.sql"):
             with self.subTest(zone=zone):
                 self.assertEqual(router.assess_ticket(ticket([zone], "Переименовать функцию."))["risk"], 10)

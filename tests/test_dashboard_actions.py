@@ -459,7 +459,7 @@ class AnswerFile(Door):
 
 class Await(Door):
     def spawn(self, *args):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.h.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.h.home)
         proc = subprocess.Popen([sys.executable, os.path.join(self.h.a, "ap.py"), "await"] + list(args),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 env=env, cwd=self.h.root)

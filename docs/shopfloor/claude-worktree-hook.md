@@ -1,6 +1,6 @@
 # Claude Code `WorktreeCreate` hook (T12 design note)
 
-**Status:** decided 2026-10-29: option B, implemented (guard denies `isolation` in strict Agent calls and in `autopilot-*` profiles). A and C rejected for now.
+**Status:** decided 2026-10-29: option B, implemented (guard denies `isolation` in strict Agent calls and in `shopfloor-*` profiles). A and C rejected for now.
 
 ## Problem
 
@@ -25,7 +25,7 @@ Each fact is marked **verified** (stated in the docs, quoted or paraphrased clos
 
 ## How Shopfloor isolates tickets today
 
-- `worktrees.create` makes a **detached** worktree at `.autopilot/worktrees/T<id>` from a recorded base SHA (default `HEAD`). It refuses a dirty tree, a missing `.gitignore` entry, symlinks and junctions.
+- `worktrees.create` makes a **detached** worktree at `.shopfloor/worktrees/T<id>` from a recorded base SHA (default `HEAD`). It refuses a dirty tree, a missing `.gitignore` entry, symlinks and junctions.
 - `ap.py worktree <id> prepare` stores `{status: prepared, baseCommit, cwd}` on the ticket. `ticket start` verifies the worktree is present and unchanged. `finalize` commits only files inside the declared zone, `land` cherry-picks exactly one commit that sits directly on `baseCommit`, `release` removes the worktree.
 - The orchestrator must pass the returned `cwd` to its agent. There is no automatic task-to-worktree scheduler (`worktrees.md`). `claude-code.md` already says: do not silently combine Claude's `isolation: worktree` with a prepared ticket.
 - Mismatch with the Claude default: Claude branches from the **default branch**; Shopfloor needs the base to be the commit the plan was made on.
@@ -38,9 +38,9 @@ The hook sees a slug (`name`) and `cwd`; it does not see a ticket id. Nothing ti
 
 | # | Option | Cost | Risk |
 |---|---|---|---|
-| A | **Card proposal.** Project-level `WorktreeCreate` hook: if exactly one ticket is `prepared` and unbound, bind it and print its `cwd`; otherwise exit non-zero. Outside an Shopfloor run, fall back to our own `git worktree add` code. Plus a `WorktreeRemove` hook. | Hook script, a binding field on the ticket record, fallback creation, remove hook, tests for each branch. Medium. | The hook is global: every `--worktree`, `EnterWorktree` and background session now runs our code. The fallback must re-implement default behaviour (default-branch base, `.worktreeinclude`, branch naming); drift breaks owner workflows. Parallel subagents fail. Hook crash = no worktree anywhere. Subagent worktrees are never removed (fact 7). |
-| B | **No hook.** Keep Shopfloor's own worktrees. Generated Claude profiles never contain `isolation`; the integrity check rejects it in `autopilot-*` agents; the guard denies an Agent call whose input sets `isolation: "worktree"` (input field name needs a check, fact 12). Document the rule. | Small: generator, integrity check, guard branch, tests. | Does not stop an owner's own `--worktree` or `EnterWorktree` (same owner-action gap as F1). No Claude-side auto isolation. |
-| C | **Name convention.** Like A, but the hook maps only names of the form `autopilot-<ticket>` to that ticket's prepared worktree and delegates everything else to a fallback (still global, so same fallback cost). | A plus a name parser. | Depends on fact 10. If the orchestrator cannot choose the name, this is A with extra code. |
+| A | **Card proposal.** Project-level `WorktreeCreate` hook: if exactly one ticket is `prepared` and unbound, bind it and print its `cwd`; otherwise exit non-zero. Outside a Shopfloor run, fall back to our own `git worktree add` code. Plus a `WorktreeRemove` hook. | Hook script, a binding field on the ticket record, fallback creation, remove hook, tests for each branch. Medium. | The hook is global: every `--worktree`, `EnterWorktree` and background session now runs our code. The fallback must re-implement default behaviour (default-branch base, `.worktreeinclude`, branch naming); drift breaks owner workflows. Parallel subagents fail. Hook crash = no worktree anywhere. Subagent worktrees are never removed (fact 7). |
+| B | **No hook.** Keep Shopfloor's own worktrees. Generated Claude profiles never contain `isolation`; the integrity check rejects it in `shopfloor-*` agents; the guard denies an Agent call whose input sets `isolation: "worktree"` (input field name needs a check, fact 12). Document the rule. | Small: generator, integrity check, guard branch, tests. | Does not stop an owner's own `--worktree` or `EnterWorktree` (same owner-action gap as F1). No Claude-side auto isolation. |
+| C | **Name convention.** Like A, but the hook maps only names of the form `shopfloor-<ticket>` to that ticket's prepared worktree and delegates everything else to a fallback (still global, so same fallback cost). | A plus a name parser. | Depends on fact 10. If the orchestrator cannot choose the name, this is A with extra code. |
 | D | **Observe only.** Hook (or `PreToolUse`) that logs when Claude makes a worktree during a strict run, without replacing anything. | Not possible for `WorktreeCreate`: any configured hook replaces creation (fact 2). Only the Bash-matcher variant of B applies. | Listed to record that a log-only `WorktreeCreate` hook does not exist. |
 
 ## Recommendation

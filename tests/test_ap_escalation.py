@@ -17,7 +17,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.join(os.path.dirname(HERE), "skills", "shopfloor")
 TOOLS = os.path.join(SKILL, "tools")
-AGENT_FILE = ".claude/agents/autopilot-executor-repair.md"
+AGENT_FILE = ".claude/agents/shopfloor-executor-repair.md"
 TICKET = ("# 01 — Переименование\n\n**Требования:** R01\n**Зависит от:** —\n**Зона:** `src/a.py`\n"
           "**Волна:** 1\n**Ревью:** нет\n**Модель:** обычная\n\n## Критерии приёмки\n\n- [ ] что-то\n")
 
@@ -27,7 +27,7 @@ class Escalation(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="ap-esc-")
         self.home = tempfile.mkdtemp(prefix="ap-esc-home-")
         self.git("init", "-q")
-        self.a = os.path.join(self.root, ".autopilot")
+        self.a = os.path.join(self.root, ".shopfloor")
         os.makedirs(self.a)
         for path in glob.glob(os.path.join(TOOLS, "*.py")):
             shutil.copy(path, self.a)
@@ -42,7 +42,7 @@ class Escalation(unittest.TestCase):
         agent = os.path.join(self.root, *AGENT_FILE.split("/"))
         os.makedirs(os.path.dirname(agent), exist_ok=True)      # `init` обычного прогона уже написал лёгкие профили
         with open(agent, "wb") as f:
-            f.write(b"---\nname: autopilot-executor-repair\nmodel: sonnet\n---\n")
+            f.write(b"---\nname: shopfloor-executor-repair\nmodel: sonnet\n---\n")
         with open(agent, "rb") as f:
             self.sha = hashlib.sha256(f.read()).hexdigest()
 
@@ -54,7 +54,7 @@ class Escalation(unittest.TestCase):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True)
 
     def ap(self, *args):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home)
         r = subprocess.run([sys.executable, os.path.join(self.a, "ap.py")] + list(args) + ["--no-serve"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            env=env, cwd=self.root)
@@ -74,10 +74,10 @@ class Escalation(unittest.TestCase):
         def fn(state):
             tk = state["tickets"][0]
             tk.update(routing={"provider": "anthropic", "model": model, "effort": "high", "verified": True,
-                               "agentType": "autopilot-executor-01-rename"},
+                               "agentType": "shopfloor-executor-01-rename"},
                       retries=retries, status="in-progress", **extra)
             if repair:
-                state["repairAgent"] = {"agentType": "autopilot-executor-repair", "agentFile": AGENT_FILE,
+                state["repairAgent"] = {"agentType": "shopfloor-executor-repair", "agentFile": AGENT_FILE,
                                         "model": "sonnet", "effort": "high", "effortEnforced": True,
                                         "profileSha": self.sha}
         self.edit(fn)
@@ -92,7 +92,7 @@ class Escalation(unittest.TestCase):
         tk = self.state()["tickets"][0]
         self.assertEqual(tk["escalatedFrom"]["model"], "haiku")
         self.assertEqual((tk["routing"]["model"], tk["routing"]["effort"]), ("sonnet", "high"))
-        self.assertEqual(tk["routing"]["agentType"], "autopilot-executor-repair")
+        self.assertEqual(tk["routing"]["agentType"], "shopfloor-executor-repair")
         self.assertEqual((tk["retries"], tk["status"]), (2, "in-progress"))
         self.assertTrue(any(e["k"] == "escalate" and e["id"] == "01" for e in self.state()["log"]))
         with open(os.path.join(self.a, "run-log.jsonl"), encoding="utf-8") as f:

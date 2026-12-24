@@ -7,6 +7,7 @@ host tests, immutable evidence and worktrees.finalize recheck all invariants.
 """
 from pathlib import Path
 
+import brand
 import worktrees
 
 
@@ -19,7 +20,7 @@ def _safe_zone(zone):
             any(x in ("", ".", "..") for x in pieces) or
             any(ch in normalized for ch in "*?[]:\0") or
             normalized == ".git" or normalized.startswith(".git/") or
-            normalized == ".autopilot" or normalized.startswith(".autopilot/")):
+            pieces[0] in brand.FOLDERS):
         return None
     return normalized.rstrip("/"), normalized.endswith("/")
 
@@ -28,7 +29,7 @@ def inspect(root, ticket):
     """Return a safe coarse status and count; never leak paths or model text."""
     root = Path(root).resolve()
     try:
-        state_path = root / ".autopilot" / "state.js"
+        state_path = root / brand.FOLDER / "state.js"
         if state_path.is_symlink() or not state_path.is_file():
             return {"eligible": False, "reason": "state-unavailable"}
         import codex_dispatch

@@ -11,22 +11,22 @@ One dashboard page, six designs. The page is a single column ("Ribbon" layout, u
 | `blueprint` | 05 | `light` | light, technical | `#1849a9` | dimension lines |
 | `bento` | 06 | `light` | light, soft | `#5a4bdb` | ring |
 
-Names: Aurora, Report, Pulse, Terminal, Blueprint, Bento (Russian: Аврора, Отчёт, Пульт, Терминал, Чертёж, Бенто). Mockups of each live in `mockups/dashboard-2026/`; screenshots of the production template (six designs, 1440 and 400 px) are in the run folder `.autopilot/2026-11-19-dashboard-designs-wave1--wip/shots/`.
+Names: Aurora, Report, Pulse, Terminal, Blueprint, Bento (Russian: Аврора, Отчёт, Пульт, Терминал, Чертёж, Бенто). Mockups of each live in `mockups/dashboard-2026/`; screenshots of the production template (six designs, 1440 and 400 px) are in the run folder `.shopfloor/2026-11-19-dashboard-designs-wave1--wip/shots/`.
 
 ## Registry
 
 Everything is in `skills/shopfloor/phases/dashboard-template.html`:
 
 - `DESIGNS` — array of `{id, no, name:{ru,en}, tagline:{ru,en}, accent:'#rrggbb', scheme:'dark'|'light'|'both', tags:[...]}`, in the order of the table above; `DESIGN_IDS = DESIGNS.map(d => d.id)`;
-- `DESIGN_KEY = 'autopilot-design'` (the `localStorage` key), `DEFAULT_DESIGN = 'aurora'`;
+- `DESIGN_KEY = 'shopfloor-design'` (the `localStorage` key), `DEFAULT_DESIGN = 'aurora'`;
 - `storedDesign()` never throws: an empty, unknown or unreadable value gives `aurora`; `applyDesign(id)` sets `data-design` on `<html>`; `selectDesign(id)` stores, applies and calls `render(CUR.lang)`;
 - the header combobox (`data-dcombo`): `comboList(q)` searches by id, number ("05" and "5"), name in ru/en and tags; an empty query lists all six; `comboKey()`, `comboOpen()`, `comboSync()` give `ArrowDown`/`ArrowUp`, `Enter`, `Esc` and `aria-activedescendant`.
 
-The old `autopilot-view` and `autopilot-boardmode` keys are not read and do not affect the page.
+The old `shopfloor-view` and `shopfloor-boardmode` keys are not read and do not affect the page.
 
 ## Theme scheme
 
-The light/dark theme buttons (`autopilot-theme`) act only for a design with `scheme: 'both'` (Aurora). Until a button is pressed Aurora follows the system theme (`prefers-color-scheme`), also when the system switches while the page is open. Other designs have one fixed scheme and set `data-theme` to it. Design tokens live only in `html[data-design="<id>"]` blocks (a light and a dark half for `both`); shared structure rules do not name designs. The old base `:root` palette stays underneath as a fallback for an unknown `data-design`. Text is at least 4.5:1 in every design and theme; state is a word or an icon as well as a colour.
+The light/dark theme buttons (`shopfloor-theme`) act only for a design with `scheme: 'both'` (Aurora). Until a button is pressed Aurora follows the system theme (`prefers-color-scheme`), also when the system switches while the page is open. Other designs have one fixed scheme and set `data-theme` to it. Design tokens live only in `html[data-design="<id>"]` blocks (a light and a dark half for `both`); shared structure rules do not name designs. The old base `:root` palette stays underneath as a fallback for an unknown `data-design`. Text is at least 4.5:1 in every design and theme; state is a word or an icon as well as a colour.
 
 ## Slots
 

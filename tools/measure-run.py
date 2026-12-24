@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Замер прогона Autopilot по логам сессии Claude Code.
+"""Замер прогона Shopfloor по логам сессии Claude Code.
 
 Отвечает на три вопроса, ради которых он написан:
   · во что обошёлся прогон и кто именно потратил;
@@ -173,12 +173,12 @@ def analyse(path, label):
 
 
 AGENT_TOOLS = ("Agent", "Task")
-PROFILE_ROLES = (("autopilot-executor", "исполнитель"), ("autopilot-reviewer", "ревью"),
-                 ("autopilot-acceptance", "приёмка"), ("autopilot-explorer", "разведка"))
+PROFILE_ROLES = (("shopfloor-executor", "исполнитель"), ("shopfloor-reviewer", "ревью"),
+                 ("shopfloor-acceptance", "приёмка"), ("shopfloor-explorer", "разведка"))
 
 
 def agent_role(label, agent_type):
-    """Роль субагента: по метке, как всегда; не вышло — по имени профиля `autopilot-<роль>…`."""
+    """Роль субагента: по метке, как всегда; не вышло — по имени профиля `shopfloor-<роль>…`."""
     role = role_of(label) if label else "прочее"
     if role == "прочее":
         for prefix, name in PROFILE_ROLES:
@@ -272,8 +272,8 @@ def collect(main_log):
 
 
 def type_family(agent_type):
-    """`autopilot-executor-03-имя` и `autopilot-executor-repair-прогон` — одно семейство `autopilot-executor-*`."""
-    return re.sub(r"^(autopilot-(?:executor|reviewer|explorer|acceptance))-.+$", r"\1-*", agent_type)
+    """`shopfloor-executor-03-имя` и `shopfloor-executor-repair-прогон` — одно семейство `shopfloor-executor-*`."""
+    return re.sub(r"^(shopfloor-(?:executor|reviewer|explorer|acceptance))-.+$", r"\1-*", agent_type)
 
 
 def print_start_by_type(results):
@@ -335,7 +335,7 @@ def main():
         sys.exit(f"в {d} нет .jsonl")
 
     def weight(p):
-        """Прогон Autopilot узнаётся по субагентам, а не по свежести:
+        """Прогон Shopfloor узнаётся по субагентам, а не по свежести:
         последняя по времени сессия — обычно та, в которой смотрят результат."""
         n = len(glob.glob(os.path.join(p[:-6], "subagents", "*.jsonl")))
         return (n, os.path.getsize(p))

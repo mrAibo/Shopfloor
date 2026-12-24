@@ -18,7 +18,7 @@ class InspectTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for args in (("init", "-q"), ("config", "user.name", "T"), ("config", "user.email", "t@example.invalid")):
             self.git(self.root, *args)
-        (self.root / ".gitignore").write_text(".autopilot/worktrees/\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text(".shopfloor/worktrees/\n", encoding="utf-8")
         (self.root / "outside").mkdir()
         (self.root / "outside" / "x.txt").write_text("secret\n", encoding="utf-8")
         self.git(self.root, "add", ".")
@@ -29,8 +29,8 @@ class InspectTests(unittest.TestCase):
         state = {"tickets": [{"id": "01", "status": "in-progress", "zone": ["zone/"],
                               "worktree": {"status": "prepared", "cwd": made["cwd"],
                                            "baseCommit": made["baseCommit"]}}]}
-        (self.root / ".autopilot").mkdir(exist_ok=True)
-        (self.root / ".autopilot" / "state.js").write_text(
+        (self.root / ".shopfloor").mkdir(exist_ok=True)
+        (self.root / ".shopfloor" / "state.js").write_text(
             "window.STATE = " + json.dumps(state), encoding="utf-8")
 
     def git(self, where, *args):
@@ -49,7 +49,7 @@ class InspectTests(unittest.TestCase):
         self.assertEqual((result["eligible"], result["reason"]), (False, "change-outside-zone"))
 
     def test_protected_roots_are_rejected_in_any_case(self):
-        for name in (".claude", ".Autopilot"):
+        for name in (".claude", ".Shopfloor"):
             with self.subTest(name=name):
                 (self.wt / name).mkdir(exist_ok=True)
                 (self.wt / name / "f.json").write_text("{}", encoding="utf-8")

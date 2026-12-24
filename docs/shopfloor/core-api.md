@@ -5,12 +5,12 @@
 An editor or IDE should not parse the text that `ap.py` prints. It has two equal ways to read a run:
 
 ```bash
-python3 .autopilot/ap.py status
+python3 .shopfloor/ap.py status
 ```
 
 ```python
 import run_core                                   # skills/shopfloor/tools/run_core.py
-run_core.status("/path/to/project/.autopilot")    # the same dictionary, or run_core.RunError
+run_core.status("/path/to/project/.shopfloor")    # the same dictionary, or run_core.RunError
 ```
 
 Both only read: no `state.lock`, no change of `state.js`. Requirement counts come from `manifest.md` on disk.
@@ -131,7 +131,7 @@ It returns the result and then warnings; `status` only reads. `release` deletes 
 
 ## Starting and finishing a run
 
-`run_life.py` lies next to the other two. The project first needs `ap.py bootstrap` (tools and page in `.autopilot/`).
+`run_life.py` lies next to the other two. The project first needs `ap.py bootstrap` (tools and page in `.shopfloor/`).
 
 ```python
 import run_life
@@ -145,7 +145,7 @@ run_life.reopen_run(base)                                    # a second brief in
 `state.js` goes to the archive. All three return a list of notes (`reopen_run` returns nothing).
 
 `finish_run` has the same conditions as `ap.py finish`. `by_user` never lifts an open blocker, a broken signature or a plan
-that no longer matches the requirements. More codes: `no-folder` (there is no `.autopilot`), `needs-check` (a full test run is
+that no longer matches the requirements. More codes: `no-folder` (there is no `.shopfloor`), `needs-check` (a full test run is
 due: call `run_land.check_run(base)`). Agent profiles, spend and lessons are left to `ap.py` (`agents prune`, `spend-orchestrator`, `lessons`).
 
 The spend and history numbers of the dashboard are not recounted here; the next `ap.py` command does it.

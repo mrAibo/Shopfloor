@@ -2,10 +2,10 @@
 """Headless Chrome smoke test of Dashboard 3.1 with synthetic state.
 
 Creates independent full-width and narrow screenshots; no external services.
-On CI, set AUTOPILOT_SCREENSHOT_DIR to preserve screenshots as artifacts.
+On CI, set SHOPFLOOR_SCREENSHOT_DIR to preserve screenshots as artifacts.
 
 `--designs [DIR]` instead takes one screenshot of each of the six designs at 1440 and 400 px
-(default DIR: docs/autopilot/dashboard-designs/); without Chrome it prints a note and exits 0.
+(default DIR: docs/shopfloor/dashboard-designs/); without Chrome it prints a note and exits 0.
 `--plan` (and the default run) checks the line «план: N из M» (planFact) in every design at 1440 and 400 px.
 `--print [DIR]` prints each design on the `finished` fixture to DIR/<design>-print.pdf (`--print-to-pdf`) and,
 when `pdftotext` is on PATH, checks the text: no rail, bar, ticker or buttons, every section open.
@@ -26,7 +26,7 @@ TEMPLATE = ROOT / "skills" / "shopfloor" / "phases" / "dashboard-template.html"
 
 def fixture():
     return {
-        "version": 2, "title": "Autopilot Dashboard UI Check",
+        "version": 2, "title": "Shopfloor Dashboard UI Check",
         "slug": "dashboard-ui-check", "dir": "2026-10-25-dashboard-ui-check--wip",
         "mode": "semi", "depth": "normal", "tier": "T1",
         "startedAt": "2026-10-25T10:00:00+00:00",
@@ -146,7 +146,7 @@ def finished_fixture():
 
 # Lower-case English texts (the PDF is printed in en: pdftotext does not map the Cyrillic of these fonts): chrome that paper must not carry,
 # and headings of the sections that open closed (all seven are folded by default).
-PRINT_GONE = ("project sections", "control center", "autopilot engine", "skip to main content", "models & tokens", "quality checks", "2/2 tickets 24 tests")
+PRINT_GONE = ("project sections", "control center", "shopfloor engine", "skip to main content", "models & tokens", "quality checks", "2/2 tickets 24 tests")
 PRINT_OPEN = ("stage route", "requirements", "tickets", "checks and tests", "spend and models", "gates", "event feed")
 
 
@@ -253,13 +253,13 @@ def main():
             print("не проверено: нет Chrome")
             return 0
         rest = [a for a in sys.argv[2:] if not a.startswith("-")]
-        return print_designs(browser, Path(rest[0]).resolve() if rest else ROOT / "docs" / "autopilot" / "dashboard-designs")
+        return print_designs(browser, Path(rest[0]).resolve() if rest else ROOT / "docs" / "shopfloor" / "dashboard-designs")
     if "--designs" in sys.argv:
         if not browser:
             print("не проверено: нет Chrome")
             return 0
         rest = [a for a in sys.argv[2:] if not a.startswith("-")]
-        return shoot_designs(browser, Path(rest[0]).resolve() if rest else ROOT / "docs" / "autopilot" / "dashboard-designs")
+        return shoot_designs(browser, Path(rest[0]).resolve() if rest else ROOT / "docs" / "shopfloor" / "dashboard-designs")
     if not browser:
         print("Chrome/Chromium not installed (browser test requires headless Chrome)", file=sys.stderr)
         return 2
@@ -272,7 +272,7 @@ def main():
                 json.dumps(fixture(), ensure_ascii=False).replace("</", "<\\/") +
                 ";/*STATE-END*/")
     rendered = template.replace(anchor, embedded)
-    output_dir = os.environ.get("AUTOPILOT_SCREENSHOT_DIR")
+    output_dir = os.environ.get("SHOPFLOOR_SCREENSHOT_DIR")
     with tempfile.TemporaryDirectory(prefix="dashboard-browser-") as temp:
         page = Path(temp) / "dashboard.html"
         page.write_text(rendered, encoding="utf-8")
@@ -387,13 +387,13 @@ try {
       visible.includes(%(runtime_notice)s),
   };
   const output = document.createElement('pre');
-  output.id = 'autopilot-layout-probe';
+  output.id = 'shopfloor-layout-probe';
   output.hidden = true;
   output.textContent = JSON.stringify(result);
   document.body.appendChild(output);
 } catch (e) {
   const output = document.createElement('pre');
-  output.id = 'autopilot-layout-probe';
+  output.id = 'shopfloor-layout-probe';
   output.textContent = JSON.stringify({error: String(e)});
   document.body.appendChild(output);
 }
@@ -430,17 +430,17 @@ try {
 const repeat = setInterval(() => {
   try {
     const child = document.getElementById('dashboard-frame').contentDocument;
-    const source = child && child.getElementById('autopilot-layout-probe');
+    const source = child && child.getElementById('shopfloor-layout-probe');
     if (!source) return;
     const mirror = document.createElement('pre');
-    mirror.id = 'autopilot-layout-probe';
+    mirror.id = 'shopfloor-layout-probe';
     mirror.hidden = true;
     mirror.textContent = source.textContent;
     document.body.appendChild(mirror);
     clearInterval(repeat);
   } catch (e) {
     const mirror = document.createElement('pre');
-    mirror.id = 'autopilot-layout-probe';
+    mirror.id = 'shopfloor-layout-probe';
     mirror.textContent = JSON.stringify({error: String(e)});
     document.body.appendChild(mirror);
     clearInterval(repeat);
@@ -472,7 +472,7 @@ const repeat = setInterval(() => {
                     print("Command center missing: " + label + " " +
                           repr(missing), file=sys.stderr)
                     return 1
-            match = re.search(r'<pre id="autopilot-layout-probe"[^>]*>(.*?)</pre>',
+            match = re.search(r'<pre id="shopfloor-layout-probe"[^>]*>(.*?)</pre>',
                               proc.stdout, flags=re.DOTALL)
             if not match:
                 print("Browser layout probe absent: " + label, file=sys.stderr)

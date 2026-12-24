@@ -39,7 +39,7 @@ Before each round goes out: `ap.py ask briefing --note "три вопроса �
 
 Calibration, not a target: semi usually lands at one or two rounds; interview and manual at three to six on a real project. What makes an interview bad is padding, never length. Say once, if it will be long, that it will be — and do not apologise for the count as you go.
 
-In interview and manual the thing to guard against is **drift into process**: «какой стек берём?», «нарезать помельче?», «показать спецификацию?» are questions Autopilot answers itself.
+In interview and manual the thing to guard against is **drift into process**: «какой стек берём?», «нарезать помельче?», «показать спецификацию?» are questions Shopfloor answers itself.
 
 ## What to ask about
 
@@ -57,7 +57,7 @@ In priority order, only what is actually unresolved for this brief:
 
 ## Эталон — what it should be like
 
-Whatever the user hands you that the result could be measured against — reference sites, a competitor, screenshots, a text whose tone they like, «как в приложении банка» — goes into `.autopilot/<dir>/reference.md`, one line each, verbatim after redaction, with where it came from. It travels to **the executors of tickets that build a surface** (`phases/5-subagents.md`), so the first version already looks like what they meant.
+Whatever the user hands you that the result could be measured against — reference sites, a competitor, screenshots, a text whose tone they like, «как в приложении банка» — goes into `.shopfloor/<dir>/reference.md`, one line each, verbatim after redaction, with where it came from. It travels to **the executors of tickets that build a surface** (`phases/5-subagents.md`), so the first version already looks like what they meant.
 
 - **Only what the user gave.** A comparable you chose is your taste with a citation. Nothing named → no file.
 - **A comparable is not a requirement** — it never becomes a row and never gates anything. «Тёмная тема обязательно» is a requirement and goes to the manifest.

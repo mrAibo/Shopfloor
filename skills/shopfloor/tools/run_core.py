@@ -2,8 +2,8 @@
 """Ядро прогона: правила манифеста, тасков, этапов и плана, запись state.js — без печати, без выхода и без привязки к папке.
 
 `ap.py` — команды поверх этих функций. Другая программа (редактор, IDE) берёт отсюда же:
-`run_core.status("<проект>/.autopilot")` — то, что печатает `ap.py status` (docs/autopilot/core-api.md).
-`run_core.answer(...)` закрывает ожидание пользователя. Папка приходит аргументом (`base` — `.autopilot`,
+`run_core.status("<проект>/.shopfloor")` — то, что печатает `ap.py status` (docs/shopfloor/core-api.md).
+`run_core.answer(...)` закрывает ожидание пользователя. Папка приходит аргументом (`base` — `.shopfloor`,
 `run` — папка прогона в ней), отказ — исключение RunError.
 """
 
@@ -43,7 +43,7 @@ class RunError(Exception):
 
 
 def run_dir(base, name):
-    """Папка прогона внутри `.autopilot`; имя не по образцу — RunError (путь наружу не строится)."""
+    """Папка прогона внутри `.shopfloor`; имя не по образцу — RunError (путь наружу не строится)."""
     if not isinstance(name, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:--wip)?", name):
         raise RunError("недопустимое имя папки прогона: %r" % (name or ""))
     return os.path.join(base, name)
@@ -653,7 +653,7 @@ def write_snapshot(base, state):
 
 
 def put_answer(base, kind, since, answer, at):
-    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.autopilot/` коммитится)."""
+    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.shopfloor/` коммитится)."""
     path = os.path.join(base, ANSWER_FILE)
     tmp = path + ".tmp"
     try:
@@ -767,7 +767,7 @@ def _pick(row, keys):
 
 
 def status(base):
-    """Состояние прогона как словарь для другой программы: только чтение, поля — docs/autopilot/core-api.md.
+    """Состояние прогона как словарь для другой программы: только чтение, поля — docs/shopfloor/core-api.md.
     Нет прогона, порча, схема новее — RunError."""
     state = read(base)
     if state is None:

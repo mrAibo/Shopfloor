@@ -44,7 +44,7 @@ class Handoff(unittest.TestCase):
         self.h.edit_state(strictRouting=True)
         self.assertEqual(self.h.ap("handoff", "--tokens", "200000")[0], 0)
 
-    def test_dirty_autopilot_gives_code_1(self):
+    def test_dirty_shopfloor_gives_code_1(self):
         self.planned()
         open(os.path.join(self.h.dir, "notes-late.md"), "w").close()
         code, out = self.h.ap("handoff", "--tokens", "200000")
@@ -70,9 +70,9 @@ class Handoff(unittest.TestCase):
     def test_threshold_from_env_and_missing_value_is_refused(self):
         self.planned()
         from unittest import mock
-        with mock.patch.dict(os.environ, {"AUTOPILOT_CONTEXT_HINT": "300000"}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_CONTEXT_HINT": "300000"}):
             self.assertEqual(self.h.ap("handoff", "--tokens", "200000")[0], 0)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_CONTEXT_HINT": "0"}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_CONTEXT_HINT": "0"}):
             self.assertEqual(self.h.ap("handoff", "--tokens", "900000")[0], 0)
         self.assertNotEqual(self.h.ap("handoff", "--tokens")[0], 0)
         self.assertNotEqual(self.h.ap("handoff", "--tokens", "abc")[0], 0)

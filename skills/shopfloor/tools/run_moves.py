@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Движение прогона: этапы и таски — те же правила для `ap.py` и для другой программы.
 
-`move_stage` и `move_ticket` — одно действие целиком: блокировка, проверка, запись (docs/autopilot/core-api.md).
+`move_stage` и `move_ticket` — одно действие целиком: блокировка, проверка, запись (docs/shopfloor/core-api.md).
 `stage_to` и `ticket_to` меняют уже прочитанный state — их зовут команды `ap.py`. Как и в run_core: без печати и
-выхода, `base` — папка `.autopilot`, отказ — RunError. В отличие от него, здесь спрашивают git и подписи.
+выхода, `base` — папка `.shopfloor`, отказ — RunError. В отличие от него, здесь спрашивают git и подписи.
 """
 
 import hashlib
@@ -175,7 +175,7 @@ def gate_signed(base, state):
     status = _gs().run_status(state, os.path.dirname(base))
     if status == "forged":
         raise RunError("маркер подписи прогона отсутствует или неверен (state.js правили без ключа); "
-                       "запусти init заново или восстанови ~/.autopilot/gate.key")
+                       "запусти init заново или восстанови ~/.shopfloor/gate.key")
     return status == "signed"
 
 
@@ -235,7 +235,7 @@ def check_claude_attestation(base, state, ticket):
         with open(path, encoding="utf-8") as stream:
             raw = stream.read().splitlines()
     except (OSError, UnicodeDecodeError) as exc:
-        return False, "нет читаемого .autopilot/attestations.jsonl (%s)" % type(exc).__name__
+        return False, "нет читаемого .shopfloor/attestations.jsonl (%s)" % type(exc).__name__
     if agent in repair_agent_types(state):
         # Shared repair executor: count only lines appended since this ticket's start.
         start = ticket.get("attestFrom")
@@ -759,7 +759,7 @@ def run_id(state):
 
 
 def opus_sig_state(state, cur):
-    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.autopilot."""
+    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.shopfloor."""
     try:
         gs = _gs()
     except ImportError:                      # харнесс без gate_sign: сверять нечем

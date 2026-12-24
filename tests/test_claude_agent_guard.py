@@ -19,11 +19,11 @@ class HookGuardTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.ap = self.root / ".autopilot"
+        self.ap = self.root / ".shopfloor"
         self.ap.mkdir()
         self.agents = self.root / ".claude" / "agents"
         self.agents.mkdir(parents=True)
-        self.name = "autopilot-executor-01-simple"
+        self.name = "shopfloor-executor-01-simple"
         self.file = self.agents / (self.name + ".md")
         self.file.write_text(
             "---\nname: " + self.name +
@@ -52,20 +52,20 @@ class HookGuardTests(unittest.TestCase):
         return guard.decision({"tool_name": tool, "tool_input": {"file_path": str(path)}}, self.root)
 
     def test_strict_run_blocks_writes_to_run_files(self):
-        for rel in (".autopilot/state.js", ".autopilot/attestations.jsonl",
-                    ".autopilot/model-capabilities.json", ".claude/settings.json",
+        for rel in (".shopfloor/state.js", ".shopfloor/attestations.jsonl",
+                    ".shopfloor/model-capabilities.json", ".claude/settings.json",
                     ".claude/settings.local.json", ".claude/agents/x.md"):
             for tool in ("Write", "Edit", "MultiEdit"):
                 self.assertFalse(self.write(self.root / rel, tool)[0], (rel, tool))
         ok, _ = guard.decision({"tool_name": "NotebookEdit", "tool_input": {
-            "notebook_path": ".autopilot/state.js"}}, self.root)
+            "notebook_path": ".shopfloor/state.js"}}, self.root)
         self.assertFalse(ok)
-        self.assertFalse(self.write(self.root / "src" / ".." / ".autopilot" / "state.js")[0])
+        self.assertFalse(self.write(self.root / "src" / ".." / ".shopfloor" / "state.js")[0])
 
     def test_strict_run_blocks_writes_to_verifier_scripts(self):
         for name in ("gate_sign.py", "claude_agent_guard.py", "claude_attest.py",
                      "ap.py", "test_evidence.py"):
-            self.assertFalse(self.write(self.root / ".autopilot" / name)[0], name)
+            self.assertFalse(self.write(self.root / ".shopfloor" / name)[0], name)
         self.assertTrue(self.write(self.root / "src" / "ap.py")[0])
 
     def test_signed_run_downgrade_is_denied_by_guard(self):
@@ -73,7 +73,7 @@ class HookGuardTests(unittest.TestCase):
         from unittest import mock
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name}):
             gate_sign.ensure_key()
             gate_sign.write_run_record(self.root, self.state)  # init --strict-routing wrote it
             self.state["tickets"][0]["id"] = "01"  # strictRouting run, key exists, no marker
@@ -88,7 +88,7 @@ class HookGuardTests(unittest.TestCase):
         from unittest import mock
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        env = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name})
+        env = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name})
         env.start()
         self.addCleanup(env.stop)
         gate_sign.ensure_key()
@@ -110,27 +110,43 @@ class HookGuardTests(unittest.TestCase):
                 ok, why = guard.decision(self.payload(), self.root)
                 self.assertFalse(ok)
                 self.assertIn("marker", why)
-                ok, why = self.write(self.root / ".autopilot" / "state.js")
+                ok, why = self.write(self.root / ".shopfloor" / "state.js")
                 self.assertFalse(ok)
                 self.assertIn("marker", why)
 
-    def test_is_protected_ignores_case_of_autopilot_and_claude_dirs(self):
+    def test_is_protected_ignores_case_of_shopfloor_and_claude_dirs(self):
         from unittest import mock
         # POSIX normcase keeps case; macOS and Windows file systems do not distinguish it.
         with mock.patch("os.path.normcase", side_effect=lambda p: p):
-            for rel in (".Autopilot/state.js", ".AUTOPILOT/ATTESTATIONS.jsonl", ".Autopilot/AP.py",
+            for rel in (".Shopfloor/state.js", ".SHOPFLOOR/ATTESTATIONS.jsonl", ".Shopfloor/AP.py",
                         ".CLAUDE/settings.json", ".Claude/Settings.local.json", ".claude/Agents/x.md"):
                 with self.subTest(rel=rel):
                     self.assertTrue(guard.is_protected(rel, str(self.root)))
-            self.assertFalse(guard.is_protected("src/.Autopilot/state.js", str(self.root)))
+            self.assertFalse(guard.is_protected("src/.Shopfloor/state.js", str(self.root)))
+
+    def test_old_folder_is_closed_for_write_and_edit_too(self):
+        for rel in (".autopilot/state.js", ".Autopilot/attestations.jsonl", ".autopilot/ap.py",
+                    ".autopilot/model-capabilities.json"):
+            self.assertFalse(self.write(self.root / rel)[0], rel)
+        for path in (self.root / ".autopilot" / "x" / "manifest.md", "~/.autopilot/gate.key", "~/.shopfloor/gate.key"):
+            self.assertFalse(guard.decision({"tool_name": "Edit", "agent_id": "a1",
+                                             "tool_input": {"file_path": str(path)}}, self.root)[0], path)
+
+    def test_installer_replaces_the_hooks_of_the_old_folder(self):
+        settings = self.root / ".claude" / "settings.json"
+        old = {"matcher": "Bash", "hooks": [{"type": "command", "command": "py", "args": [
+            "${CLAUDE_PROJECT_DIR}/.autopilot/claude_agent_guard.py"]}]}
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": [old]}}), encoding="utf-8")
+        guard.install_hook(self.root)
+        self.assertNotIn(".autopilot", settings.read_text(encoding="utf-8"))
 
     def test_subagent_cannot_edit_run_folder_files_the_main_session_can(self):
         # Регрессия: исполнитель ставил строке manifest.md статус dropped, и G1 открывался.
-        manifest = self.root / ".autopilot" / "2026-12-14-x" / "manifest.md"
+        manifest = self.root / ".shopfloor" / "2026-12-14-x" / "manifest.md"
         for tool in ("Write", "Edit", "MultiEdit"):
             sub = guard.decision({"tool_name": tool, "agent_id": "a1",
                                   "tool_input": {"file_path": str(manifest)}}, self.root)
-            self.assertEqual(sub, (False, "Autopilot run files are protected in strict runs"), tool)
+            self.assertEqual(sub, (False, "Shopfloor run files are protected in strict runs"), tool)
             self.assertTrue(self.write(manifest, tool)[0], tool)          # главная сессия правит манифест
         self.assertTrue(guard.decision({"tool_name": "Write", "agent_id": "a1", "tool_input": {
             "file_path": str(self.root / "src" / "app.py")}}, self.root)[0])
@@ -141,13 +157,13 @@ class HookGuardTests(unittest.TestCase):
 
     def test_other_files_and_finished_or_non_strict_runs_are_writable(self):
         self.assertTrue(self.write(self.root / "src" / "app.py")[0])
-        self.assertTrue(self.write(self.root / ".autopilot" / "notes.md")[0])
+        self.assertTrue(self.write(self.root / ".shopfloor" / "notes.md")[0])
         self.state["finishedAt"] = "2026-01-01"
         self.save()
-        self.assertTrue(self.write(self.root / ".autopilot" / "state.js")[0])
+        self.assertTrue(self.write(self.root / ".shopfloor" / "state.js")[0])
         self.state.update(finishedAt=None, strictRouting=False)
         self.save()
-        self.assertTrue(self.write(self.root / ".autopilot" / "state.js")[0])
+        self.assertTrue(self.write(self.root / ".shopfloor" / "state.js")[0])
 
     def test_installer_adds_write_matcher_once(self):
         guard.install_hook(self.root)
@@ -162,7 +178,7 @@ class HookGuardTests(unittest.TestCase):
         from unittest import mock
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name}):
             self.state["gateMark"] = "placeholder"
             self.state["tickets"][0]["id"] = "01"
             self.save()
@@ -194,7 +210,7 @@ class HookGuardTests(unittest.TestCase):
         self.assertIn("Only explicitly", why)
 
     def test_worktree_isolation_in_call_is_denied(self):
-        # T12 option B: Autopilot owns ticket worktrees; Claude's own isolation bypasses them.
+        # T12 option B: Shopfloor owns ticket worktrees; Claude's own isolation bypasses them.
         ok, why = guard.decision(self.payload(isolation="worktree"), self.root)
         self.assertFalse(ok)
         self.assertIn("isolation", why)
@@ -324,7 +340,7 @@ class HookGuardTests(unittest.TestCase):
         from unittest import mock
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name}):  # no gate.key here
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name}):  # no gate.key here
             route = self.state["tickets"][0]["routing"]
             self.state["tickets"][0]["id"] = "01"
             route.update(model="opus", effort="high", profileSha=self.pin(self.file, "opus"))
@@ -337,13 +353,13 @@ class HookGuardTests(unittest.TestCase):
 
     def test_opus_reviewer_needs_its_role_its_name_and_a_valid_signature(self):
         self.signed_run()
-        reviewer = "autopilot-reviewer-opus-x"
+        reviewer = "shopfloor-reviewer-opus-x"
         self.add_profile(reviewer)
-        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "autopilot-executor-repair-opus-x"}
+        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "shopfloor-executor-repair-opus-x"}
         self.approve(roles=["reviewer"])
         ok, why = guard.decision(self.payload(agent=reviewer), self.root)
         self.assertTrue(ok, why)
-        self.state["opusAgents"]["reviewer"] = "autopilot-reviewer-opus-y"  # not this run's opus reviewer
+        self.state["opusAgents"]["reviewer"] = "shopfloor-reviewer-opus-y"  # not this run's opus reviewer
         self.approve(roles=["reviewer"])
         self.denied_as_premium(agent=reviewer)
         self.state["opusAgents"]["reviewer"] = reviewer
@@ -355,7 +371,7 @@ class HookGuardTests(unittest.TestCase):
         self.state["opusApproval"]["sig"] = "0" * 64
         self.save()
         self.denied_as_premium(agent=reviewer)
-        explorer = "autopilot-explorer-opus-x"  # a role never stretches to another kind of agent
+        explorer = "shopfloor-explorer-opus-x"  # a role never stretches to another kind of agent
         self.add_profile(explorer)
         self.state["opusAgents"] = {"reviewer": explorer, "repair": reviewer}
         self.approve(roles=["reviewer", "repair"])
@@ -368,20 +384,20 @@ class HookGuardTests(unittest.TestCase):
 
     def test_opus_repair_executor_needs_the_repair_role_and_its_name(self):
         self.signed_run()
-        name = "autopilot-executor-repair-opus-x"
+        name = "shopfloor-executor-repair-opus-x"
         route = {"agentType": name, "provider": "anthropic", "model": "opus", "effort": "high",
                  "profileSha": self.add_profile(name), "verified": True}
         route["sig"] = gate_sign.sign(gate_sign.routing_payload("F1", route))
         self.state["tickets"].append({"id": "F1", "status": "repair", "routing": route})
         self.state["repairAgent"] = {"agentType": name}
-        self.state["opusAgents"] = {"reviewer": "autopilot-reviewer-opus-x", "repair": name}
+        self.state["opusAgents"] = {"reviewer": "shopfloor-reviewer-opus-x", "repair": name}
         self.approve(roles=["repair"])  # no task id: the role covers every fix ticket
         ok, why = guard.decision(self.payload(agent=name), self.root)
         self.assertTrue(ok, why)
         self.approve(roles=["reviewer"])
         self.denied_as_premium(agent=name)
         self.approve(roles=["repair"])
-        self.state["opusAgents"]["repair"] = "autopilot-executor-repair-opus-y"
+        self.state["opusAgents"]["repair"] = "shopfloor-executor-repair-opus-y"
         self.save()
         self.denied_as_premium(agent=name)
         self.state["opusAgents"]["repair"] = name
@@ -406,9 +422,9 @@ class HookGuardTests(unittest.TestCase):
 
     def opus_reviewer_run(self):
         self.signed_run()
-        reviewer = "autopilot-reviewer-opus-x"
+        reviewer = "shopfloor-reviewer-opus-x"
         self.add_profile(reviewer)
-        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "autopilot-executor-repair-opus-x"}
+        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "shopfloor-executor-repair-opus-x"}
         self.approve(roles=["reviewer"])
         return reviewer
 
@@ -417,7 +433,7 @@ class HookGuardTests(unittest.TestCase):
         agents = self.state["opusAgents"]
         ok, why = guard.decision(self.payload(agent=reviewer), self.root)
         self.assertTrue(ok, why)
-        swapped = dict(agents, reviewer="autopilot-reviewer-opus-y")
+        swapped = dict(agents, reviewer="shopfloor-reviewer-opus-y")
         cases = {
             "no agentsSig": None,
             "garbage agentsSig": "0" * 64,
@@ -433,16 +449,16 @@ class HookGuardTests(unittest.TestCase):
                 self.denied_as_premium(agent=reviewer)
         # a name swapped into opusAgents after signing no longer matches the signature
         self.approve(roles=["reviewer"])
-        self.state["opusAgents"]["reviewer"] = "autopilot-reviewer-opus-y"
-        self.add_profile("autopilot-reviewer-opus-y")
+        self.state["opusAgents"]["reviewer"] = "shopfloor-reviewer-opus-y"
+        self.add_profile("shopfloor-reviewer-opus-y")
         self.save()
-        self.denied_as_premium(agent="autopilot-reviewer-opus-y")
+        self.denied_as_premium(agent="shopfloor-reviewer-opus-y")
 
     def test_ticket_route_needs_no_agents_signature(self):
         self.signed_run()
         self.opus_executor()
-        self.state["opusAgents"] = {"reviewer": "autopilot-reviewer-opus-x",
-                                    "repair": "autopilot-executor-repair-opus-x"}
+        self.state["opusAgents"] = {"reviewer": "shopfloor-reviewer-opus-x",
+                                    "repair": "shopfloor-executor-repair-opus-x"}
         self.approve(tickets=["01"])
         del self.state["opusApproval"]["agentsSig"]
         self.save()
@@ -455,13 +471,13 @@ class HookGuardTests(unittest.TestCase):
     def opus_repair_run(self, *tickets):
         """Signed run with the opus repair profile registered and `tickets` = [(id, status)] routed to it."""
         self.signed_run()
-        name = "autopilot-executor-repair-opus-x"
+        name = "shopfloor-executor-repair-opus-x"
         route = {"agentType": name, "provider": "anthropic", "model": "opus", "effort": "high",
                  "profileSha": self.add_profile(name), "verified": True}
         for tid, status in tickets:
             self.state["tickets"].append({"id": tid, "status": status, "routing": dict(
                 route, sig=gate_sign.sign(gate_sign.routing_payload(tid, route)))})
-        self.state["opusAgents"] = {"reviewer": "autopilot-reviewer-opus-x", "repair": name}
+        self.state["opusAgents"] = {"reviewer": "shopfloor-reviewer-opus-x", "repair": name}
         self.approve(roles=["repair"])
         return name
 
@@ -482,12 +498,12 @@ class HookGuardTests(unittest.TestCase):
                 name = self.opus_repair_run(*tickets)
                 ok, why = guard.decision(self.payload(agent=name), self.root)
                 self.assertFalse(ok)
-                self.assertIn("approved Autopilot task", why)
+                self.assertIn("approved Shopfloor task", why)
 
     def test_fable_is_denied_even_with_a_valid_approval(self):
         self.signed_run()
-        reviewer = "autopilot-reviewer-opus-x"
-        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "autopilot-executor-repair-opus-x"}
+        reviewer = "shopfloor-reviewer-opus-x"
+        self.state["opusAgents"] = {"reviewer": reviewer, "repair": "shopfloor-executor-repair-opus-x"}
         self.approve(tickets=["01"], roles=["reviewer", "repair"])
         for model in ("fable", "claude-fable-5", "us.anthropic.claude-fable-5-v1:0", "opusplan",
                       "claude-opus-4-1/haiku", "claude-fable-5/claude-opus-4"):
@@ -676,7 +692,7 @@ class HookGuardTests(unittest.TestCase):
     def test_installer_replaces_legacy_relative_hook(self):
         settings = self.root / ".claude" / "settings.json"
         legacy = {"matcher": "Agent|Task", "hooks": [
-            {"type": "command", "command": "python .autopilot/claude_agent_guard.py"}]}
+            {"type": "command", "command": "python .shopfloor/claude_agent_guard.py"}]}
         other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi"}]}
         settings.write_text(json.dumps({"hooks": {"PreToolUse": [other, legacy]}}),
                             encoding="utf-8")
@@ -707,13 +723,13 @@ class HookGuardTests(unittest.TestCase):
             guard.install_hook(self.root)
         self.assertEqual(settings.read_text(encoding="utf-8"), "[]")
 
-    def test_no_active_strict_autopilot_leaves_normal_claude_use_unaffected(self):
+    def test_no_active_strict_shopfloor_leaves_normal_claude_use_unaffected(self):
         self.state["strictRouting"] = False
         self.save()
         ok, _ = guard.decision(self.payload(agent="Explore"), self.root)
         self.assertTrue(ok)
 
-    def test_absent_autopilot_state_does_not_block_unrelated_claude(self):
+    def test_absent_shopfloor_state_does_not_block_unrelated_claude(self):
         (self.ap / "state.js").unlink()
         ok, why = guard.decision(self.payload(agent="Explore"), self.root)
         self.assertTrue(ok, why)
@@ -796,7 +812,7 @@ class HookGuardTests(unittest.TestCase):
 
     def repair_run(self, *statuses):
         """Fix tickets F1, F2… share the run's pre-registered repair executor (T17)."""
-        name = "autopilot-executor-repair-2026-10-30-run"
+        name = "shopfloor-executor-repair-2026-10-30-run"
         profile = self.agents / (name + ".md")
         profile.write_text(self.file.read_text(encoding="utf-8").replace(self.name, name),
                            encoding="utf-8")
@@ -825,7 +841,7 @@ class HookGuardTests(unittest.TestCase):
                 ok, why = guard.decision(self.payload(agent=self.repair_run(*statuses)),
                                          self.root)
                 self.assertFalse(ok)
-                self.assertIn("approved Autopilot task", why)
+                self.assertIn("approved Shopfloor task", why)
 
     def test_shared_executor_without_repair_registration_stays_denied(self):
         name = self.repair_run("done", "in-progress")
@@ -841,130 +857,143 @@ class HookGuardTests(unittest.TestCase):
 
 
 class ProtectedPathCommandTests(unittest.TestCase):
-    """bash_decision: no write, delete, copy or move may name .autopilot/, ~/.autopilot/, .claude/agents/."""
+    """bash_decision: no write, delete, copy or move may name .shopfloor/, ~/.shopfloor/, .claude/agents/."""
 
     def denied(self, command):
         return not guard.bash_decision(command)[0]
 
     def test_writes_to_protected_paths_are_denied(self):
-        for command in ("cp x .autopilot/gate.key", "rm -rf ~/.autopilot", "mv a .claude/agents/b",
-                        "echo x > .autopilot/state.js", "echo x >> ~/.autopilot/gate.key",
-                        "tee .claude/agents/x.md", "sed -i s/a/b/ .autopilot/ap.py",
-                        "rm -rf .Autopilot/x", r"del D:\keys\.autopilot\gate.key",
-                        'bash -c "rm .autopilot/x"', "ls && cp a .claude/agents/a.md"):
+        for command in ("cp x .shopfloor/gate.key", "rm -rf ~/.shopfloor", "mv a .claude/agents/b",
+                        "echo x > .shopfloor/state.js", "echo x >> ~/.shopfloor/gate.key",
+                        "tee .claude/agents/x.md", "sed -i s/a/b/ .shopfloor/ap.py",
+                        "rm -rf .Shopfloor/x", r"del D:\keys\.shopfloor\gate.key",
+                        'bash -c "rm .shopfloor/x"', "ls && cp a .claude/agents/a.md"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_path_spellings_do_not_bypass(self):
-        for command in ("cp x ./.autopilot/gate.key", "cp x .//autopilot/..//.autopilot/k", "rm .autopilot./k",
-                        "cp x .//.autopilot//gate.key", "rm -rf src/../.autopilot", "rm -rf .autopilot.",
-                        "cp --target-directory=.autopilot x", "cp -t.autopilot x", "cp -t .autopilot x",
-                        "cp x '.autopilot/k'", 'echo x > ".autopilot/state.js"', "echo x >.autopilot/state.js",
-                        "dd if=a of=.autopilot/ap.py", "mv a .claude//agents/b", "rm -rf $HOME/.autopilot",
-                        "FOO=1 rm .autopilot/k", "sudo rm .autopilot/k", "env -i cp x .autopilot/k"):
+        for command in ("cp x ./.shopfloor/gate.key", "cp x .//shopfloor/..//.shopfloor/k", "rm .shopfloor./k",
+                        "cp x .//.shopfloor//gate.key", "rm -rf src/../.shopfloor", "rm -rf .shopfloor.",
+                        "cp --target-directory=.shopfloor x", "cp -t.shopfloor x", "cp -t .shopfloor x",
+                        "cp x '.shopfloor/k'", 'echo x > ".shopfloor/state.js"', "echo x >.shopfloor/state.js",
+                        "dd if=a of=.shopfloor/ap.py", "mv a .claude//agents/b", "rm -rf $HOME/.shopfloor",
+                        "FOO=1 rm .shopfloor/k", "sudo rm .shopfloor/k", "env -i cp x .shopfloor/k"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_windows_shell_wrappers_are_unwrapped(self):
-        for command in ('powershell -Command "Remove-Item .autopilot/gate.key"',
+        for command in ('powershell -Command "Remove-Item .shopfloor/gate.key"',
                         "pwsh -c 'Set-Content .claude/agents/x.md hi'",
-                        r'powershell.exe -NoProfile -Command "del D:\keys\.autopilot\gate.key"',
-                        'cmd /c "del .autopilot\\state.js"', "cmd.exe /d /c rm .autopilot/k",
-                        'pwsh -Command "ls; cp a .autopilot/b"', 'bash -c "powershell -c \'rm .autopilot/k\'"'):
+                        r'powershell.exe -NoProfile -Command "del D:\keys\.shopfloor\gate.key"',
+                        'cmd /c "del .shopfloor\\state.js"', "cmd.exe /d /c rm .shopfloor/k",
+                        'pwsh -Command "ls; cp a .shopfloor/b"', 'bash -c "powershell -c \'rm .shopfloor/k\'"'):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_cd_into_a_protected_directory_is_denied(self):
-        for command in ("cd .autopilot && rm state.js", "cd ~/.autopilot", "cd ./.claude/agents; ls",
-                        "pushd .autopilot", r"cd D:\keys\.autopilot"):
+        for command in ("cd .shopfloor && rm state.js", "cd ~/.shopfloor", "cd ./.claude/agents; ls",
+                        "pushd .shopfloor", r"cd D:\keys\.shopfloor"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_write_inside_shell_keywords_and_blocks_is_denied(self):
-        for command in ("for f in a; do rm .autopilot/x; done", "if true; then rm .autopilot/x; fi",
-                        "{ rm .autopilot/x; }", "! rm .autopilot/x", "(rm .autopilot/x)",
-                        "if rm .autopilot/x; then echo ok; fi", "true || rm .autopilot/x",
-                        'powershell -Command "& { rm .autopilot/x }"',
-                        'pwsh -c "if ($true) { Remove-Item .autopilot/x }"'):
+        for command in ("for f in a; do rm .shopfloor/x; done", "if true; then rm .shopfloor/x; fi",
+                        "{ rm .shopfloor/x; }", "! rm .shopfloor/x", "(rm .shopfloor/x)",
+                        "if rm .shopfloor/x; then echo ok; fi", "true || rm .shopfloor/x",
+                        'powershell -Command "& { rm .shopfloor/x }"',
+                        'pwsh -c "if ($true) { Remove-Item .shopfloor/x }"'):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_find_exec_xargs_and_wrapper_options_are_followed(self):
-        for command in (r"find .autopilot -exec rm {} \;", "find .autopilot -delete", "sudo -u root rm .autopilot/x",
-                        "env -u FOO cp a .autopilot/b", "xargs -n 1 rm .autopilot/x",
-                        "nohup rm .autopilot/x"):
+        for command in (r"find .shopfloor -exec rm {} \;", "find .shopfloor -delete", "sudo -u root rm .shopfloor/x",
+                        "env -u FOO cp a .shopfloor/b", "xargs -n 1 rm .shopfloor/x",
+                        "nohup rm .shopfloor/x"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
-        for command in (r"find .autopilot -name x -exec cat {} \;", "find src -exec rm {} ;", "sudo -u root ls .autopilot"):
+        for command in (r"find .shopfloor -name x -exec cat {} \;", "find src -exec rm {} ;", "sudo -u root ls .shopfloor"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
     def test_unpaired_or_escaped_quotes_do_not_hide_a_redirect(self):
-        for command in ("echo don't > .autopilot/x", r'echo \" > .autopilot/x', "echo it's > .autopilot/x; echo y",
-                        "echo \"a\" > .autopilot/x"):
+        for command in ("echo don't > .shopfloor/x", r'echo \" > .shopfloor/x', "echo it's > .shopfloor/x; echo y",
+                        "echo \"a\" > .shopfloor/x"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
-        self.assertFalse(self.denied("echo \"a > .autopilot/x\""))
+        self.assertFalse(self.denied("echo \"a > .shopfloor/x\""))
         self.assertFalse(self.denied("echo don't > notes.md"))
 
     def test_option_colon_value_and_dotdot_are_seen(self):
-        for command in ("Remove-Item -Path:.autopilot/x", "rm -rf .autopilot/..", "rm -rf .autopilot/../",
+        for command in ("Remove-Item -Path:.shopfloor/x", "rm -rf .shopfloor/..", "rm -rf .shopfloor/../",
                         "Copy-Item -Destination:.claude/agents/x a"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
     def test_powershell_cmd_options_paths_and_double_slash(self):
-        for command in ('powershell -ExecutionPolicy Bypass -Command "rm .autopilot/x"',
-                        'powershell -WindowStyle Hidden -Command "rm .autopilot/x"',
-                        r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -Command "rm .autopilot/x"',
-                        r'"C:\Program Files\PowerShell\7\pwsh.exe" -Command "rm .autopilot/x"',
-                        r'C:\Windows\System32\cmd.exe /c "del .autopilot\x"',
-                        'cmd //c "del .autopilot\\x"'):
+        for command in ('powershell -ExecutionPolicy Bypass -Command "rm .shopfloor/x"',
+                        'powershell -WindowStyle Hidden -Command "rm .shopfloor/x"',
+                        r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -Command "rm .shopfloor/x"',
+                        r'"C:\Program Files\PowerShell\7\pwsh.exe" -Command "rm .shopfloor/x"',
+                        r'C:\Windows\System32\cmd.exe /c "del .shopfloor\x"',
+                        'cmd //c "del .shopfloor\\x"'):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
-        for command in ('powershell -ExecutionPolicy Bypass -Command "Get-Content .autopilot/x"',
-                        r'"C:\Program Files\PowerShell\7\pwsh.exe" -Command "ls"', 'cmd //c "type .autopilot\\x"'):
+        for command in ('powershell -ExecutionPolicy Bypass -Command "Get-Content .shopfloor/x"',
+                        r'"C:\Program Files\PowerShell\7\pwsh.exe" -Command "ls"', 'cmd //c "type .shopfloor\\x"'):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
     def test_mentioning_a_protected_path_is_not_a_write(self):
-        for command in ("grep copy .autopilot/ap.py", "grep -rn install .autopilot/",
-                        'git commit -m "docs: update .autopilot/PROGRESS.md"', "git add .autopilot/PROGRESS.md",
-                        "cat .autopilot/state.js | grep move", "echo remove .autopilot/x",
-                        'git commit -m "a > .autopilot/x"', "cd src && ls .autopilot",
-                        'powershell -Command "Get-Content .autopilot/state.js"',
-                        'cmd /c "type .autopilot\\state.js"', "cd .autopilot-old",
-                        'git commit -m "docs: then copy .autopilot/ap.py into harness"',
-                        'git commit -m "feat: do install .autopilot/ap.py on init"',
-                        'git commit -m "bash_gate: while touch .autopilot/x is blocked"',
-                        'git commit -m "docs: bash gate; ln .autopilot/x"',
-                        'git commit -m "fix: don\'t do touch .autopilot/"',
-                        'git commit -m "$(cat <<\'EOF\'\nfeat: gate\n\n- do move .autopilot/x\nEOF\n)"'):
+        for command in ("grep copy .shopfloor/ap.py", "grep -rn install .shopfloor/",
+                        'git commit -m "docs: update .shopfloor/PROGRESS.md"', "git add .shopfloor/PROGRESS.md",
+                        "cat .shopfloor/state.js | grep move", "echo remove .shopfloor/x",
+                        'git commit -m "a > .shopfloor/x"', "cd src && ls .shopfloor",
+                        'powershell -Command "Get-Content .shopfloor/state.js"',
+                        'cmd /c "type .shopfloor\\state.js"', "cd .shopfloor-old",
+                        'git commit -m "docs: then copy .shopfloor/ap.py into harness"',
+                        'git commit -m "feat: do install .shopfloor/ap.py on init"',
+                        'git commit -m "bash_gate: while touch .shopfloor/x is blocked"',
+                        'git commit -m "docs: bash gate; ln .shopfloor/x"',
+                        'git commit -m "fix: don\'t do touch .shopfloor/"',
+                        'git commit -m "$(cat <<\'EOF\'\nfeat: gate\n\n- do move .shopfloor/x\nEOF\n)"'):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
     def test_simple_bypasses_of_the_protected_paths_are_denied(self):
-        for command in ("(rm -rf .autopilot)", "(rm -rf ~/.autopilot)", "(cd .autopilot)",
-                        "git rm -f .autopilot/state.js", "git mv a .claude/agents/x",
-                        "git restore .autopilot/x", "git -C . rm .autopilot/x",
-                        "timeout 5 rm .autopilot/x", "timeout -s KILL 5 rm -rf ~/.autopilot",
-                        "stdbuf -o0 rm .autopilot/x", "stdbuf -o L cp a .autopilot/x",
-                        "busybox rm .autopilot/x", "ri .autopilot/x", "mi a .autopilot/x",
-                        "cpi a .claude/agents/x", "ni .autopilot/x", "sc .autopilot/x v", "ac .autopilot/x v",
-                        'powershell -Command "ri .autopilot/x"', "echo a; (rm .autopilot/x)"):
+        for command in ("(rm -rf .shopfloor)", "(rm -rf ~/.shopfloor)", "(cd .shopfloor)",
+                        "git rm -f .shopfloor/state.js", "git mv a .claude/agents/x",
+                        "git restore .shopfloor/x", "git -C . rm .shopfloor/x",
+                        "timeout 5 rm .shopfloor/x", "timeout -s KILL 5 rm -rf ~/.shopfloor",
+                        "stdbuf -o0 rm .shopfloor/x", "stdbuf -o L cp a .shopfloor/x",
+                        "busybox rm .shopfloor/x", "ri .shopfloor/x", "mi a .shopfloor/x",
+                        "cpi a .claude/agents/x", "ni .shopfloor/x", "sc .shopfloor/x v", "ac .shopfloor/x v",
+                        'powershell -Command "ri .shopfloor/x"', "echo a; (rm .shopfloor/x)"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
-        for command in ("timeout 5 pytest tests", "busybox ls .autopilot", "git rm src/a.py",
+        for command in ("timeout 5 pytest tests", "busybox ls .shopfloor", "git rm src/a.py",
                         "git mv a.py b.py", "stdbuf -oL python x.py"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
     def test_reads_and_other_commands_are_not_touched(self):
-        for command in ("cat .autopilot/state.js", "ls ~/.autopilot", "python .autopilot/ap.py ticket 02 x",
-                        "cp a.py src/b.py", "rm -rf build", "echo ok > notes.md", "rm -rf .autopilot-old",
+        for command in ("cat .shopfloor/state.js", "ls ~/.shopfloor", "python .shopfloor/ap.py ticket 02 x",
+                        "cp a.py src/b.py", "rm -rf build", "echo ok > notes.md", "rm -rf .shopfloor-old",
                         "git commit --only a.py -m x", "python -m unittest discover -s tests 2>&1 | tail -3"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
+
+
+class OldNamePathCommandTests(ProtectedPathCommandTests):
+    """Те же команды, но с прежними именами `.autopilot/` и `~/.autopilot/`: старая папка закрыта так же (docs/adr/0037)."""
+
+    def denied(self, command):
+        old = command.replace("shopfloor", "autopilot").replace("Shopfloor", "Autopilot")
+        return super().denied(old)
+
+    def test_home_variables_of_both_names(self):
+        for command in ("rm -rf $AUTOPILOT_HOME/runs", "rm -rf $SHOPFLOOR_HOME/runs", "cp x ${autopilot_home}/gate.key"):
+            with self.subTest(command=command):
+                self.assertFalse(guard.bash_decision(command)[0])
 
 
 if __name__ == "__main__":

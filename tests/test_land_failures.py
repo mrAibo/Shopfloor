@@ -28,7 +28,7 @@ class LandFailures(T.Project):
 
     def setUp(self):
         super().setUp()
-        self.put(".autopilot/check.py", CHECK)
+        self.put(".shopfloor/check.py", CHECK)
         self.plan()
         self.work()
 

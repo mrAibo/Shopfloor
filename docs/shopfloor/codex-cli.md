@@ -21,7 +21,7 @@ The `codex_capabilities.py` importer now reads the **resolved live account catal
 - On Windows, the script resolves the **native** NPM Codex executable under `%APPDATA%\npm\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\...\codex.exe` or you can pass its full path using `--codex-exe`. It does not use a shell or a `.cmd` shim.
 
 ```powershell
-python .autopilot/codex_dispatch.py 01 --root .
+python .shopfloor/codex_dispatch.py 01 --root .
 ```
 
 Without `--execute` the script outputs the verified command, model, effort and checkout path. It does not print the ticket brief, secret environment values or initiate a model call.
@@ -48,7 +48,7 @@ failed CLI turns and usage/accounting uncertainty do **not** qualify.
 For a read-only diagnosis in an existing run (no model call or Git writes):
 
 ```powershell
-py -3 .autopilot/worker_outcome.py --root . --ticket 01
+py -3 .shopfloor/worker_outcome.py --root . --ticket 01
 ```
 
 Both the normal GUI bridge and direct CLI remain **blocked from new
@@ -76,7 +76,7 @@ recorded soft threshold of 2,000, and produced no worker Git commit
 ## Execute one task
 
 ```powershell
-python .autopilot/codex_dispatch.py 01 --root . --execute --timeout 900
+python .shopfloor/codex_dispatch.py 01 --root . --execute --timeout 900
 ```
 
 This uses `codex exec --cd <prepared-worktree> --model <approved-model> -c model_reasoning_effort=<approved-effort> --sandbox workspace-write --ignore-user-config --ephemeral --json -`. It passes the ticket body via stdin (not command-line arguments) and checks model, effort and profile integrity before the call. The only supported sandboxes are `read-only` and `workspace-write`; `danger-full-access` is not allowed. No built-in managed Codex `--worktree` is used because Shopfloor already owns a detached checkout.
@@ -117,7 +117,7 @@ or claim an A/B benchmark was done.
 ## Limitations and security
 
 - **A passed CLI preflight does not prove the server used or billed the requested model.** A real runtime call with observed model data, host capability discovery and accounting is still needed. This adapter only makes the requested settings explicit and blocks stale state. It does not prove arbitrary nested agents are disabled.
-- A per-ticket `.autopilot/dispatch-NN.lock` is created atomically before the model call and held through token reporting. An existing file blocks the next invocation. If a process crashed, **verify that its Codex child and model request are no longer running before removing the stale lock manually**. The lock file is excluded from Git.
+- A per-ticket `.shopfloor/dispatch-NN.lock` is created atomically before the model call and held through token reporting. An existing file blocks the next invocation. If a process crashed, **verify that its Codex child and model request are no longer running before removing the stale lock manually**. The lock file is excluded from Git.
 - Model invocation can incur usage. `--execute` is intentionally opt-in. The runtime budget counts **already recorded** tokens, not an up-front charge reserve, and cannot stop a model mid-turn. Unexpected CLI failures can lack a usage event.
 - This process is isolated by a Git worktree and Codex workspace-write sandbox, **not** a full VM; user-level environment, external network access and shared services may still exist.
 - CLI `--ephemeral` reduces session persistence, but provider and OS activity may still be logged. Do not put credentials inside tickets.

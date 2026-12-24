@@ -197,10 +197,10 @@ class BashGuard(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        (self.root / ".autopilot").mkdir()
+        (self.root / ".shopfloor").mkdir()
 
     def save(self, **state):
-        state_io.write_state_file(self.root / ".autopilot" / "state.js", dict({"tickets": []}, **state))
+        state_io.write_state_file(self.root / ".shopfloor" / "state.js", dict({"tickets": []}, **state))
 
     def call(self, command, subagent=True):
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
@@ -236,22 +236,22 @@ class BashGuard(unittest.TestCase):
 
 class Docs(unittest.TestCase):
     def test_executor_rules_in_prompt_and_profile(self):
-        _, body = agent_profiles.definition("anthropic", "autopilot-executor-01-x", "executor",
+        _, body = agent_profiles.definition("anthropic", "shopfloor-executor-01-x", "executor",
                                             {"model": "haiku", "effort": "low"}, "t.md")
         for text in (doc("skills", "shopfloor", "prompts", "executor.md"), body):
             for needle in ("git stash", "git reset", "git checkout -- ",
                            "git commit --only", "git diff --cached --stat"):
                 self.assertIn(needle, text)
-        _, reviewer = agent_profiles.definition("anthropic", "autopilot-reviewer-01-x", "reviewer",
+        _, reviewer = agent_profiles.definition("anthropic", "shopfloor-reviewer-01-x", "reviewer",
                                                 {"model": "haiku", "effort": "low"}, "t.md")
         self.assertNotIn("git stash", reviewer)
 
     def test_advisor_rule_documented(self):
         for name in ("claude-code.md", "model-routing.md"):
-            text = doc("docs", "autopilot", name)
+            text = doc("docs", "shopfloor", name)
             for needle in ("server-side tool", "advisorModel", "is_allowed_subagent_model"):
                 self.assertIn(needle, text, name)
-        text = doc("docs", "autopilot", "claude-code.md")
+        text = doc("docs", "shopfloor", "claude-code.md")
         for needle in ("R04b", "attestations.jsonl", "eval"):
             self.assertIn(needle, text)
         pre = doc("skills", "shopfloor", "phases", "0-preflight.md")

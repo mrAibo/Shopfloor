@@ -2,7 +2,7 @@
 
 `ap.py stage plan`. Cut the spec into tickets, each built by its own subagent in a fresh context.
 
-**Every ticket boundary is a cold start** — 60–80K tokens of context in a new repo, well over 100K in a large existing one, before a line is written, plus your own turns to launch and land it. **Fewer, denser tickets beat more, thinner ones** — but only down to what one context can hold. Measurements: `docs/autopilot/design.md`.
+**Every ticket boundary is a cold start** — 60–80K tokens of context in a new repo, well over 100K in a large existing one, before a line is written, plus your own turns to launch and land it. **Fewer, denser tickets beat more, thinner ones** — but only down to what one context can hold. Measurements: `docs/shopfloor/design.md`.
 
 ## Size — read from the volume of code, never from the length of the spec
 
@@ -58,26 +58,26 @@ After `ap.py tickets` and `ap.py check-plan`, compute the whole ticket matrix **
 
 ```bash
 # Advisory plan, no model calls, no native profiles or host entitlement claims:
-python3 .autopilot/ap.py plan-models --provider openai
+python3 .shopfloor/ap.py plan-models --provider openai
 
 # Only after host capability discovery genuinely supports model + Effort selection:
-python3 .autopilot/ap.py plan-models --provider openai \
-  --capabilities .autopilot/model-capabilities.json --apply
+python3 .shopfloor/ap.py plan-models --provider openai \
+  --capabilities .shopfloor/model-capabilities.json --apply
 ```
 
-- The deterministic `model_router.py` scores algorithm (25), coupling (20), uncertainty (15), context (15), tests (15), risk (10), picks `cheap`/`balanced`/`strong` and the **exact model + reasoning Effort** from the provider policy; critical risk can force `strong`. See [adaptive routing](../../../docs/autopilot/model-routing.md).
+- The deterministic `model_router.py` scores algorithm (25), coupling (20), uncertainty (15), context (15), tests (15), risk (10), picks `cheap`/`balanced`/`strong` and the **exact model + reasoning Effort** from the provider policy; critical risk can force `strong`. See [adaptive routing](../../../docs/shopfloor/model-routing.md).
 - `plan-models` saves `plannedRouting` on each ticket and returns JSON: ticket, category, score, model, Effort, reason, `ready/blocked`. Without capabilities it is **advisory only**: no agent launched, no false host verification. With `--apply`, **all** tickets must be supported **and the latest G3 `check-plan` snapshot must match the current requirement contract, ticket bytes and manifest statuses**; a missing, failed or stale G3 blocks application before any profile is created. Re-run `tickets` / `check-plan` and inspect changes — never bypass the guard.
 - Applied route, unsupported GUI and `--sequential-host`: read `4-plan-strict.md`.
 - **No machine paths in tickets or `spec.md`:** sample paths go through `<scratchpad>` and `<repo>`, never an absolute path of the user's machine. `ap.py tickets` refuses a ticket or `spec.md` with such a path and names the file and line. A published `done` ticket whose meaning changed stops `tickets` with the command `ticket NN accept-edit --note "…"`; line endings, BOM and trailing spaces do not count as a change.
 - No automatic Astra/Fable/Opus, no inheriting the expensive parent model, no model call or paid API tokens during the plan. Changed tasks require republishing tickets, rechecking G3 and recalculating routes; retries with changed risk/complexity require reapproval.
 - Rebalance independent ticket sizes against cold-start cost; one ticket does not imply several reviewers.
-- **«Haiku-таски».** Mechanical work is cut out into its own small tickets: clear instructions do not appear by themselves, the planner has to cut them. A ticket is a Haiku ticket (`**Класс:** механический`; the router gives it the `cheap_code` profile, Haiku at high effort) only when **all four** hold: one zone; up to ~150 changed lines; every acceptance criterion is a command with a known result; the interfaces it touches are already written down in `interfaces.md`. A rename across one module is the model example; anything that needs a design decision, touches sign-in, keys, money or deletion code, or has a vague criterion is not. **Cold-start threshold:** a Haiku ticket is still a cold start (see the top of this file) — never cut one off merely to make it small; if its executor would spend more flying in than building, merge it into its neighbour like any other ticket. A Haiku ticket that comes back red is retried once, then escalated once to Sonnet: `ap.py ticket NN retry --cause tests --escalate` (`docs/autopilot/retry-policy.md`).
+- **«Haiku-таски».** Mechanical work is cut out into its own small tickets: clear instructions do not appear by themselves, the planner has to cut them. A ticket is a Haiku ticket (`**Класс:** механический`; the router gives it the `cheap_code` profile, Haiku at high effort) only when **all four** hold: one zone; up to ~150 changed lines; every acceptance criterion is a command with a known result; the interfaces it touches are already written down in `interfaces.md`. A rename across one module is the model example; anything that needs a design decision, touches sign-in, keys, money or deletion code, or has a vague criterion is not. **Cold-start threshold:** a Haiku ticket is still a cold start (see the top of this file) — never cut one off merely to make it small; if its executor would spend more flying in than building, merge it into its neighbour like any other ticket. A Haiku ticket that comes back red is retried once, then escalated once to Sonnet: `ap.py ticket NN retry --cause tests --escalate` (`docs/shopfloor/retry-policy.md`).
 - **No ticket only verifies.** A ticket whose whole job is «подтвердить готовность», «прогнать полную проверку», «убедиться, что всё работает» is forbidden: the per-ticket checks, the whole-branch review and the blind acceptance already do it. Every ticket changes or creates something that did not exist; a verification step is a criterion inside the ticket that built the thing.
-- **Opus is the user's call, never the router's.** After `plan-models` run `python3 .autopilot/ap.py opus propose` (it only prints). Empty list → nothing more; otherwise read `4-plan-opus.md`.
+- **Opus is the user's call, never the router's.** After `plan-models` run `python3 .shopfloor/ap.py opus propose` (it only prints). Empty list → nothing more; otherwise read `4-plan-opus.md`.
 
 ## The ticket file
 
-`.autopilot/<dir>/tickets/NN-<slug>.md`. `ap.py` reads the header lines — keep their names:
+`.shopfloor/<dir>/tickets/NN-<slug>.md`. `ap.py` reads the header lines — keep their names:
 
 ```markdown
 # 03 — Приём заявки от клиента
@@ -123,13 +123,13 @@ python3 .autopilot/ap.py plan-models --provider openai \
 
 ## Gate G3, publishing, and the plan commit
 
-`python3 .autopilot/ap.py tickets` publishes every ticket to the dashboard and moves their manifest rows to `in-ticket`; `python3 .autopilot/ap.py check-plan` is the gate. It checks both directions — every live requirement in some ticket, every ticket tracing to a requirement — and that every ticket has a zone and a wave, waves respect dependencies, and no two tickets in one wave write the same zone. Each `!` line is a plan defect: fix the ticket files and run both again. A passing G3 binds the exact wording/rationale of manifest requirements and every planned ticket file; if they change afterwards, a fresh `check-plan` invalidates earlier G1/G2/G4 approvals: inspect the changed specification, redo coverage and blind acceptance — a renewed G3 alone is **not** permission to finish. Fix tickets of the whole-branch review (`tickets/F<n>-*.md`, Phase 6) are not part of this contract: `check-plan` after creating one does not reset G1/G2/G4 and does not erase `blind`; changing an ordinary ticket or a requirement still does.
+`python3 .shopfloor/ap.py tickets` publishes every ticket to the dashboard and moves their manifest rows to `in-ticket`; `python3 .shopfloor/ap.py check-plan` is the gate. It checks both directions — every live requirement in some ticket, every ticket tracing to a requirement — and that every ticket has a zone and a wave, waves respect dependencies, and no two tickets in one wave write the same zone. Each `!` line is a plan defect: fix the ticket files and run both again. A passing G3 binds the exact wording/rationale of manifest requirements and every planned ticket file; if they change afterwards, a fresh `check-plan` invalidates earlier G1/G2/G4 approvals: inspect the changed specification, redo coverage and blind acceptance — a renewed G3 alone is **not** permission to finish. Fix tickets of the whole-branch review (`tickets/F<n>-*.md`, Phase 6) are not part of this contract: `check-plan` after creating one does not reset G1/G2/G4 and does not erase `blind`; changing an ordinary ticket or a requirement still does.
 
-**Then the plan commit** — the run's first, the base every later diff is measured from. Run the redaction gate over `.autopilot/` (`phases/1-manifest.md`), then commit exactly the files this skill wrote so far — never anything else in the tree:
+**Then the plan commit** — the run's first, the base every later diff is measured from. Run the redaction gate over `.shopfloor/` (`phases/1-manifest.md`), then commit exactly the files this skill wrote so far — never anything else in the tree:
 
 ```bash
-git add -A -- .autopilot .gitignore AGENTS.md CLAUDE.md .env.example && git commit -qm "Autopilot: план сборки" --trailer "Autopilot-Run: <папка>" -- .autopilot .gitignore AGENTS.md CLAUDE.md .env.example \
-  && python3 .autopilot/ap.py set baseCommit="$(git rev-parse --short HEAD)"
+git add -A -- .shopfloor .gitignore AGENTS.md CLAUDE.md .env.example && git commit -qm "Shopfloor: план сборки" --trailer "Shopfloor-Run: <папка>" -- .shopfloor .gitignore AGENTS.md CLAUDE.md .env.example \
+  && python3 .shopfloor/ap.py set baseCommit="$(git rev-parse --short HEAD)"
 ```
 
 Omit from both lists any missing file, and the memory file if it is the user's own. `<папка>` is `dir` without `--wip`, the same in every commit of the run.
@@ -147,6 +147,6 @@ A ticket that exists only in the dialogue is not a ticket — the user sees a su
 
 **Strict Claude Code run** (`strictRouting` on Claude Code): read `4-plan-strict.md` — Phase 4 ends there with a required new chat.
 
-**Handoff after the plan commit (every mode, not strict, not T0).** Right after the plan screen and before `stage build`, run `python3 .autopilot/ap.py handoff`. Code **3**: the chat's context is over the threshold (`AUTOPILOT_CONTEXT_HINT`, 150000) and the plan is committed — say the one line it prints, run nothing else, and **end the loop**: the next `/shopfloor` in a new chat resumes at the build (`phases/0-resume.md`, «Plan approved, build not started»), and this chat stays idle (one writer per run). In the new chat the preflight may report «the run is going on in another window» (fresh `updatedAt`, live server): answer «продолжает новое окно» — this chat writes nothing more. Code **0**: go on. Code **1**: the resume would lose something (no `baseCommit`, plan not committed) — fix that first, never stop on it. In **manual** the «ок» on the plan comes first.
+**Handoff after the plan commit (every mode, not strict, not T0).** Right after the plan screen and before `stage build`, run `python3 .shopfloor/ap.py handoff`. Code **3**: the chat's context is over the threshold (`SHOPFLOOR_CONTEXT_HINT`, 150000) and the plan is committed — say the one line it prints, run nothing else, and **end the loop**: the next `/shopfloor` in a new chat resumes at the build (`phases/0-resume.md`, «Plan approved, build not started»), and this chat stays idle (one writer per run). In the new chat the preflight may report «the run is going on in another window» (fresh `updatedAt`, live server): answer «продолжает новое окно» — this chat writes nothing more. Code **0**: go on. Code **1**: the resume would lose something (no `baseCommit`, plan not committed) — fix that first, never stop on it. In **manual** the «ок» on the plan comes first.
 
 **Cost hint — plan here, build in a fresh chat (only on a strong model, never at T0, never in a strict Claude Code run).** At T0 — one ticket — there is no hint at all, not even a mention of a new chat; a strict Claude Code run gets the required step above instead. One line after the plan screen, in the user's language. **manual** (offer, answered by the «ок»): «План готов. Дешевле собрать в новом чате на Sonnet в этой же папке — выбери модель, напиши `/shopfloor`, сборка продолжится с этого места. Или продолжим здесь.» / "Plan ready. Cheaper: open a new chat in this folder on Sonnet and type `/shopfloor` — it resumes at the build. Or continue here." **semi, interview, full** (information only, never a new stop or wait): «Дешевле собрать на Sonnet: скажи «стоп», открой новый чат в этой папке на Sonnet и напиши `/shopfloor`.» If the user takes it, this chat stays idle — one writer per run (`phases/0-resume.md`).

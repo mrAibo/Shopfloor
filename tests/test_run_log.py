@@ -57,7 +57,7 @@ class RunLogTests(unittest.TestCase):
         self.assertEqual(s["tickets"][0]["starts"], 1)
 
     def test_executor_row_carries_model_and_effort(self):
-        self.assertTrue(run_log.append(self.d, "executor", agent_type="autopilot-executor-01-x",
+        self.assertTrue(run_log.append(self.d, "executor", agent_type="shopfloor-executor-01-x",
                                        role="executor", model="haiku", effort="high", turns=3))
         row = self.rows()[0]
         self.assertEqual((row["model"], row["effort"]), ("haiku", "high"))
@@ -126,7 +126,7 @@ class RunLogTests(unittest.TestCase):
                 {"k": "tests", "run": run, "t": t(3), "passed": 3, "failed": 0, "seconds": 12},
                 {"k": "wait", "run": run, "t": t(4), "kind": "stop", "act": "start"},
                 {"k": "wait", "run": run, "t": t(6), "kind": "stop", "act": "end"},
-                {"k": "executor", "run": run, "t": t(7), "agent_type": "autopilot-executor-07-secret-slug",
+                {"k": "executor", "run": run, "t": t(7), "agent_type": "shopfloor-executor-07-secret-slug",
                  "turns": 4, "input": 10, "output": 20},
                 {"k": "phase", "run": run, "t": t(10), "id": "build", "act": "done"}]
         s = run_log.summarize(rows)
@@ -144,9 +144,10 @@ class RunLogTests(unittest.TestCase):
 
 class HardeningTests(unittest.TestCase):
     def test_role_of_maps_profile_names(self):
-        for name, role in (("autopilot-executor-x", "executor"), ("autopilot-executor-repair-x", "executor"),
-                           ("autopilot-reviewer-x", "reviewer"), ("autopilot-explorer-x", "explorer"),
-                           ("autopilot-acceptance-x", "acceptance"), ("other-agent", "agent"), (None, "agent")):
+        for name, role in (("shopfloor-executor-x", "executor"), ("shopfloor-executor-repair-x", "executor"),
+                           ("shopfloor-reviewer-x", "reviewer"), ("shopfloor-explorer-x", "explorer"),
+                           ("shopfloor-acceptance-x", "acceptance"), ("autopilot-reviewer-x", "reviewer"), ("autopilot-explorer", "explorer"),
+                           ("other-agent", "agent"), (None, "agent")):
             self.assertEqual(run_log.role_of(name), role, name)
 
     def test_read_all_stats_counts_unreadable_lines(self):
@@ -183,13 +184,13 @@ class HardeningTests(unittest.TestCase):
         self.assertNotIn("пропущено", run_log.render_report(run_log.summarize([rows[-1]], run="r")))
 
     def test_report_has_role_column_and_old_rows_get_role_from_profile(self):
-        rows = [{"k": "executor", "run": "r", "agent_type": "autopilot-reviewer-09-slug", "turns": 1},
-                {"k": "executor", "run": "r", "agent_type": "autopilot-executor-09-slug", "role": "explorer"}]
+        rows = [{"k": "executor", "run": "r", "agent_type": "shopfloor-reviewer-09-slug", "turns": 1},
+                {"k": "executor", "run": "r", "agent_type": "shopfloor-executor-09-slug", "role": "explorer"}]
         s = run_log.summarize(rows, run="r")
         self.assertEqual([t["role"] for t in s["tokens"]], ["reviewer", "explorer"])
         full, shared = run_log.render_report(s), run_log.render_report(s, share=True)
         self.assertIn("роль", full)
-        self.assertIn("autopilot-reviewer-09-slug", full)
+        self.assertIn("shopfloor-reviewer-09-slug", full)
         self.assertIn("reviewer", shared)
         self.assertNotIn("slug", shared)
 
