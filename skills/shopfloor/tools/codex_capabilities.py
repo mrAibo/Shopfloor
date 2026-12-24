@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 
-import state_io
+import brand
 from codex_dispatch import choose_binary
 
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
@@ -65,7 +65,7 @@ def discover(exe, timeout=30):
 
 def save_capabilities(root, models, binary, overwrite=False):
     root = Path(root).resolve()
-    ap = root / state_io.FOLDER
+    ap = root / brand.FOLDER
     if not ap.is_dir():
         raise CatalogError("Initialize Shopfloor first; .shopfloor/ must exist")
     dest = ap / "model-capabilities.json"
@@ -115,7 +115,7 @@ def main(argv=None):
                   "models": models}
         if args.write:
             save_capabilities(args.root, models, exe, args.overwrite)
-            result["saved"] = state_io.FOLDER + "/model-capabilities.json"
+            result["saved"] = brand.FOLDER + "/model-capabilities.json"
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (CatalogError, ValueError, OSError, subprocess.TimeoutExpired) as exc:

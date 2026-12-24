@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 
+import brand
 import state_io
 
 
@@ -39,7 +40,7 @@ def read_project_state(path):
 
 def prepare(project, template):
     root = Path(project).resolve()
-    storage = root / state_io.FOLDER
+    storage = root / brand.FOLDER
     page = storage / "dashboard.html"
     state_path = storage / "state.js"
     if not storage.is_dir():

@@ -19,7 +19,7 @@ import tempfile
 import tomllib
 
 import process_containment
-import state_io
+import brand
 import worktrees
 
 
@@ -106,7 +106,7 @@ def checked_suite(target, suite):
     parts = suite.replace("\\", "/").split("/")
     if any(part in (".", "..", "") for part in parts):
         raise EvidenceError("Test module path may not escape worktree")
-    if parts[0] in (".git",) + state_io.FOLDERS:
+    if parts[0] in (".git",) + brand.FOLDERS:
         raise EvidenceError("Internal metadata cannot be a test suite")
     test_path = Path(target) / suite
     if (not test_path.is_file() or test_path.is_symlink()

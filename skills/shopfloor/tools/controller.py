@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 import scheduler
+import brand
 import state_io
 import worktrees
 
@@ -26,7 +27,7 @@ class ControllerError(ValueError):
 
 
 def read_state(root):
-    state_file = root / state_io.FOLDER / "state.js"
+    state_file = root / brand.FOLDER / "state.js"
     if state_file.is_symlink() or not state_file.is_file():
         raise ControllerError("Missing or redirected Shopfloor state.js")
     try:
@@ -52,7 +53,7 @@ def safe_zone_list(ticket):
                 any(p in ("", ".", "..") for p in pieces) or
                 any(c in name for c in "*?[]:" + chr(0)) or
                 name == ".git" or name.startswith(".git/") or
-                pieces[0] in state_io.FOLDERS):
+                pieces[0] in brand.FOLDERS):
             return False
     return True
 
@@ -154,7 +155,7 @@ def decision(root, state, suite=None):
 @contextmanager
 def controller_lock(root):
     """OS-owned interprocess lock; file stays permanently for Windows inode safety."""
-    path = root / state_io.FOLDER / "controller.lock"
+    path = root / brand.FOLDER / "controller.lock"
     with path.open("a+b") as handle:
         handle.seek(0)
         if not handle.read(1):
@@ -209,7 +210,7 @@ def advance(root, suite=None, *, execute=False):
     root = Path(root).resolve()
     if worktrees.repository(root) != root:
         raise ControllerError("Expected Git repository root")
-    ap = root / state_io.FOLDER / "ap.py"
+    ap = root / brand.FOLDER / "ap.py"
     if not ap.is_file() or ap.is_symlink():
         raise ControllerError("Project Shopfloor ap.py missing or redirected")
     if not execute:

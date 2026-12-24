@@ -15,9 +15,10 @@ import subprocess
 import gate_sign
 import run_core
 import run_life
+import brand
 import state_io
 
-OLD, NEW = state_io.FOLDERS[1], state_io.FOLDERS[0]
+OLD, NEW = brand.FOLDERS[1], brand.FOLDERS[0]
 MARK = "migrate.pending"
 ROLES = "(?:executor|reviewer|acceptance|explorer)"
 # Файлы проекта, где встречаются имена; PROGRESS.md и profile.md — живая память, а не архив.
@@ -108,7 +109,7 @@ def check(root):
 def copy_home(root, state, fresh):
     """Ключ подписи и запись о прогоне этого проекта — в новую домашнюю папку; старые остаются. → строки.
     `fresh` — идёт перенос: запись берётся как есть, свежая. Иначе (папку принёс `git pull`) — только недостающая и того же прогона."""
-    source, target = state_io.home(state_io.OLD_NAME), state_io.home()
+    source, target = brand.home(brand.OLD_NAME), brand.home()
     if source == target:
         return []
     old_key, new_key = gate_sign._stored_key(source / "gate.key"), gate_sign._stored_key(target / "gate.key")

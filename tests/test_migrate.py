@@ -35,10 +35,10 @@ SETTINGS = {"permissions": {"allow": ["Bash(python3 .autopilot/ap.py *)"]}, "hoo
         "${CLAUDE_PROJECT_DIR}/.autopilot/claude_attest.py"]}]}]}}
 # Выполняется копией инструментов проекта: сдать подписанный прогон (без самой сборки) и подписать маршрут.
 FINISH = """
-import json, sys, state_io, gate_sign, run_life
+import json, sys, brand, state_io, gate_sign, run_life
 s = state_io.read_state_file(sys.argv[1] + "/state.js")
 s["finishedAt"] = "2026-12-24T10:00:00+00:00"
-s["tickets"] = [{"id": "01", "status": "done", "routing": {"agentType": state_io.PREFIX + "executor-01-x"}}]
+s["tickets"] = [{"id": "01", "status": "done", "routing": {"agentType": brand.PREFIX + "executor-01-x"}}]
 r = s["tickets"][0]["routing"]; r["sig"] = gate_sign.sign(gate_sign.routing_payload("01", r))
 state_io.write_state_file(sys.argv[1] + "/state.js", s)
 run_life.sync_run_record(sys.argv[1], s)
@@ -204,6 +204,12 @@ class Migrate(unittest.TestCase):
             once = migrate.renamed(text)
             self.assertNotEqual(once, text)
             self.assertEqual(migrate.renamed(once), once)
+
+    def test_names_live_outside_the_modules_an_old_ap_already_holds(self):
+        """Прежний ap.py подменяет файлы посреди команды и дальше берёт новые модули, а state_io и run_* у него в памяти старые."""
+        for name in ("state_io", "run_core", "run_moves", "run_life", "run_land"):
+            self.assertNotIn("\nFOLDER = ", read(TOOLS, name + ".py"), name)
+        self.assertIn("\nFOLDER = ", read(TOOLS, "brand.py"))
 
     def test_repeat_changes_nothing(self):
         root = self.project()

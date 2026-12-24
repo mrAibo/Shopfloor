@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 
+import brand
 import state_io
 
 MISSING_KEY_MESSAGE = ("нет ключа подписи, запусти init заново "
@@ -29,13 +30,13 @@ MISSING_KEY_MESSAGE = ("нет ключа подписи, запусти init з
 
 
 def key_path():
-    return state_io.home() / "gate.key"
+    return brand.home() / "gate.key"
 
 
 def adopt_old_key():
     """Один ключ на компьютер: нет нового — скопировать читаемый старый (`~/.autopilot`), сам старый не трогать.
     Байты копируются как есть: блок `dpapi:` читается тем же пользователем. → скопирован ли."""
-    old = state_io.home(state_io.OLD_NAME) / "gate.key"
+    old = brand.home(brand.OLD_NAME) / "gate.key"
     if key_path().exists() or old == key_path() or _stored_key(old)[2] is not None:
         return False
     key_path().parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +208,7 @@ def ensure_key():
     """
     path = key_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not state_io.env("HOME") or state_io.env("HOME", state_io.OLD_NAME):  # своя папка ключа сама старую не ищет
+    if not brand.env("HOME") or brand.env("HOME", brand.OLD_NAME):  # своя папка ключа сама старую не ищет
         adopt_old_key()
     for _ in range(3):
         try:

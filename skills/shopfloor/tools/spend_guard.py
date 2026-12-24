@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import sys
 
+import brand
 import state_io
 
 
@@ -48,7 +49,7 @@ def usage_summary(root, ticket):
     root = Path(root).resolve()
     if not re.fullmatch(r"[0-9]{2,4}", ticket):
         raise ValueError("Invalid ticket ID")
-    state_path = root / state_io.FOLDER / "state.js"
+    state_path = root / brand.FOLDER / "state.js"
     if state_path.is_symlink() or not state_path.is_file():
         raise ValueError("Unsafe or missing state ledger")
     try:
@@ -74,7 +75,7 @@ def usage_summary(root, ticket):
         output_sum += out
         cache_sum += cache
 
-    receipts_dir = root / state_io.FOLDER / "gui-dispatch"
+    receipts_dir = root / brand.FOLDER / "gui-dispatch"
     receipt_path = receipts_dir / (ticket + ".json")
     if receipts_dir.is_symlink() or receipt_path.is_symlink():
         raise ValueError("Redirected dispatch receipts")

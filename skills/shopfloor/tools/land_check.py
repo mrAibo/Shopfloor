@@ -2,7 +2,7 @@
 import os
 import subprocess
 
-import state_io
+import brand
 
 
 def _git(root, *args):
@@ -62,7 +62,7 @@ def _foreign_files(root, start_head, ticket):
             names = _git(root, "diff", "--name-only", "-z", "--relative", sha + "^1", sha)
         else:
             names = _git(root, "show", "--name-only", "--format=", "-z", "--relative", sha)
-        found.update(n for n in (names or "").split("\0") if n and not n.startswith(state_io.FOLDER + "/"))
+        found.update(n for n in (names or "").split("\0") if n and not n.startswith(brand.FOLDER + "/"))
     return found
 
 

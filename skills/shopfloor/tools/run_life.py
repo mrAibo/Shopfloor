@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 
+import brand
 import state_io
 from run_core import (
     ORDER, RunError, change, drop_answer, locked, log, manifest_rows, now, plan_contract_digest, read,
@@ -88,10 +89,10 @@ def ensure_gitignore(base):
             text = f.read()
     except OSError:
         text = ""
-    entries = [state_io.FOLDER + "/" + n for n in (
+    entries = [brand.FOLDER + "/" + n for n in (
         "serve.*", "serve.token", "state.lock", "run-log.fail", "dispatch-*.lock", "controller.lock", "gui-dispatch/",
         "__pycache__/", "run-log*.jsonl", "worktrees/", "model-capabilities.json", "history-cache.json")]
-    entries += [".claude/agents/%s*.md" % state_io.PREFIX, ".codex/agents/%s*.toml" % state_io.PREFIX]
+    entries += [".claude/agents/%s*.md" % brand.PREFIX, ".codex/agents/%s*.toml" % brand.PREFIX]
     if shutil.which("graphify"):
         entries.append("graphify-out/")               # карта кода — не в коммит и не «грязь» для land
     existing = {line.strip() for line in text.splitlines()}
@@ -262,7 +263,7 @@ def start_to(base, opt):
     if opt.get("sequential-host") and opt.get("strict-routing"):
         raise RunError("init: --sequential-host и --strict-routing несовместимы; "
                        "нет подтверждения нативного субагента")
-    old_folder = state_io.unmigrated(os.path.dirname(base))
+    old_folder = brand.unmigrated(os.path.dirname(base))
     if old_folder:
         raise RunError(old_folder)
     if not opt.get("slug"):
@@ -306,7 +307,7 @@ def start_to(base, opt):
     save(base, state)
     ensure_gitignore(base)
     register_row(base, state, "в работе", None)
-    notes.append("папка прогона: %s/%s" % (state_io.FOLDER, state["dir"]))
+    notes.append("папка прогона: %s/%s" % (brand.FOLDER, state["dir"]))
     return state, notes
 
 
@@ -380,7 +381,7 @@ def finish_to(base, state, result=None, by_user=None):
             notes.append("! папка %s уже есть — оставляю %s" % (new, d))
         elif git_mv(base, d, new):
             state["dir"] = new
-            notes.append("папка прогона: %s/%s" % (state_io.FOLDER, new))
+            notes.append("папка прогона: %s/%s" % (brand.FOLDER, new))
         else:
             notes.append("! не смог переименовать %s — оставляю как есть" % d)
     state["finishedAt"] = t

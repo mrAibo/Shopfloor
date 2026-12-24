@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-import state_io
+import brand
 
 
 class WorktreeError(RuntimeError):
@@ -38,7 +38,7 @@ def repository(root):
 def safe_target(root, ticket):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", ticket):
         raise WorktreeError("Ticket ID must be 1–32 safe characters")
-    parent = root / state_io.FOLDER / "worktrees"
+    parent = root / brand.FOLDER / "worktrees"
     target = parent / ("T" + ticket)
     # Do not compare resolve() to the raw Windows path: canonical casing and
     # drive normalization differ even for ordinary non-linked directories.
@@ -53,7 +53,7 @@ def safe_target(root, ticket):
 def source_dirty(root):
     """Track user source modifications, excluding only the Shopfloor runtime ledger."""
     return bool(git(root, "status", "--porcelain", "--untracked-files=all",
-                    "--", ".", ":(exclude)" + state_io.FOLDER).stdout.strip())
+                    "--", ".", ":(exclude)" + brand.FOLDER).stdout.strip())
 
 
 LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")
@@ -178,7 +178,7 @@ def recover(root, ticket, base):
             "sourceCommit": source, "landedCommit": found}
 
 
-PROTECTED_ROOTS = (".git", ".claude") + state_io.FOLDERS
+PROTECTED_ROOTS = (".git", ".claude") + brand.FOLDERS
 
 
 def changed_paths(cwd):

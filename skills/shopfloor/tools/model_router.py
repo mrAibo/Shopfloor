@@ -217,7 +217,7 @@ def assess_scores(scores):
 SENSITIVE_WORDS = frozenset(
     "auth payment payments migration migrations secret secrets credential credentials env "
     "авторизация платеж платежи миграция миграции ключ ключи секрет секреты".split())
-SENSITIVE_FILES = frozenset(("claude_agent_guard", "gate_sign", "model_router", "state_io"))
+SENSITIVE_FILES = frozenset(("claude_agent_guard", "gate_sign", "model_router", "state_io", "brand"))
 _SEGMENT_SPLIT = re.compile(r"[/\._\- ]")
 
 

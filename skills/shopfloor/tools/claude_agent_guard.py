@@ -15,6 +15,7 @@ import shlex
 import sys
 
 import gate_sign
+import brand
 import state_io
 from model_router import is_allowed_subagent_model, is_opus_model
 
@@ -39,11 +40,11 @@ def opus_approved(state, name):
         return False
     agents = state.get("opusAgents")  # the role must also fit the agent kind
     if isinstance(agents, dict) and any(
-            role in roles and agents.get(role) == name and name.startswith(tuple(p + kind for p in state_io.PREFIXES))
+            role in roles and agents.get(role) == name and name.startswith(tuple(p + kind for p in brand.PREFIXES))
             for role, kind in (("reviewer", "reviewer-"), ("repair", "executor-"))
     ) and gate_sign.verify({"opusAgents": agents, "run": run}, approval.get("agentsSig")):
         return True
-    if not name.startswith(tuple(p + "executor-" for p in state_io.PREFIXES)):
+    if not name.startswith(tuple(p + "executor-" for p in brand.PREFIXES)):
         return False
     # Every ticket that routes to this profile must be approved, not just one of them:
     # the later route match could otherwise settle on an unapproved sibling.
@@ -53,7 +54,7 @@ def opus_approved(state, name):
 
 
 def read_state(root):
-    path = Path(root) / state_io.FOLDER / "state.js"
+    path = Path(root) / brand.FOLDER / "state.js"
     try:
         return state_io.read_state_file(path)
     except state_io.StateError:
@@ -87,7 +88,7 @@ def is_protected(target, root):
         return False
     # casefold: .Shopfloor and .SHOPFLOOR are the same folder on macOS and Windows
     parts = path[len(real_root):].strip("\\/").replace("\\", "/").casefold().split("/")
-    if parts[0] in state_io.FOLDERS:
+    if parts[0] in brand.FOLDERS:
         # top-level .py files are the verifiers themselves (ap, guard, gate_sign, ...)
         return len(parts) == 2 and (parts[1] in (
             "state.js", "attestations.jsonl", "model-capabilities.json")
@@ -125,7 +126,7 @@ def write_decision(payload, root):
         return True, "Outside project"
     if not protected:
         return True, "Not a protected file"
-    if not (Path(root) / state_io.FOLDER / "state.js").exists():
+    if not (Path(root) / brand.FOLDER / "state.js").exists():
         return True, "No Shopfloor run"
     state = read_state(root)
     if state is None:
@@ -260,7 +261,7 @@ def _is_protected_word(word):
         path = re.sub(r"/{2,}", "/", value.replace(chr(92), "/").strip("\"'").rstrip(");}").strip("\"'").casefold())
         for spelling in (path, posixpath.normpath(path)):
             parts = [p.rstrip(". ") for p in spelling.split("/")]
-            if any(f in parts for f in state_io.FOLDERS) or re.search("(?:shopfloor|autopilot)_home", spelling) or any(
+            if any(f in parts for f in brand.FOLDERS) or re.search("(?:shopfloor|autopilot)_home", spelling) or any(
                     a == ".claude" and b == "agents" for a, b in zip(parts, parts[1:])):
                 return True
     return False
@@ -461,7 +462,7 @@ def bash_decision(command):
 def bash_gate(payload, root):
     if not (payload.get("agent_id") or payload.get("agent_type")):
         return True, "Main session"
-    if not (Path(root) / state_io.FOLDER / "state.js").exists():
+    if not (Path(root) / brand.FOLDER / "state.js").exists():
         return True, "No Shopfloor run"
     state = read_state(root)
     if state is None:
@@ -484,7 +485,7 @@ def decision(payload, root):
         return bash_gate(payload, root)
     if payload.get("tool_name") not in ("Agent", "Task"):
         return True, "Not an agent invocation"
-    state_file = Path(root) / state_io.FOLDER / "state.js"
+    state_file = Path(root) / brand.FOLDER / "state.js"
     if state_file.is_symlink():
         return False, "Shopfloor state may not be redirected"
     # No run is a legitimate non-Shopfloor Claude project. An existing but
@@ -537,7 +538,7 @@ def decision(payload, root):
         return False, "Global Claude subagent model FORCE overrides pinned routes"
     if args.get("model") is not None and args["model"] != model:
         return False, "Explicit model overrides pinned profile"
-    caps_file = root / state_io.FOLDER / "model-capabilities.json"
+    caps_file = root / brand.FOLDER / "model-capabilities.json"
     try:
         caps = json.loads(caps_file.read_text(encoding="utf-8"))
         advertised = caps.get("models")
@@ -560,7 +561,7 @@ def decision(payload, root):
             return False, "Advisory effort must not be pinned in profile"
     except (OSError, ValueError, AttributeError, TypeError):
         return False, "Host capability advertisement missing/invalid"
-    if name.startswith(tuple(p + "executor-" for p in state_io.PREFIXES)):
+    if name.startswith(tuple(p + "executor-" for p in brand.PREFIXES)):
         tickets = state.get("tickets") or []
         repair = state.get("repairAgent")
         opus_agents = state.get("opusAgents")
@@ -631,7 +632,7 @@ def install_hook(root):
     hook = {"matcher": "Agent|Task", "hooks": [{
         "type": "command",
         "command": interpreter,                      # exec form: no shell, no PATH lookup
-        "args": ["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % state_io.FOLDER],
+        "args": ["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % brand.FOLDER],
         "onFailure": "block",                        # hook crash/timeout = deny (v2.1.295+)
     }]}
     permissions = content.setdefault("permissions", {})
@@ -654,8 +655,8 @@ def install_hook(root):
         inner = entry.get("hooks") if isinstance(entry, dict) else None
         return isinstance(inner, list) and any(
             isinstance(h, dict) and (
-                h.get("command") in ["python %s/claude_agent_guard.py" % f for f in state_io.FOLDERS]
-                or h.get("args") in [["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % f] for f in state_io.FOLDERS])
+                h.get("command") in ["python %s/claude_agent_guard.py" % f for f in brand.FOLDERS]
+                or h.get("args") in [["${CLAUDE_PROJECT_DIR}/%s/claude_agent_guard.py" % f] for f in brand.FOLDERS])
             for h in inner)
     current[:] = [e for e in current if not outdated(e)]
     current.extend((hook, write_hook, bash_hook))

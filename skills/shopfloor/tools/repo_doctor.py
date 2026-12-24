@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-import state_io
+import brand
 
 
 class DoctorError(ValueError):
@@ -49,7 +49,7 @@ def inspect(root):
         blockers.append("no-baseline-commit")
     status = git(root, "status", "--porcelain=v1", "-z",
                  "--untracked-files=all", "--", ".",
-                 ":(exclude)" + state_io.FOLDER)
+                 ":(exclude)" + brand.FOLDER)
     if status.returncode:
         raise DoctorError("Cannot inspect Git source status")
     # Porcelain -z uses NUL fields. Rename/copy entries carry an additional
@@ -81,12 +81,12 @@ def inspect(root):
         blockers.append("source-has-uncommitted-changes")
         result["warnings"].append(
             "Review scoped source changes manually; never auto-stage, stash, reset or clean.")
-    for item in (root / state_io.FOLDER, root / state_io.FOLDER / "worktrees",
-                 root / state_io.FOLDER / "worktrees" / "T01"):
+    for item in (root / brand.FOLDER, root / brand.FOLDER / "worktrees",
+                 root / brand.FOLDER / "worktrees" / "T01"):
         if item.is_symlink() or (getattr(item, "is_junction", lambda: False)()):
             blockers.append("unsafe-worktree-path")
             break
-    ignored = git(root, "check-ignore", "-q", state_io.FOLDER + "/worktrees/T01", allow_failure=True)
+    ignored = git(root, "check-ignore", "-q", brand.FOLDER + "/worktrees/T01", allow_failure=True)
     if ignored.returncode != 0:
         blockers.append("worktree-directory-not-ignored")
     if (root / "Cargo.toml").is_file():

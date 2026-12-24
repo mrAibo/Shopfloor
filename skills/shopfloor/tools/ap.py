@@ -105,6 +105,7 @@ import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
+import brand
 import state_io  # noqa: E402
 from run_core import (  # noqa: E402
     BEGIN, END, now, beat, redact_secrets,
@@ -145,7 +146,7 @@ TOKEN_FILE = "serve.token"
 # Карта кода graphify (по желанию): исполнитель спрашивает её до Read/Grep (prompts/executor.md); без неё — как раньше.
 GRAPHIFY_GRAPH = os.path.join("graphify-out", "graph.json")
 # Без .shopfloor/: там копии инструментов, каждый модуль попал бы в граф дважды (замер 2026-12-14).
-GRAPHIFY_BUILD = "graphify extract . --code-only --exclude " + state_io.FOLDER
+GRAPHIFY_BUILD = "graphify extract . --code-only --exclude " + brand.FOLDER
 
 
 def graphify_note():
@@ -701,7 +702,7 @@ def stop_later():
 def check_update(state):
     """Строка, если на GitHub навык новее. Без сети — молчит.
     SHOPFLOOR_NO_UPDATE_CHECK=1 выключает."""
-    if state_io.env("NO_UPDATE_CHECK"):
+    if brand.env("NO_UPDATE_CHECK"):
         return None
     skill = state.get("skillDir") or ""
     try:
@@ -907,7 +908,7 @@ def claude_config_dir():
 
 
 def user_profiles_file():
-    return os.path.join(state_io.home(), "user-profiles")
+    return os.path.join(brand.home(), "user-profiles")
 
 
 def user_profiles_answer():
@@ -1106,7 +1107,7 @@ def cmd_agent_for(state, pos, opt):
     if not name:
         if state.get("strictRouting") is True or state.get("gateMark") is not None:
             die("agent-for: профиль роли %s не зарегистрирован — `plan-models --apply` в строгом Claude-прогоне" % role)
-        name = state_io.PREFIX + ("reviewer" if role == "reviewer" else "executor")   # обычный прогон: постоянные профили
+        name = brand.PREFIX + ("reviewer" if role == "reviewer" else "executor")   # обычный прогон: постоянные профили
     return name
 
 
@@ -1593,7 +1594,7 @@ def cmd_handoff(state, opt):
     if any(t.get("status") not in ("pending", None) for t in tickets):
         return _handoff_say(0, "сборка уже началась — новый чат не нужен, продолжаем здесь")
     try:
-        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", state_io.FOLDER],
+        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", brand.FOLDER],
                                capture_output=True, text=True).stdout.splitlines()
     except OSError:
         dirty = []
@@ -1603,12 +1604,12 @@ def cmd_handoff(state, opt):
            "run-log.jsonl", "history-cache.json"}
     dirty = [x for x in dirty if os.path.basename(x[3:].strip().strip('"').replace("\\", "/")) not in own]
     if dirty:
-        problems.append("не закоммичено в %s/: %s" % (state_io.FOLDER, dirty[0][3:].strip()))
+        problems.append("не закоммичено в %s/: %s" % (brand.FOLDER, dirty[0][3:].strip()))
     if problems:
         return _handoff_say(1, "резюме потеряло бы данные: " + "; ".join(problems))
     if state.get("strictRouting") or len(tickets) < 2:
         return _handoff_say(0, "строгий прогон (там свой обязательный шаг) или один таск — продолжаем здесь")
-    raw = state_io.env("CONTEXT_HINT")
+    raw = brand.env("CONTEXT_HINT")
     limit = int(raw) if re.fullmatch(r"[0-9]+", raw) else CONTEXT_HINT
     try:
         n = int(opt["tokens"]) if opt.get("tokens") is not None else last_context_tokens()
@@ -1679,7 +1680,7 @@ def cmd_lessons(state, pos, opt):
         return 0
     if act == "add" and args:
         refused = lessons.add(path, args, int(opt["max"]) if str(opt.get("max", "")).isdigit() else lessons.DEFAULT_MAX)
-        print("\n".join("отказ — " + r for r in refused) or "уроки записаны: .shopfloor/lessons.md")
+        print("\n".join("отказ — " + r for r in refused) or "уроки записаны: %s/lessons.md" % brand.FOLDER)
         return 1 if refused else 0
     if act == "show":
         print(lessons.render(path) or "уроков нет")
@@ -1709,7 +1710,7 @@ def cmd_profile(state, pos):
         changed = lessons.refresh_profile(ROOT, full_check_command(A, state))
     except OSError as exc:
         die("profile: не записан (%s)" % type(exc).__name__)
-    print("профиль: записан .shopfloor/profile.md" if changed else "профиль: без изменений")
+    print("профиль: записан %s/profile.md" % brand.FOLDER if changed else "профиль: без изменений")
 
 
 def lessons_note():
@@ -1719,7 +1720,7 @@ def lessons_note():
             n = sum(1 for x in f if x.startswith("- "))
     except OSError:
         return None
-    return "уроки: %d строк (.shopfloor/lessons.md, читать вместе с profile.md)" % n if n else None
+    return "уроки: %d строк (%s/lessons.md, читать вместе с profile.md)" % (n, brand.FOLDER) if n else None
 
 
 def cmd_worktree(state, pos, opt):
@@ -2099,7 +2100,7 @@ def profile_files(names=None):
     """Файлы профилей `shopfloor-<роль>-<имя>` в `.claude/agents` и `.codex/agents`: не ссылки, не четыре постоянных;
     `names` — только эти имена. Больше ничего не возвращается, значит, больше ничего и не удалят."""
     import agent_profiles
-    permanent = {p + r for p in state_io.PREFIXES for r in agent_profiles.PERMANENT_ROLES}
+    permanent = {p + r for p in brand.PREFIXES for r in agent_profiles.PERMANENT_ROLES}
     found = []
     for rel, ext in PROFILE_DIRS:
         folder = os.path.join(ROOT, *rel.split("/"))
@@ -2193,7 +2194,7 @@ def cmd_finish(state, opt):
     try:
         import lessons
         if lessons.refresh_profile(ROOT, full_check_command(A, state)):
-            notes.append("профиль проекта обновлён: .shopfloor/profile.md")
+            notes.append("профиль проекта обновлён: %s/profile.md" % brand.FOLDER)
     except OSError:
         pass
     try:
@@ -2351,7 +2352,7 @@ def cmd_doctor(opt):
         return ("repo_doctor: готов" if report["status"] == "ready"
                 else "repo_doctor: блокеры — " + ", ".join(report["blockers"])), 0
     worst = 0
-    old_folder = state_io.unmigrated(os.getcwd())
+    old_folder = brand.unmigrated(os.getcwd())
     if old_folder:
         print("папка сборок: " + old_folder)
         worst = 2
@@ -2380,7 +2381,7 @@ def stop_server_of(folder):
 def cmd_migrate(opt):
     """`migrate [--project .]` из папки навыка: `.autopilot/` → `.shopfloor/` одной командой (migrate.py, docs/adr/0037)."""
     import migrate
-    if state_io.NAME == state_io.OLD_NAME or not os.path.isfile(os.path.join(os.path.dirname(A), "SKILL.md")):
+    if brand.NAME == brand.OLD_NAME or not os.path.isfile(os.path.join(os.path.dirname(A), "SKILL.md")):
         die('migrate запускается из папки навыка: python3 "<skillDir>/tools/ap.py" migrate --project .')
     project = os.path.abspath(opt["project"] if isinstance(opt.get("project"), str) else ".")
     try:
@@ -2404,10 +2405,10 @@ def cmd_bootstrap(opt):
     project = os.path.abspath(opt["project"] if isinstance(opt.get("project"), str) else ".")
     if not os.path.isdir(project):
         die("bootstrap: нет папки проекта " + project)
-    old_folder = state_io.unmigrated(project)
+    old_folder = brand.unmigrated(project)
     if old_folder:
         die("bootstrap: " + old_folder)
-    dest = os.path.join(project, state_io.FOLDER)
+    dest = os.path.join(project, brand.FOLDER)
     A, ROOT, PAGE = dest, project, os.path.join(dest, "dashboard.html")
     state = None
     if os.path.isfile(os.path.join(dest, "state.js")):
@@ -2592,7 +2593,7 @@ def last_context_tokens(transcript=None):
 def context_hint():
     """Одна строка `↑`, если контекст главной сессии выше порога (`SHOPFLOOR_CONTEXT_HINT`, по умолчанию
     150000, 0 выключает); иначе пустая строка. Подсказка, не вопрос: журнала нет — строки нет."""
-    raw = state_io.env("CONTEXT_HINT")
+    raw = brand.env("CONTEXT_HINT")
     limit = int(raw) if re.fullmatch(r"[0-9]+", raw) else CONTEXT_HINT
     n = last_context_tokens() if limit > 0 else None
     if n is None or n <= limit:
@@ -2899,7 +2900,7 @@ def main():
             except OSError as exc:
                 die("upgrade-tools: инструменты не обновлены (%s)" % exc)
             finish_self_upgrade()
-            print("обновлено: " + ", ".join(done) if done else "инструменты в .shopfloor/ уже совпадают с навыком")
+            print("обновлено: " + ", ".join(done) if done else "инструменты в %s/ уже совпадают с навыком" % brand.FOLDER)
             return                                    # state.js не трогаем
         if cmd not in ("", "sync", "commits"):
             # Время события ставится до команды: ей самой и ленте нужна одна метка.
@@ -3218,7 +3219,7 @@ def cmd_report_run(argv):
         return 0
     records, unreadable = run_log.read_all_stats(A)
     if not records:
-        print("журнал прогона пуст: .shopfloor/run-log.jsonl ещё не создан")
+        print("журнал прогона пуст: %s/run-log.jsonl ещё не создан" % brand.FOLDER)
         return 0
     runs = [r["run"] for r in records if isinstance(r.get("run"), str) and r["run"]]
     if not runs:

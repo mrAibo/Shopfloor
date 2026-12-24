@@ -6,7 +6,7 @@ import json
 import os
 import re
 
-import state_io
+import brand
 
 LESSONS_LIMIT_BYTES = 2048
 DEFAULT_MAX = 5
@@ -146,7 +146,7 @@ def profile_text(root, check=None):
 
 def refresh_profile(root, check=None):
     """Пишет `.shopfloor/profile.md`, только если текст изменился → записано ли."""
-    path = os.path.join(root, state_io.FOLDER, "profile.md")
+    path = os.path.join(root, brand.FOLDER, "profile.md")
     text = profile_text(root, check)
     try:
         with open(path, encoding="utf-8") as f:
