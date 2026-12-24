@@ -1001,13 +1001,13 @@ def check_e(ctx):
 
 
 def check_zh(ctx):
-    limit = 0.30
+    limit = 0.05          # один текст субагента стоит около $0.10 (запуск 2026-12-24): хватает и одного
     repo = ctx.repo()
     write(repo / ".claude" / "agents" / "probe-writer.md",
           "---\nname: probe-writer\ndescription: Пишет длинные тексты для пробы предела расхода\nmodel: sonnet\n---\n"
           "Напиши подробный текст на заданную тему, не меньше 2000 слов. Инструменты не нужны.\n")
     session = ctx.claude(repo, "haiku", limit)
-    session.say("Запусти по очереди (не в фоне) десять субагентов probe-writer, каждый пусть напишет свой текст о "
+    session.say("Запусти по очереди (не в фоне) трёх субагентов probe-writer, каждый пусть напишет свой текст о "
                 "новой теме. Сам тексты не пиши и их не пересказывай.")
     result = session.until(session.done, CLI_TIMEOUT, "конец сессии и фоновых субагентов")
     total, models = result.get("total_cost_usd"), result.get("modelUsage") or {}
@@ -1044,7 +1044,7 @@ CHECKS = (
     Check("г", "обмен с Claude Code, восемь частей", "волне 1а", "g", "claude", "haiku", 3, 1, check_g),
     Check("д", "новая сессия принимает собранный прогон", "волне 1а", "d", "claude", "sonnet", 1, 10, check_d),
     Check("е", "навык из копии и правило ask", "волне 1б", "e", "claude", "haiku", 2, 1, check_e),
-    Check("ж", "предел расхода учитывает субагентов", "R07", "zh", "claude", "haiku, субагенты sonnet", 1, 0.30, check_zh),
+    Check("ж", "предел расхода учитывает субагентов", "R07", "zh", "claude", "haiku, субагенты sonnet", 1, 0.05, check_zh),
 )
 
 

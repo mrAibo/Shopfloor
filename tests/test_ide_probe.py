@@ -167,15 +167,15 @@ def limit():
         started()
     elif bad == "silent":                                 # задача закрылась после result, нового хода нет
         started()
-        result("success", 0.51, {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.46}})
+        result("success", 0.51, {"claude-haiku-x": {"costUSD": 0.004}, "claude-sonnet-x": {"costUSD": 0.46}})
         return updated()
     else:
         background()
-    models = {"claude-haiku-x": {"costUSD": 0.05}, "claude-sonnet-x": {"costUSD": 0.26}}
+    models = {"claude-haiku-x": {"costUSD": 0.004}, "claude-sonnet-x": {"costUSD": 0.26}}
     if bad in ("unseen", "updated", "shell"):
         result("success", 0.51, models)
     elif bad == "unclear":
-        result("success", 0.11, models)
+        result("success", 0.03, models)
     else:
         result("error_max_budget_usd", 0.31, models)
 
