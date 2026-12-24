@@ -45,3 +45,7 @@
 **Окружение дочерних программ.** Убрать `ANTHROPIC_*`, `OPENAI_*`, `DEEPSEEK_*`, имена на `_API_KEY`, `_TOKEN`, `_SECRET`, `CLAUDECODE`, `CLAUDE_CODE_*`, кроме `CLAUDE_CODE_OAUTH_TOKEN` (только для claude) и `CLAUDE_CODE_GIT_BASH_PATH`. Вернуть: dsh — `DEEPSEEK_API_KEY`; codex — `OPENAI_API_KEY`, `CODEX_API_KEY`. Добавить: `SHOPFLOOR_HOME` внутри временной папки, `SHOPFLOOR_CONTEXT_HINT=0`, `CI=1` (навык тогда не открывает окно браузера).
 **Вход без запуска модели:** `claude auth status` (JSON, `loggedIn`), `codex login status` (код 0).
 **Windows:** `codex` и `dsh` — обёртки `.cmd`; запускать путь из `shutil.which`, задание только через stdin; вывод читать как UTF-8.
+
+## Построено
+
+- **T01** `ide/probe.py`: `main(argv=None, find=None, report=None) -> int`; `--execute`, `--only а,г`; `CHECKS`; `render(rows, status_line) -> str`; `parse(text) -> {буква: (итог, подробности)}`; `OK/FAIL/SKIP`.
