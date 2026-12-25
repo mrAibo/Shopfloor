@@ -58,6 +58,8 @@ class Run(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="ap-test-")
         self.git("init", "-q")
+        self.git("config", "maintenance.auto", "false")    # проект копируют вместе с .git:
+        self.git("config", "gc.auto", "0")                 # фоновое обслуживание мешает copytree
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
         self.a = os.path.join(self.root, ".shopfloor")
         os.makedirs(self.a)

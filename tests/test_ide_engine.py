@@ -151,7 +151,8 @@ class Case(unittest.TestCase):
         if SH:
             os.environ["PATH"] += os.pathsep + os.path.dirname(SH)
         (self.top / "home" / ".gitconfig").write_text(
-            "[user]\n\tname = t\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
+            "[user]\n\tname = t\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n"
+            "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n",     # фоновое обслуживание мешает copytree
             encoding="utf-8")
         self.project = self.make()
         self.base = self.project / ".shopfloor"
