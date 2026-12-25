@@ -261,7 +261,8 @@ class Executor(Case):
                              ("Agent", {"prompt": "x", "model": "haiku"})], roles=("planner", "review"))
         self.table("deny", [("Agent", {"model": "opus"}), ("Agent", {"model": "claude-fable-5"})],
                    roles=("planner", "review"))
-        self.table("allow", [("Agent", {"model": "opus"})], roles=("review",), opus=True)
+        # подтверждённый Opus — модель самой сессии, а не её субагентов
+        self.table("deny", [("Agent", {"model": "opus"})], roles=("planner", "review"), opus=True)
         self.table("deny", [("Agent", {"model": "claude-fable-5"})], roles=("review",), opus=True)
 
     def test_a_subagent_needs_an_explicit_model(self):
@@ -276,8 +277,7 @@ class Executor(Case):
                     self.table("deny", [(tool, data)], roles=("executor",), opus=opus)
             sonnet, opus_call, fable = (("Agent", {"model": m}) for m in ("sonnet", "opus", "claude-fable-5"))
             self.table("allow", [sonnet], roles=("planner", "review"), opus=opus)
-            self.table("allow" if opus else "deny", [opus_call], roles=("planner", "review"), opus=opus)
-            self.table("deny", [fable], roles=ROLES, opus=opus)
+            self.table("deny", [opus_call, fable], roles=ROLES, opus=opus)
             self.table("deny", [sonnet, opus_call], roles=("executor",), opus=opus)
 
     def test_no_forks(self):
@@ -292,6 +292,16 @@ class Executor(Case):
                    roles=("planner", "review"))
         for role in ROLES:
             self.assertIn("Agent(fork)", rights.session_settings(role, "x")["permissions"]["deny"])
+
+    def test_no_remote_subagents(self):
+        # облачного субагента IDE не остановит и расхода его не увидит
+        calls = [(tool, {"isolation": where, "model": "sonnet", "prompt": "x"}) for tool in ("Agent", "Task")
+                 for where in ("remote", "Remote", " REMOTE ")]
+        for opus in (False, True):
+            self.table("deny", calls, roles=ROLES, opus=opus)
+        for role in ("planner", "review"):
+            self.assertIn("remote", self.verdict(*calls[0], role).reason)
+        self.table("allow", [("Agent", {"isolation": "worktree", "model": "sonnet"})], roles=("planner", "review"))
 
 
 class Lists(Case):

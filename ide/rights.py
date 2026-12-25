@@ -1402,11 +1402,13 @@ def _decide(scene, tool, data):
             return _deny("Workflow не запускается: его модели не проверить, субагента зови через Agent")
         if str(data.get("subagent_type") or "").strip().casefold() == "fork":      # model он не слушает
             return _deny("fork не запускается: он идёт на модели родителя; выбери другой subagent_type")
+        if str(data.get("isolation") or "").strip().casefold() == "remote":
+            return _deny("isolation remote не запускается: облачного субагента не остановить и расхода его не видно")
         model = data.get("model")
         if not model and tool != "SendMessage":            # без model субагент наследует модель сессии (бывает Opus)
             return _deny("укажи model явно: haiku или sonnet")
-        if model and not is_allowed_subagent_model(model, premium_ok=scene.opus):
-            return _deny("Opus — только по подтверждению пользователя, Fable — никогда")
+        if model and not is_allowed_subagent_model(model):    # scene.opus — модель самой сессии, не субагентов
+            return _deny("субагенту — только haiku или sonnet: Opus подтверждён не для него, Fable — никогда")
         return _act(ctx)
     if tool == "Skill":
         return _ask("исполнитель навыки не вызывает") if executor else _act(ctx)

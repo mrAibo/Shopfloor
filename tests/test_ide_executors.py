@@ -13,6 +13,7 @@ import ide_fakes
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ide"))
+import claude_stream  # noqa: E402
 import console  # noqa: E402
 import executors  # noqa: E402
 import permits  # noqa: E402
@@ -151,6 +152,7 @@ class Command(Case):
         self.assertEqual((value("--permission-mode"), value("--setting-sources")), ("manual", "project"))
         self.assertEqual((value("--max-budget-usd"), value("--permission-prompt-tool")), ("8.00", "stdio"))
         self.assertIn("--strict-mcp-config", args)
+        self.assertIn("--forward-subagent-text", args)           # иначе сообщений обычного субагента в потоке нет
         self.assertNotIn("acceptEdits", " ".join(args))
         self.assertNotIn("--dangerously-skip-permissions", args)
         self.assertNotIn("--resume", args)
@@ -197,6 +199,13 @@ class Command(Case):
         outcome = self.run_task(init_model="claude-opus-4-1", steps=[{"deaf": True}])
         self.assertEqual(outcome.ended, "crash")
         self.assertIn("claude-opus-4-1", outcome.text)
+
+    def test_fable_stops_the_run_even_with_opus_approved(self):
+        with mock.patch.object(claude, "TIME_LIMIT", 15):
+            outcome = self.run_task(self.task(model="opus", opus=True), init_model="claude-fable-5",
+                                    steps=[{"deaf": True}])
+        self.assertEqual(outcome.ended, "crash")
+        self.assertIn("claude-fable-5", outcome.text)
 
     def test_a_plan_launch_does_not_run_a_task_and_a_build_launch_does_not_plan(self):
         self.permits.grant("plan", runs=1, minutes=5, tokens=100, usd=1, hours=1)
@@ -261,6 +270,190 @@ class Command(Case):
         with self.assertRaises(executors.ExecutorError):
             self.run_task()
         self.assertEqual(planted.calls(), [])
+
+
+# ── события субагента: имена полей — из записей Claude Code 2.1.330, значения свои ──────────────────────────────────
+
+HAIKU, SONNET, OPUS, FABLE = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-1", "claude-fable-5"
+SPELLINGS = (OPUS, "opus", "Claude-OPUS-4-1", "us.anthropic.claude-opus-4-1-20250805-v1:0", "claude-opus-5-1[1m]",
+             "claude-opus-4/haiku", FABLE, "fable", "Claude-Fable-5@20260101")
+
+
+def init(model):
+    return {"type": "system", "subtype": "init", "session_id": "s", "model": model}
+
+
+def call(name="Agent", ident="toolu_1", parent=None, model=HAIKU, **data):
+    return {"type": "assistant", "parent_tool_use_id": parent, "message": {"model": model, "content": [
+        {"type": "tool_use", "id": ident, "name": name, "input": dict({"prompt": "x", "model": "sonnet"}, **data)}]}}
+
+
+def started(ident="toolu_1"):
+    return {"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": ident,
+            "task_type": "local_agent", "subagent_type": "general-purpose", "is_backgrounded": False}
+
+
+def said(model, parent="toolu_1"):
+    return {"type": "assistant", "parent_tool_use_id": parent, "agent_id": "a1",
+            "message": {"model": model, "content": [{"type": "text", "text": "ответ"}]}}
+
+
+def asked(parent="toolu_1"):
+    return {"type": "user", "parent_tool_use_id": parent, "agent_id": "a1",
+            "message": {"content": [{"type": "text", "text": "задание"}]}}
+
+
+def returned(answer, ident="toolu_1", error=False):
+    block = dict({"type": "tool_result", "tool_use_id": ident, "content": "x"}, **({"is_error": True} if error else {}))
+    return {"type": "user", "parent_tool_use_id": None, "message": {"content": [block]}, "tool_use_result": answer}
+
+
+def completed(**more):
+    return returned(dict({"status": "completed", "agentId": "a1", "totalTokens": 9}, **more))
+
+
+def total(*models, **more):
+    return dict({"type": "result", "subtype": "success", "modelUsage": {m: {"costUSD": 0.1} for m in models}}, **more)
+
+
+class Models(unittest.TestCase):
+    """`ModelGuard`: какие события останавливают сессию."""
+
+    def stopped(self, events, **opus):
+        """→ (номер остановившего события, причина) или None."""
+        guard = claude_stream.ModelGuard(**opus)
+        return next(((i, why) for i, why in enumerate(map(guard.check, events)) if why), None)
+
+    def test_a_forbidden_model_of_a_subagent_stops_at_the_event_that_names_it(self):
+        for model in SPELLINGS + ("gpt-6-astra",):
+            for name, event in (("message.model", said(model)), ("resolvedModel", completed(resolvedModel=model)),
+                                ("modelsUsed", completed(resolvedModel=SONNET, modelsUsed=[SONNET, model])),
+                                ("background", returned({"status": "async_launched", "agentId": "a1",
+                                                         "resolvedModel": model})),
+                                ("nested", said(model, parent="toolu_deep"))):
+                for tool in ("Agent", "Task"):
+                    with self.subTest(name, model=model, tool=tool):
+                        where, why = self.stopped([init(HAIKU), call(tool), started(), event, total(HAIKU)])
+                        self.assertEqual(where, 3)
+                        self.assertIn(model, why)
+            with self.subTest("modelUsage", model=model):
+                where, why = self.stopped([init(HAIKU), total(HAIKU, model)])
+                self.assertEqual(where, 1)
+                self.assertIn(model, why)
+
+    def test_opus_of_the_main_session_is_not_opus_for_its_subagents(self):
+        main = [init(OPUS), call(model=OPUS), started()]
+        self.assertIsNone(self.stopped(main + [said(SONNET), completed(resolvedModel=SONNET), total(OPUS, SONNET)],
+                                       opus_main=True))
+        for event in (said(OPUS), completed(resolvedModel=OPUS), completed(resolvedModel=SONNET, modelsUsed=[SONNET, OPUS])):
+            self.assertEqual(self.stopped(main + [event], opus_main=True)[0], 3)
+            self.assertIsNone(self.stopped(main + [event, total(OPUS)], opus_main=True, opus_sub=True))
+        self.assertEqual(self.stopped(main)[0], 0)                       # без подтверждения — уже на init
+        self.assertEqual(self.stopped([init(HAIKU), said(OPUS, parent=None)])[0], 1)
+
+    def test_fable_is_never_allowed(self):
+        for event in (init(FABLE), said(FABLE), said(FABLE, parent=None), completed(resolvedModel=FABLE), total(FABLE)):
+            self.assertIn(FABLE, self.stopped([event], opus_main=True, opus_sub=True)[1])
+
+    def test_a_subagent_that_worked_and_was_never_named_stops(self):
+        failed = returned("Error: x", error=True)
+        for name, events in (("answered", [call(), completed()]),
+                             ("no trace, no error", [call(), returned("ok")]),
+                             ("only synthetic", [call(), said("<synthetic>"), completed()]),
+                             ("launched in background", [call(), returned({"status": "async_launched", "agentId": "a1"})]),
+                             ("failed after a message", [call(), asked(), failed]),
+                             ("failed after a task event", [call(), started(), failed]),
+                             ("failed with an agent id", [call(), returned({"agentId": "a1"}, error=True)]),
+                             ("cut before the answer", [call(), started(), total()])):
+            with self.subTest(name):
+                where, why = self.stopped(events)
+                self.assertEqual(where, len(events) - 1)
+                self.assertIn("модел", why)
+        # итог называет модели всей сессии, но Opus в нём мог быть и у субагента
+        cut = [call(model=OPUS), started(), total(OPUS, subtype="error_max_budget_usd")]
+        self.assertEqual(self.stopped(cut, opus_main=True)[0], 2)
+
+    def test_a_remote_subagent_stops_with_an_explanation(self):
+        where, why = self.stopped([call(), returned({"status": "remote_launched", "taskId": "r1", "sessionUrl": "x",
+                                                     "resolvedModel": SONNET})])
+        self.assertEqual(where, 1)
+        self.assertIn("облак", why)
+
+    def test_a_denied_call_and_a_call_that_never_started_do_not_stop(self):
+        for tool in ("Agent", "Task"):
+            denied = returned("Error: fork не запускается", error=True)
+            self.assertIsNone(self.stopped([call(tool, subagent_type="fork"), denied, total(HAIKU)]))
+            unstarted = returned("InputValidationError: Agent type 'x' not found", error=True)
+            self.assertIsNone(self.stopped([call(tool, subagent_type="x"), unstarted, total(HAIKU)]))
+            bare = dict(unstarted)
+            del bare["tool_use_result"]
+            self.assertIsNone(self.stopped([call(tool), bare, total(HAIKU)]))
+        # следы соседнего вызова — не следы отклонённого
+        self.assertIsNone(self.stopped([call(), call(ident="toolu_2"), started(), said(SONNET),
+                                        returned("Error: x", ident="toolu_2", error=True),
+                                        completed(resolvedModel=SONNET), total(HAIKU, SONNET)]))
+
+    def test_haiku_and_sonnet_stop_nothing(self):
+        for main in (HAIKU, SONNET, "haiku", "claude-3-5-sonnet-latest"):
+            for sub in (HAIKU, SONNET):
+                self.assertIsNone(self.stopped([
+                    init(main), call(model=main), started(), asked(), said("<synthetic>"), said(sub),
+                    completed(resolvedModel=sub, modelsUsed=[HAIKU, SONNET]), said("<synthetic>", parent=None),
+                    call(ident="toolu_2"), returned({"status": "async_launched", "agentId": "a2", "resolvedModel": sub},
+                                                    ident="toolu_2"), total(main, sub)]))
+        # предел расхода оборвал сессию до ответа субагента (так в записи пункта ж): модели назвал итог
+        self.assertIsNone(self.stopped([call(), started(), total(HAIKU, SONNET, subtype="error_max_budget_usd")]))
+
+    def test_other_events_do_not_break_it(self):
+        self.assertIsNone(self.stopped([
+            {"type": "eof"}, {"type": "control_response"}, {"type": "system"}, {"type": "assistant"},
+            {"type": "assistant", "message": None}, {"type": "user", "message": {"content": "текст"}},
+            {"type": "user", "message": {"content": ["x"]}, "tool_use_result": ["x"]},
+            {"type": "result", "modelUsage": None}, init(None)]))
+
+
+class Subagents(Case):
+    """Та же проверка внутри запуска: сессию убивает `run`."""
+
+    def setUp(self):
+        step = '    elif kind == "sleep":\n'                         # подделке — шаг «событие как есть»
+        self.assertEqual(ide_fakes.FAKE_CLAUDE.count(step), 1)
+        raw = ide_fakes.FAKE_CLAUDE.replace(step, '    elif kind == "event":\n        emit(**value)\n' + step)
+        for patch in (mock.patch.object(ide_fakes, "FAKE_CLAUDE", raw), mock.patch.object(claude, "TIME_LIMIT", 15)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        super().setUp()
+
+    def session(self, *events, after=(), **task):
+        return self.run_task(self.task(role="review", **task), steps=[{"event": e} for e in events] + list(after))
+
+    def test_the_session_is_killed_at_once(self):
+        after = [{"child": True}, {"deaf": True}]
+        for task, event, word in (({}, said(OPUS), OPUS), ({"model": "opus", "opus": True}, said(OPUS), OPUS),
+                                  ({}, completed(), "модел"), ({}, returned({"status": "remote_launched"}), "облак")):
+            began = time.monotonic()
+            outcome = self.session(call(), started(), event, after=after, **task)
+            self.assertEqual((outcome.ended, outcome.reply), ("crash", None))
+            self.assertIn(word, outcome.text)
+            self.assertLess(time.monotonic() - began, 30)               # подделка молчит 60 с: её убили, а не дождались
+            for row in self.fake.calls("child"):
+                self.assertTrue(ide_fakes.dies(row["child"]))
+
+    def test_a_forbidden_model_in_the_total_is_not_a_done_task_and_keeps_the_bill(self):
+        usage = {SONNET: {"inputTokens": 5}, OPUS: {"inputTokens": 6}}
+        outcome = self.run_task(steps=[{"result": {"modelUsage": usage, "total_cost_usd": 0.4}}])
+        self.assertEqual((outcome.ended, outcome.reply), ("crash", None))
+        self.assertIn(OPUS, outcome.text)
+        self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (11, 0.4))
+
+    def test_denied_and_ordinary_subagents_let_the_session_finish(self):
+        outcome = self.session(call(subagent_type="fork"), returned("Error: x", error=True), call(ident="toolu_2"),
+                               started("toolu_2"), said(SONNET, "toolu_2"),
+                               {"type": "system", "subtype": "task_updated", "task_id": "a1",
+                                "patch": {"status": "completed"}},
+                               returned({"status": "completed", "agentId": "a1", "resolvedModel": SONNET}, "toolu_2"),
+                               after=[{"result": {}}])
+        self.assertEqual((outcome.ended, outcome.reply.status), ("done", "DONE"), outcome.text)
 
 
 class Login(Case):

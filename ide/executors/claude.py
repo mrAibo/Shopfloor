@@ -19,7 +19,7 @@ import permits  # noqa: E402
 import rights  # noqa: E402
 from executors.base import (ALWAYS, NO, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
                             parse_reply)
-from model_router import is_allowed_subagent_model, is_premium_model  # noqa: E402
+from model_router import is_allowed_subagent_model  # noqa: E402
 from run_core import mask_secrets, redact_secrets  # noqa: E402
 
 VERIFIED = (2, 1, 330)               # обмен проверен живьём на этой версии (пункты г, д, ж пробы)
@@ -132,7 +132,7 @@ def _decide(scene, tool, data, ask, feed, approved):
     return "allow", data
 
 
-def _settings(task, folder):
+def session_files(task, folder):
     """Обстановка для хука и настройки сессии — вне проекта, на время запуска."""
     root = os.path.realpath(task.root)
     scene = rights.Scene(root, root, task.role, tuple(task.checks), task.waiting, tuple(task.words), task.opus)
@@ -253,12 +253,13 @@ class Claude(Executor):
     def _converse(self, task, launch, info, ask, feed, stop):
         began, waited, events = time.monotonic(), [0.0], []
         ended, problem, ready, session, final = None, "", False, None, False
+        guard = claude_stream.ModelGuard(opus_main=task.opus)
         limit = min(TIME_LIMIT, launch.seconds)
         approved = task.approved if task.approved is not None else set()
         closing = threading.Event()
         folder = Path(tempfile.mkdtemp(prefix="sf-ide-"))
         try:
-            scene, settings = _settings(task, folder)
+            scene, settings = session_files(task, folder)
 
             def permit(tool, data):
                 if closing.is_set() or stop.is_set():
@@ -291,9 +292,9 @@ class Claude(Executor):
                             session.say_later(task.prompt)
                         continue
                     _keep(event, events, feed, session.done)
-                    model = event.get("model") if event.get("subtype") == "init" else None
-                    if model and is_premium_model(model) and not task.opus:
-                        ended, problem = "crash", "программа взяла модель %s без подтверждения: остановлена" % model
+                    problem = guard.check(event)
+                    if problem:
+                        ended = "crash"
                         session.kill()                       # без вежливостей: каждая секунда стоит денег
                     elif session.done(event):
                         final = True
@@ -307,7 +308,10 @@ class Claude(Executor):
                     if event:
                         _keep(event, events, feed, session.done)
                         final = session.done(event)
-                        if final or event.get("type") == "eof":
+                        problem = guard.check(event)
+                        if problem:
+                            session.kill()
+                        if problem or final or event.get("type") == "eof":
                             break
         except KeyboardInterrupt:
             ended = "stopped"
@@ -325,7 +329,7 @@ class Claude(Executor):
         if ended:
             outcome = outcome._replace(ended=ended)
         if problem:
-            outcome = outcome._replace(text=redact_secrets(problem)[0])
+            outcome = outcome._replace(text=redact_secrets(problem)[0], reply=None)
         seconds = max(time.monotonic() - began - waited[0], 0.001)
         return outcome._replace(session=outcome.session or task.session,
                                 usage=outcome.usage._replace(seconds=seconds))

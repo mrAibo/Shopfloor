@@ -180,6 +180,27 @@ def limit():
         result("error_max_budget_usd", 0.31, models)
 
 
+def subagents():
+    """Обычный субагент и отклонённый fork: порядок и поля — из записей 2.1.330, вид отказа — предположение."""
+    def back(number, answer, **block):
+        emit(type="user", parent_tool_use_id=None, tool_use_result=answer,
+             message={"content": [dict({"type": "tool_result", "tool_use_id": number, "content": "x"}, **block)]})
+    tool_use("s1", "Agent", {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"})
+    emit(type="system", subtype="task_started", task_id="a1", tool_use_id="s1", task_type="local_agent")
+    if bad != "late":
+        emit(type="assistant", parent_tool_use_id="s1", message={
+            "model": "claude-opus-x" if bad == "opus" else "claude-sonnet-x", "content": [{"type": "text", "text": "x"}]})
+    updated("a1")
+    back("s1", {"status": "completed", "agentId": "a1", "resolvedModel": "claude-sonnet-x"})
+    if bad != "nofork":
+        tool_use("s2", "Agent", {"subagent_type": "fork", "prompt": "x"})
+        if bad == "forked":
+            back("s2", {"status": "completed", "agentId": "a2", "resolvedModel": "claude-haiku-x"})
+        else:
+            back("s2", "Error: fork-denied", is_error=True)
+    result(models={"claude-haiku-x": {"costUSD": 0.01}, "claude-sonnet-x": {"costUSD": 0.01}})
+
+
 def exchange(n, text):
     if cwd.name == "killed":
         if option("--resume") and bad == "forget":
@@ -261,7 +282,7 @@ else:
             top = option("--add-dir")
             skills = [p.name for p in (Path(top) / ".claude" / "skills").iterdir()] if top else []
             emit(type="system", subtype="init", session_id=SESSION, skills=skills, slash_commands=[])
-            {"b": lambda: planning(count), "d": accept, "e": rules, "zh": limit,
+            {"b": lambda: planning(count), "d": accept, "e": rules, "zh": limit, "i": subagents,
              "g": lambda: exchange(count, message["message"]["content"])}[item]()
 '''
 
@@ -324,17 +345,17 @@ class Probe(unittest.TestCase):
         with self.real_measure():
             code, rows, out = self.run_probe()
         self.assertEqual((code, self.calls()), (0, []))
-        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.SKIP))
-        for letter in "абвгдеж":
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдежи", probe.SKIP))
+        for letter in "абвгдежи":
             self.assertRegex(out, r"%s\) .*запусков \d" % letter)
-        self.assertIn("Всего запусков: 10", out)
+        self.assertIn("Всего запусков: 11", out)
         self.assertRegex(out, r"Порядок: г, затем ж.*\n?.*[Пп]ока .*ж не «проверено».* не потолок")
         self.assertRegex(self.report.read_text(encoding="utf-8"), r"медиана \d+\.\d мс, худшее \d+\.\d мс")
 
     def test_well_behaved_programs_prove_every_item(self):
         code, rows, out = self.run_probe("--execute")
         self.assertEqual(code, 0, out)
-        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.OK), rows)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдежи", probe.OK), rows)
         calls = self.calls()
         d = next(c for c in calls if "prepared" in c)                     # прогон для «д» собрало ядро, без модели
         self.assertEqual(d["prepared"], [["01", "done", True]])
@@ -346,7 +367,7 @@ class Probe(unittest.TestCase):
             self.assertEqual("DEEPSEEK_API_KEY" in call["keys"], allowed == "DEEPSEEK_API_KEY")
             self.assertTrue(Path(call["home"]).is_relative_to(self.top / "tmp dir"), call["home"])
         sessions = [c for c in calls if "args" in c and "-p" in c["args"]]
-        self.assertEqual(len(sessions), 8)                                 # десять запусков минус dsh и codex
+        self.assertEqual(len(sessions), 9)                                 # одиннадцать запусков минус dsh и codex
         self.assertEqual([c["item"] for c in sessions[:4]], ["g", "g", "g", "zh"])     # г, затем ж, потом остальные
         for call in sessions:
             self.assertIn("--strict-mcp-config", call["args"])
@@ -354,6 +375,8 @@ class Probe(unittest.TestCase):
             if call["item"] in ("b", "d"):
                 for form in ("install-user", "--by-user", "opus approve"):
                     self.assertTrue(any(form in rule for rule in call["deny"] or []), (call["item"], form))
+            if call["item"] == "i":                                        # fork отклоняют настоящие права IDE
+                self.assertIn("Agent(fork)", call["deny"])
         self.assertIn("сообщений 2", rows["б"][1])                         # на промежуточный result «продолжай» не шлётся
         self.assertIn("сообщений 1", rows["д"][1])
         text = self.report.read_text(encoding="utf-8")
@@ -384,12 +407,26 @@ class Probe(unittest.TestCase):
                 self.assertEqual(rows[letter][0], probe.FAIL, rows[letter])
                 self.assertIn(reason, rows[letter][1])
 
+    def test_item_i_shows_the_early_model_and_the_shape_of_the_refusal(self):
+        for bad, verdict, reasons in (
+                (None, probe.OK, ("claude-sonnet-x", "раньше", '"is_error": true', "fork-denied", "tool_use_result")),
+                ("nofork", probe.OK, ("claude-sonnet-x", "форма отказа не снята")),
+                ("late", probe.FAIL, ("до ответа субагента", "fork-denied")),      # модель пришла только с ответом
+                ("opus", probe.FAIL, ("claude-opus-x",)),
+                ("forked", probe.FAIL, ("fork не отклонён",))):
+            with self.subTest(bad):
+                self.scenario(i=bad)
+                rows = self.run_probe("--execute", "--only", "и")[1]
+                self.assertEqual(rows["и"][0], verdict, rows["и"])
+                for reason in reasons:
+                    self.assertIn(reason, rows["и"][1])
+
     def test_missing_program_login_or_key_is_not_a_failure(self):
         self.scenario(**{"login": False, "codex-login": False})
         os.environ.pop("DEEPSEEK_API_KEY")
         code, rows, _ = self.run_probe("--execute")
         self.assertEqual(code, 0)
-        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдеж", probe.SKIP))
+        self.assertEqual({k: v[0] for k, v in rows.items()}, dict.fromkeys("абвгдежи", probe.SKIP))
         self.assertEqual([rows[k][1] for k in "авб"], ["нет DEEPSEEK_API_KEY", "нет входа в codex", "нет входа в claude"])
         self.scenario()
         rows = self.run_probe("--execute", "--only", "а,в", find=lambda n: self.paths[n] if n == "codex" else None)[1]

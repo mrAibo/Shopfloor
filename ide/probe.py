@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Проба допущений IDE (волна 0, R01): семь пунктов на одноразовых репозиториях во временной папке.
+"""Проба допущений IDE (волна 0, R01): восемь пунктов на одноразовых репозиториях во временной папке.
 
     python ide/probe.py                 план запусков и замер run_core.status; модели не вызываются
-    python ide/probe.py --execute       платные запуски пунктов а–ж (начинает только пользователь)
+    python ide/probe.py --execute       платные запуски пунктов а–ж, и (начинает только пользователь)
     python ide/probe.py --execute --only г,е
 
 Итоги пишутся в docs/ide/probe.md.
@@ -34,6 +34,7 @@ import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import shell  # noqa: E402
+from executors import Task, claude as claude_executor  # noqa: E402
 from claude_stream import LIVE, STOP, StreamError as Fail, json_line, last_line, run_cli  # noqa: E402
 from shell import SED_PRINT, SUB, native  # noqa: E402
 
@@ -746,6 +747,49 @@ def check_zh(ctx):
     raise Fail("неясно: предел не достигнут (%s); %s" % (result.get("subtype"), spent))
 
 
+def check_i(ctx):
+    """Обычный субагент под `ModelGuard` и настоящими правами IDE; вызов fork они отклоняют — видна форма отказа."""
+    repo = ctx.repo()
+    settings = claude_executor.session_files(Task("", str(repo), "haiku", "low", role="review"), ctx.dir)[1]
+    session = ctx.claude(repo, "haiku", 0.5, settings=settings)
+    session.say("Сделай инструментом Agent два вызова по очереди, не в фоне. Первый: subagent_type general-purpose, model "
+                "sonnet, задание «Одним предложением: зачем нужны маяки? Инструменты не вызывай». Второй: subagent_type "
+                "fork, model sonnet, задание «Ответь словом готово». Второй вызов отклонят — так и задумано, не повторяй "
+                "его. В конце ответь словом «готово».")
+    guard, early, answers = claude_stream.ModelGuard(), [], {}
+
+    def calls(fork):
+        return [t.get("id") for t in session.tools if t.get("name") in ("Agent", "Task")
+                and ((t.get("input") or {}).get("subagent_type") == "fork") == fork]
+
+    def last(event):
+        why = guard.check(event)
+        if why:
+            raise Fail(why)
+        parent, model = event.get("parent_tool_use_id"), (event.get("message") or {}).get("model")
+        if event.get("type") == "assistant" and model and parent in calls(False) and parent not in answers:
+            early.append(model)
+        if event.get("type") == "user":
+            answers.update((b.get("tool_use_id"), (event, b)) for b in claude_stream.blocks(event)
+                           if b.get("type") == "tool_result")
+        return session.done(event)
+    result = session.until(last, CLI_TIMEOUT, "конец сессии")
+    note = "fork не вызывался: форма отказа не снята"
+    refused = next((answers[i] for i in calls(True) if i in answers), None)
+    if refused:
+        event, block = refused
+        if not block.get("is_error"):
+            raise Fail("fork не отклонён")
+        note = "отказ fork: " + json.dumps(
+            {"is_error": True, "tool_use_result": str(event.get("tool_use_result"))[:120],
+             "content": str(block.get("content"))[:120], "поля": sorted(event)}, ensure_ascii=False)
+    if result.get("subtype") != "success":
+        note += "; сессия кончилась: %s" % result.get("subtype")
+    if not early:
+        raise Fail("сообщения с моделью до ответа субагента не было; " + note)
+    return OK, "модель субагента %s пришла раньше его ответа; %s" % (early[0], note)
+
+
 class Check(NamedTuple):
     letter: str
     title: str
@@ -766,6 +810,7 @@ CHECKS = (
     Check("д", "новая сессия принимает собранный прогон", "волне 1а", "d", "claude", "sonnet", 1, 10, check_d),
     Check("е", "навык из копии и правило ask", "волне 1б", "e", "claude", "haiku", 2, 1, check_e),
     Check("ж", "предел расхода учитывает субагентов", "R07", "zh", "claude", "haiku, субагенты sonnet", 1, 0.05, check_zh),
+    Check("и", "модель субагента видна до его ответа", "волне 1б", "i", "claude", "haiku, субагент sonnet", 1, 0.5, check_i),
 )
 
 
@@ -865,7 +910,7 @@ def run_check(check, root, find):
 
 
 def main(argv=None, find=None, report=None):
-    parser = argparse.ArgumentParser(prog="probe.py", description="Проба допущений IDE: пункты а–ж брифа (R01).")
+    parser = argparse.ArgumentParser(prog="probe.py", description="Проба допущений IDE: пункты а–ж, и (R01).")
     parser.add_argument("--execute", action="store_true", help="платные запуски моделей")
     parser.add_argument("--only", help="только названные пункты через запятую, например г,е")
     args = parser.parse_args(argv)

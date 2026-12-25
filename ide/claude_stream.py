@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "shopflo
 
 import land_guard  # noqa: E402
 import process_containment  # noqa: E402
+from model_router import is_opus_model, is_premium_model  # noqa: E402
 
 LIVE = set()                      # запущенные деревья процессов: по Ctrl+C проба гасит все
 STOP = threading.Event()          # взводит только проба
@@ -105,12 +107,98 @@ def command(path, model, budget, effort=None, add_dir=None, settings=None, resum
     """Строка запуска сессии: ручной режим, без личных настроек и MCP."""
     cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--setting-sources", "project",
-           "--strict-mcp-config", "--model", model]
+           "--strict-mcp-config", "--forward-subagent-text", "--model", model]
     for flag, value in (("--max-budget-usd", budget), ("--effort", effort), ("--add-dir", add_dir),
                         ("--settings", settings), ("--resume", resume)):
         if value:
             cmd += [flag, str(value)]
     return cmd
+
+
+def blocks(event):
+    """Блоки сообщения; текст строкой и чужая форма — пусто."""
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _models(*names):
+    """Названные модели; служебное `<synthetic>` — не модель."""
+    return [str(n) for n in names if n and not re.fullmatch(r"<\w+>", str(n))]
+
+
+def _refused(models, opus):
+    """Первая неразрешённая модель или None: без подтверждения — только haiku и sonnet, Fable — никогда."""
+    return next((m for m in models if not (opus and is_opus_model(m))
+                 and (is_premium_model(m) or not re.search("haiku|sonnet", m, re.I))), None)
+
+
+class ModelGuard:
+    """Фактические модели сессии по её событиям (docs/adr/0046). `opus_main` — Opus подтверждён главной сессии,
+    `opus_sub` — субагентам; одно другого не даёт."""
+
+    def __init__(self, opus_main=False, opus_sub=False):
+        self.opus_main, self.opus_sub = opus_main, opus_sub
+        self.calls, self.worked, self.named = set(), set(), set()    # вызовы Agent: все, со следом работы, с моделью
+
+    def check(self, event):
+        """Причина остановить сессию словами или None. Зовётся на каждое событие по порядку."""
+        kind, parent = event.get("type"), event.get("parent_tool_use_id")
+        if kind == "system":
+            if event.get("subtype") == "init":
+                return self._judge("главная сессия", _models(event.get("model")), self.opus_main)
+            if str(event.get("subtype")).startswith("task_"):
+                self.worked.add(event.get("tool_use_id"))
+        elif kind == "assistant":
+            self.calls.update(b.get("id") for b in blocks(event)
+                              if b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"))
+            models = _models((event.get("message") or {}).get("model"))
+            if not parent:
+                return self._judge("главная сессия", models, self.opus_main)
+            self.worked.add(parent)
+            if models:
+                self.named.add(parent)
+            return self._judge("субагент", models, self.opus_sub)
+        elif kind == "user":
+            if parent:
+                self.worked.add(parent)
+            return self._answer(event)
+        elif kind == "result":
+            usage = event.get("modelUsage")
+            models = _models(*usage) if isinstance(usage, dict) else []
+            # ответа субагента не было (сессию оборвал предел): итог называет модели, но не говорит, чья какая
+            unnamed = (self.calls & self.worked) - self.named and (not models or _refused(models, self.opus_sub))
+            return self._judge("сессия", models, self.opus_main or self.opus_sub) or (self._nameless() if unnamed else None)
+        return None
+
+    def _answer(self, event):
+        answer = event.get("tool_use_result")
+        answer = answer if isinstance(answer, dict) else {}        # у отказа здесь строка
+        if answer.get("status") == "remote_launched":
+            return "субагент ушёл в облако (remote): остановить его и посчитать расход отсюда нельзя"
+        used = answer.get("modelsUsed")
+        models = _models(answer.get("resolvedModel"), *(used if isinstance(used, list) else [used]))
+        why = self._judge("субагент", models, self.opus_sub)
+        for block in blocks(event):
+            ident = block.get("tool_use_id")
+            if why or block.get("type") != "tool_result" or ident not in self.calls:
+                continue
+            if models:
+                self.named.add(ident)
+            # ошибка без следов работы — вызов отклонён или не запустился: модели у него нет законно
+            elif ident not in self.named and (ident in self.worked or answer.get("agentId") or not block.get("is_error")):
+                return self._nameless()
+        return why
+
+    @staticmethod
+    def _nameless():
+        return "субагент отработал, а его модель не назвало ни одно событие: проверить нечем"
+
+    @staticmethod
+    def _judge(who, models, opus):
+        bad = _refused(models, opus)
+        return bad and ("%s работает на модели %s: разрешены haiku и sonnet; Opus — только там, где его подтвердил "
+                        "пользователь, Fable — никогда" % (who, bad))
 
 
 class Session:
