@@ -16,6 +16,7 @@
 | `python tools/run-tests.py` | Все тесты параллельно, итог в формате unittest; CI запускает его на Python 3.11 и 3.13, Ubuntu и Windows |
 | `python3 -m compileall -q skills/shopfloor/tools tests` | Проверка синтаксиса |
 | `python ide/probe.py [--execute] [--only г,е]` | Проба допущений IDE: без `--execute` только план запусков и замер; `--execute` вызывает платные модели, его запускает только пользователь; итоги — `docs/ide/probe.md` |
+| `python ide/run.py --project ПУТЬ [--return NN \| --restore NN]` | IDE ведёт сборку по плану из чата (по шагам — `docs/ide/engine.md`); вызывает платные модели, запускает только пользователь |
 | `python tools/readme-screenshots.py [en] [ru]` | Переснять скриншоты дашборда для README на демо-данных (нужны Chrome или Edge и Pillow) |
 
 ## Как здесь работает Shopfloor
@@ -74,6 +75,7 @@
 - Строка таска `Целевая проверка: `…`` заменяет на `ticket NN land` полную проверку и пишет id в `state["targetedLands"]`; полную гонят `stage review` и `finish` (красная — отказ с именами упавших); красный `land` печатает до 20 имён `FAIL:`/`ERROR:` и хвост (`docs/adr/0035`).
 - IDE строится волнами по `docs/ide-brief.md` (правила — раздел 10) в ветке `ide`; код в `ide/`, навык от него не зависит. Проверка команд в `ide/probe.py` (`shell_refusal`) пропускает только короткий список синтаксиса: новая форма — отказ, расширять только с тестом. Конец фоновой задачи Claude Code — `task_notification` или `task_updated`; ведущий `sleep` от 25 с Claude Code отклоняет сам; личный `CLAUDE.md` доходит до сессии и при `--setting-sources project` (выключает `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`).
 - `ap.py doc-check` сверяет имена `ap.py <cmd>` и `--flag` в backticks раздела «Unreleased» и ADR прогона с `ap.py` (код 1 при расхождении; `doc_check.py`); `finish` лишь предупреждает; смысл и команды без backticks не ловит. Харнессы, копирующие `ap.py`, копируют и `doc_check.py`.
+- Цикл IDE (`ide/engine.py`): код модели идёт только под снимком `<папка IDE>.run/armed.json` — пока файл есть, git проекта не идёт раньше сверки; до сверки в папку IDE не писать (служебное — в `.run`); команды ядра — через `Engine._core` (чужая запись в `state.js` и `busy`); тесты подменяют `engine.SELF`, а поддельный `claude` выбирает сценарий по «Таск NN.» в начале задания (`tests/test_ide_engine.py`).
 - Новую опцию `ap.py` внеси в `FLAGS` (без значения) или `VALUED`: неизвестная — отказ с кодом 1 (`tests/test_parse_args.py`).
 - После правки `ap.py` или модуля из `skills/shopfloor/tools/` — `ap.py upgrade-tools` обновляет копии в `.shopfloor/`.
 - Что осталось после этой сборки — `.shopfloor/PROGRESS.md`.

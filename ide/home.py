@@ -17,6 +17,13 @@ def folder(project):
     return brand.home() / "ide" / hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
+def side(project):
+    """Служебное самой IDE рядом с её папкой — замок, снимок перед кодом модели, отпечаток state.js: пишется и тогда,
+    когда папка IDE под сверкой."""
+    path = folder(project)
+    return path.with_name(path.name + ".run")
+
+
 def closed_file():
     """Один список на все проекты: строки вписывает человек, изначально файла нет."""
     return brand.home() / "ide" / "closed.txt"

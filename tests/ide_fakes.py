@@ -78,7 +78,7 @@ def dies(pid):
 
 
 FAKE_CLAUDE = r'''
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -109,7 +109,7 @@ def receive():
 
 
 log(args=args, cwd=os.getcwd(), mds=os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"),
-    advisor=os.environ.get("CLAUDE_CODE_DISABLE_ADVISOR_TOOL"),
+    advisor=os.environ.get("CLAUDE_CODE_DISABLE_ADVISOR_TOOL"), bytecode=os.environ.get("PYTHONDONTWRITEBYTECODE"),
     env=sorted(k.upper() for k in os.environ
                if k.upper().endswith(("_KEY", "_TOKEN", "_URL", "_SECRET", "SHOPFLOOR_HOME"))
                or k.upper().startswith(("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDECODE"))))
@@ -130,12 +130,34 @@ if option("--settings"):
 message = receive()
 emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"]})
 message = receive()
-log(prompt=message["message"]["content"])
+prompt = message["message"]["content"]
+log(prompt=prompt)
 emit(type="system", subtype="init", session_id=SESSION, model=PLAN.get("init_model", option("--model")))
+steps = PLAN.get("steps", [{"result": {}}])
+ticket = re.match(r"Таск (\w+)\.", prompt)
+if ticket and ticket[1] in PLAN.get("tickets", {}):        # сценарии таска по порядку его запусков; дальше — последний
+    queue = PLAN["tickets"][ticket[1]]
+    rows = [json.loads(x) for x in (HERE / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    turn = sum(r.get("prompt", "").startswith("Таск %s." % ticket[1]) for r in rows) - 1
+    steps = queue[min(turn, len(queue) - 1)]
 asked = 0
-for step in PLAN.get("steps", [{"result": {}}]):
+for step in steps:
     (kind, value), = step.items()
-    if kind == "ask":
+    if kind == "write":
+        path = Path(value[0])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value[1].encode("utf-8"))
+    elif kind == "append":
+        with open(value[0], "a", encoding="utf-8", newline="\n") as f:
+            f.write(value[1])
+    elif kind == "chmod":
+        for path in value:
+            os.chmod(path, 0o755)
+    elif kind == "remove":
+        os.unlink(value)
+    elif kind == "git":
+        subprocess.run(["git", *value], check=True, capture_output=True)
+    elif kind == "ask":
         asked += 1
         rid = "r%d" % asked
         emit(type="control_request", request_id=rid,

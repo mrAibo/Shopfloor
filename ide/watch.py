@@ -225,20 +225,26 @@ def _moved(old, new):
     return out
 
 
-def _runs(before, project, checking):
-    """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться."""
+def ide_tree(home):
+    """Отметки папки IDE сейчас — заменить ими снимок, когда IDE уже показала изменения и пишет в неё сама."""
+    return _ide(Path(home))
+
+
+def _runs(before, project, checking, expected=()):
+    """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться; `expected` — записи ядра при посадке."""
     old, new = dict(before["shopfloor"]), _tree(os.path.join(project, brand.FOLDER), _moving)
-    if checking:                                            # state.js во время проверки сверяет ядро (§3.1)
-        old.pop("state.js", None)
-        new.pop("state.js", None)
+    # state.js во время проверки сверяет ядро (§3.1)
+    for key in (*expected, "state.js") if checking else expected:
+        old.pop(key, None)
+        new.pop(key, None)
     for key in [k for k in old if k not in new and "__pycache__" in k.split("/")]:
         del old[key]                                        # убранный кэш байт-кода ничего не выполнит
     return old, new
 
 
-def compare(project, home, before, checking=False):
+def compare(project, home, before, checking=False, expected=()):
     """Что изменилось после `take` → Changes, строки словами без значений секретов. `checking` — идёт проверка или
-    коммит ядра."""
+    коммит ядра; `expected` — пути в `.shopfloor/`, которые ядро само меняет вместе с коммитом."""
     project = os.path.realpath(project)
     ask = land_guard.changes(project, before["git"])        # первым: из git здесь только config --list и rev-parse
     fatal, commits = [], []
@@ -248,7 +254,7 @@ def compare(project, home, before, checking=False):
     except (OSError, subprocess.SubprocessError):
         fatal.append("git не отвечает: HEAD и .git/info не сверены")
     ask += _delta(".claude", before["claude"], _claude(project))
-    fatal += _delta(brand.FOLDER, *_runs(before, project, checking))
+    fatal += _delta(brand.FOLDER, *_runs(before, project, checking, expected))
     fatal += _delta("папка IDE", before["ide"], _ide(Path(home)))
     try:                        # последним: `ls-files` с выключенным fsmonitor чужих программ не запускает
         ask += _delta("настройки вложенного репозитория", before["nested"], land_guard.nested(project))
@@ -275,12 +281,12 @@ def _spare(source, copy):
                 raise OSError("копия не сошлась: %s" % source)
 
 
-def restore(project, home, before, checking=False):
+def restore(project, home, before, checking=False, expected=()):
     """Вернуть `.shopfloor/` как было в `take` → пути. Всё, что убирается или затирается, сначала копируется в
-    `home/replaced/<n>`. Копии из `take` не сошлись — WatchError и ничего не тронуто."""
+    `home/replaced/<n>`. Копии из `take` не сошлись — WatchError и ничего не тронуто. `expected` не трогается."""
     project, home = os.path.realpath(project), Path(home)
     base = os.path.join(project, brand.FOLDER)
-    old, now = _runs(before, project, checking)
+    old, now = _runs(before, project, checking, expected)
     full = lambda key: os.path.normpath(os.path.join(base, key))
     gone = [k for k in now if k not in old or old[k][0] != now[k][0]]        # новое или другого рода
     back = sorted(k for k in old if old[k] != now.get(k))                    # папки раньше того, что в них

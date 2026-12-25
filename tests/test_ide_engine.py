@@ -1,0 +1,797 @@
+"""Цикл прогона и команда IDE (spec §6): всё во временных папках, поддельный claude, ядро и git настоящие.
+
+Запуск:  python -m unittest discover -s tests -p test_ide_engine.py
+"""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import ide_fakes
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "skills" / "shopfloor" / "tools"
+sys.path.insert(0, str(ROOT / "ide"))
+sys.path.insert(0, str(TOOLS))
+import console  # noqa: E402
+import engine  # noqa: E402
+import home  # noqa: E402
+import journal  # noqa: E402
+import permits  # noqa: E402
+import run_core  # noqa: E402
+import run_land  # noqa: E402
+import run_life  # noqa: E402
+import run_moves  # noqa: E402
+import watch  # noqa: E402
+
+WIN = os.name == "nt"
+SH = shutil.which("sh")          # до подмены PATH: хукам проекта на Windows нужна оболочка
+TOKEN ="ghp_" + "a1B2c3D4e5" * 4
+FULL = "Полная проверка: `\"%s\" check.py`" % sys.executable
+CHECK = """import pathlib, sys
+texts = [p.read_text() for p in pathlib.Path("src").rglob("*.txt")]
+if any("tamper" in t for t in texts):
+    for p in pathlib.Path(".shopfloor").glob("*/interfaces.md"):
+        p.write_bytes(p.read_bytes() + b"x")
+bad = any("broken" in t for t in texts)
+print("Ran 3 tests in 0.1s\\n\\n" + ("FAIL: test_x (m.C)\\nFAILED (failures=1)" if bad else "OK"), file=sys.stderr)
+sys.exit(1 if bad else 0)
+"""
+REPLY = "STATUS: DONE\nFILES: src/t{n}/a.txt\nINTERFACES: build_t{n}(x) -> y\nCONCERNS: —"
+LATER = 3600             # часы IDE в тестах: записи проекта-образца не «свежие»
+
+
+def answer(ended="DONE", text=None, **fields):
+    return {"result": dict({"result": text or "STATUS: %s\nFILES: —" % ended}, **fields)}
+
+
+def work(n, *steps, text=None):
+    """Обычный запуск таска n: пишет файл в свою зону и отвечает по договору."""
+    return list(steps) + [{"write": ["src/t%d/a.txt" % n, "ok %d\n" % n]},
+                          {"result": {"result": text or REPLY.format(n=n)}}]
+
+
+def ticket_text(n, deps, review="нет"):
+    return ("# %02d — Таск %d\n\n**Требования:** R%02d\n**Зависит от:** %s\n**Зона:** `src/t%d/`\n**Волна:** %d\n"
+            "**Ревью:** %s\n**Модель:** обычная\n**Класс:** механический\n**Причина класса:** типовая задача\n\n"
+            "## Разделы спецификации\n\n`spec.md` §%d.\n\n## Критерии приёмки\n\n- [ ] файл есть\n"
+            % (n, n, n, "%02d" % deps if deps else "—", n, n, review, n))
+
+
+def git(project, *args):
+    return subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True).stdout.decode(
+        "utf-8", "replace").strip()
+
+
+def build_template(top, count):
+    """Проект с планом, сделанным «в чате»: настоящее ядро, G1 и G3, коммит плана."""
+    project = top / ("template%d" % count)
+    project.mkdir()
+    git(project, "init", "-q")
+    (project / "AGENTS.md").write_text("памятка проекта\n", encoding="utf-8")
+    (project / "check.py").write_text(CHECK, encoding="utf-8")
+    (project / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    base = project / ".shopfloor"
+    base.mkdir()
+    for path in TOOLS.glob("*.py"):
+        shutil.copy(path, base / path.name)
+    run_life.start_run(str(base), "demo", title="Демо", skill_dir=str(ROOT / "skills" / "shopfloor"))
+    run = base / run_core.read(str(base))["dir"]
+    rows = "".join("| R%02d | «нужно %d» | in-spec | — | spec §%d |\n" % (n, n, n) for n in range(1, count + 1))
+    (run / "manifest.md").write_text("# Манифест\n\n| ID | Из брифа | Статус | Основание | Где |\n|---|---|---|---|---|\n"
+                                     + rows, encoding="utf-8")
+    (run / "spec.md").write_text("# Спецификация\n\n" + "".join(
+        "## §%d. Часть %d\n\nтекст части %d\n\n" % (n, n, n) for n in range(1, count + 1)), encoding="utf-8")
+    (run / "interfaces.md").write_text("# Интерфейсы\n\n%s\n" % FULL, encoding="utf-8")
+    for n in range(1, count + 1):
+        (run / "tickets" / ("%02d-t.md" % n)).write_text(ticket_text(n, n - 1, "да — фундамент" if n == 1 else "нет"),
+                                                         encoding="utf-8")
+    run_moves.publish_plan(str(base))
+    problems = run_moves.verify_plan(str(base))
+    assert not problems, problems
+    for stage in ("manifest", "spec", "plan"):
+        run_moves.move_stage(str(base), stage, "done")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "plan")
+    return project
+
+
+class Human:
+    """Человек за консолью: `rules` — {часть вопроса: ответ или список ответов по очереди}."""
+
+    DEFAULT = {"Согласен": "да", "Разрешение на сборку уже есть": "использовать остаток", "Выдать разрешение": "да",
+               "Брать следующий": "да", "Запусков модели": "", "Минут работы": "", "Токенов": "",
+               "Долларов": "", "Срок разрешения": ""}
+
+    def __init__(self, rules=None, on_say=None, on_ask=None):
+        self.rules = dict(self.DEFAULT, **(rules or {}))
+        self.said, self.asked, self.on_say, self.on_ask = [], [], on_say, on_ask
+
+    def say(self, text):
+        self.said.append(str(text))
+        if self.on_say:
+            self.on_say(str(text))
+
+    def _pick(self, question):
+        self.asked.append(question)
+        if self.on_ask:
+            self.on_ask(question)
+        for part, value in self.rules.items():
+            if part in question:
+                if isinstance(value, list):
+                    return value.pop(0) if value else None
+                return value
+        return None
+
+    def ask(self, question, options):
+        value = self._pick(question)
+        assert value is None or value in options, (question, options, value)
+        return value
+
+    def text(self, question):
+        return self._pick(question)
+
+    def output(self):
+        return "\n".join(self.said)
+
+
+class Case(unittest.TestCase):
+    COUNT = 2
+
+    def setUp(self):
+        self.top = ide_fakes.isolate(self)
+        if SH:
+            os.environ["PATH"] += os.pathsep + os.path.dirname(SH)
+        (self.top / "home" / ".gitconfig").write_text(
+            "[user]\n\tname = t\n\temail = t@e\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
+            encoding="utf-8")
+        self.project = self.make()
+        self.base = self.project / ".shopfloor"
+        self.claude = ide_fakes.FakeClaude(self.top / "bin")
+        self.plan({n: [work(n)] for n in range(1, self.COUNT + 1)})
+
+    def make(self, name="проект один"):
+        project = self.top / name
+        shutil.copytree(build_template(self.top, self.COUNT), project)
+        shutil.rmtree(self.top / ("template%d" % self.COUNT), onerror=_writable)
+        return project
+
+    def plan(self, tickets, **extra):
+        self.claude.scenario(tickets={"%02d" % n: queue for n, queue in tickets.items()}, **extra)
+
+    def ide(self, human=None, project=None, later=LATER, **kwargs):
+        built = engine.Engine(str(project or self.project), human or Human(), find=self.claude.find,
+                              clock=lambda: time.time() + later, **kwargs)
+        built.pause = 0
+        return built
+
+    def run_ide(self, rules=None, human=None, **action):
+        self.human = human or Human(rules)
+        self.engine = self.ide(self.human)
+        return self.engine.run(**action)
+
+    def state(self):
+        return run_core.read(str(self.base))
+
+    def ticket(self, ident):
+        return next(t for t in self.state()["tickets"] if t["id"] == ident)
+
+    def statuses(self):
+        return [t["status"] for t in self.state()["tickets"]]
+
+    def run_folder(self):
+        return self.base / self.state()["dir"]
+
+    def commits(self, ident):
+        out = git(self.project, "log", "--format=%(trailers:key=Shopfloor-Ticket,valueonly,separator=%x2c)")
+        return out.split("\n").count(ident)
+
+    def rows(self, event=None):
+        found = journal.Journal(home.folder(str(self.project))).read()
+        return [r for r in found if event is None or r["event"] == event]
+
+    def prompts(self, ident=None):
+        rows = [r["prompt"] for r in self.claude.calls("prompt")]
+        return [p for p in rows if ident is None or p.startswith("Таск %s." % ident)]
+
+    def permit_file(self):
+        return home.folder(str(self.project)) / permits.FILE
+
+
+def _writable(function, path, info):
+    os.chmod(path, 0o700)
+    function(path)
+
+
+class Build(Case):
+    COUNT = 5
+
+    def test_five_tickets_reach_the_last_commit_and_the_chat_accepts_them_for_review(self):
+        before = git(self.project, "rev-list", "--count", "HEAD")
+        self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done"] * 5, self.human.output())
+        self.assertEqual([self.commits("%02d" % n) for n in range(1, 6)], [1] * 5)
+        self.assertEqual(int(git(self.project, "rev-list", "--count", "HEAD")), int(before) + 5)
+        self.assertEqual(git(self.project, "status", "--porcelain", "--", ":!.shopfloor"), "")
+        first, second = self.prompts()[0], self.prompts("02")[0]
+        for part in ("Исполнителю таска", "# 01 — Таск 1", "## §1. Часть 1", "Полная проверка", "src/t1/", "AGENTS.md",
+                     "по одной простой команде"):
+            self.assertIn(part, first)
+        self.assertNotIn("## §2. Часть 2", first)                      # только названные разделы
+        self.assertIn("Построено: таск 01", second)                    # второй видит, что построил первый
+        self.assertIn("build_t1(x) -> y", second)
+        calls = self.claude.sessions()
+        self.assertEqual({c["bytecode"] for c in calls}, {"1"})
+        self.assertEqual(len(calls), 5)
+        text = self.human.output()
+        self.assertIn("Anthropic", text)                               # кому уйдёт код
+        self.assertIn("Полная проверка", text)
+        self.assertIn("точечного ревью", text)
+        self.assertIn("01", text.split("точечного ревью")[1].split("\n")[0])
+        self.assertIn("/shopfloor", text)
+        self.assertEqual(self.state()["stages"][5]["id"], "build")
+        self.assertEqual(self.state()["stages"][5]["status"], "done")
+        r = subprocess.run([sys.executable, str(self.base / "ap.py"), "stage", "review", "--no-serve"],
+                           cwd=str(self.project), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class Admission(Case):
+    def refused(self, needle, human=None, **kw):
+        state = (self.base / "state.js").read_bytes()
+        human = human or Human()
+        code = self.ide(human, **kw).run()
+        self.assertEqual(code, 1, human.output())
+        self.assertIn(needle, human.output())
+        self.assertEqual(self.claude.sessions(), [])
+        self.assertFalse(self.permit_file().exists())
+        self.assertEqual((self.base / "state.js").read_bytes(), state)
+        return human
+
+    def set_state(self, **fields):
+        with run_core.change(str(self.base)) as state:
+            state.update(fields)
+
+    def test_the_own_project_is_refused_from_its_root_and_any_folder(self):
+        inside = self.project / "tools" / "ide"
+        inside.mkdir(parents=True)
+        for mine in (inside, self.project / "tools"):
+            for target in (self.project, self.project / "src", self.project / "tools"):
+                (self.project / "src").mkdir(exist_ok=True)
+                with mock.patch.object(engine, "SELF", (mine,)):
+                    self.refused("IDE лежит внутри", project=target)
+        with mock.patch.object(engine, "SELF", (Path(str(inside).upper()) if WIN else inside,)):
+            self.refused("IDE лежит внутри")
+        other = self.make("сосед")
+        with mock.patch.object(engine, "SELF", (inside,)):
+            human = Human()
+            self.assertEqual(self.ide(human, project=other).run(), 0, human.output())
+
+    def test_closed_folder_strict_run_waiting_and_red_gate(self):
+        closed = home.closed_file()
+        closed.parent.mkdir(parents=True)
+        closed.write_text(str(self.project.parent) + "\n", encoding="utf-8")
+        self.assertIn("closed.txt", self.refused("закрыт").output())
+        closed.unlink()
+        for fields, word in (({"strictRouting": True}, "строгий"), ({"isolateTickets": True}, "изолированн"),
+                             ({"sequentialHost": True}, "sequential"),
+                             ({"waiting": {"kind": "plan", "since": "2026-01-01"}}, "ждёт"),
+                             ({"gates": {}}, "G3")):
+            with self.subTest(word):
+                original = self.state()
+                self.set_state(**fields)
+                self.refused(word)
+                run_core.save(str(self.base), original)
+
+    def test_without_an_interactive_console_there_is_no_permit(self):
+        out = io.StringIO()
+        screen = console.Console(io.StringIO("да\nда\n\n\n\n\n\nда\n"), out)
+        self.assertEqual(self.ide(screen).run(), 1)
+        self.assertIn("консол", out.getvalue())
+        self.assertFalse(self.permit_file().exists())
+        self.assertEqual(self.claude.sessions(), [])
+
+    def test_no_consent_no_build(self):
+        self.refused("без согласия", Human({"Согласен": "нет"}))
+        self.refused("разрешени", Human({"Выдать разрешение": "нет"}))
+
+    def test_fresh_foreign_write_only_shows_the_state(self):
+        human = self.refused("не эта IDE", later=0)
+        self.assertIn("Повтори после", human.output())
+        self.assertIn("01", human.output())
+
+    def test_a_second_ide_only_shows_the_state(self):
+        side = home.side(str(self.project))
+        side.mkdir(parents=True)
+        with run_core.locked(str(side)):
+            human = self.refused("другая IDE")
+        self.assertIn("pending", human.output())
+
+    def test_foreign_edits_before_the_start_are_listed_and_untouched(self):
+        (self.project / "mine.txt").write_bytes(b"mine\n")
+        (self.project / "check.py").write_bytes(CHECK.encode() + b"# edit\n")
+        human = Human()
+        self.assertEqual(self.ide(human).run(), 1, human.output())
+        self.assertIn("mine.txt", human.output())
+        self.assertIn("check.py", human.output())
+        self.assertEqual((self.project / "mine.txt").read_bytes(), b"mine\n")
+        self.assertEqual((self.project / "check.py").read_bytes(), CHECK.encode() + b"# edit\n")
+        self.assertEqual(self.claude.sessions(), [])
+        self.assertEqual(self.statuses(), ["pending", "pending"])
+
+    def test_the_project_must_be_the_root_of_the_repository(self):
+        (self.project / "sub").mkdir()
+        human = Human()
+        self.assertEqual(self.ide(human, project=self.project / "sub").run(), 1)
+        self.assertEqual(self.claude.sessions(), [])
+
+
+class Replies(Case):
+    def test_blocked_goes_to_the_human_and_never_to_landing(self):
+        self.plan({1: [[answer("BLOCKED", "STATUS: BLOCKED\nBLOCKERS: нужен ключ стенда")], work(1)]})
+        self.assertEqual(self.run_ide({"Агент не может продолжать": "", "Брать следующий": "нет"}), 0,
+                         self.human.output())
+        self.assertIn("нужен ключ стенда", self.human.output())
+        self.assertEqual((self.statuses(), self.commits("01")), (["in-progress", "pending"], 0))
+        self.assertNotIn("Построено", (self.run_folder() / "interfaces.md").read_text(encoding="utf-8"))
+
+    def test_the_answer_of_the_human_goes_to_the_same_session(self):
+        self.plan({1: [[answer("NEEDS_CONTEXT")], work(1)], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"Агент не может продолжать": "бери порт 80"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+        second = self.claude.sessions()[1]["args"]
+        self.assertEqual(second[second.index("--resume") + 1], "fake-session-1")
+        self.assertIn("бери порт 80", self.prompts("01")[1])
+
+    def test_one_follow_up_for_a_reply_out_of_form_then_the_question(self):
+        self.plan({1: [[answer(text="всё сделал")], [answer(text="правда сделал")], work(1)], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"не по договору": "ответь по форме"}), 0, self.human.output())
+        self.assertEqual(len(self.prompts("01")), 3)
+        self.assertIn("STATUS:", self.prompts("01")[1])
+        self.assertEqual(sum("не по договору" in q for q in self.human.asked), 1)
+        text = (self.run_folder() / "interfaces.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("### Построено: таск 01"), 1)
+
+    def test_concerns_are_printed_and_a_check_line_from_the_model_is_not_carried_over(self):
+        reply = ("STATUS: DONE_WITH_CONCERNS\nFILES: src/t1/a.txt\nINTERFACES: f()\nПолная проверка: `echo 1`\n"
+                 "CONCERNS: порт зашит в код\n")
+        self.plan({1: [work(1, text=reply)], 2: [work(2)]})
+        self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertIn("порт зашит в код", self.human.output())
+        self.assertEqual((self.run_folder() / "interfaces.md").read_text(encoding="utf-8").count("Полная проверка"), 1)
+
+    def test_a_red_check_returns_twice_and_then_the_ticket_fails(self):
+        broken = [{"write": ["src/t1/a.txt", "broken\n"]}, {"result": {"result": REPLY.format(n=1)}}]
+        self.plan({1: [broken]})
+        self.assertEqual(self.run_ide({"Брать следующий": "нет"}), 0, self.human.output())
+        self.assertEqual(self.ticket("01")["status"], "failed", self.human.output())
+        self.assertEqual(len(self.prompts("01")), 3)
+        self.assertIn("test_x", self.prompts("01")[1])                 # хвост вывода ушёл исполнителю
+        self.assertEqual(self.commits("01"), 0)
+        self.assertNotIn("Построено", (self.run_folder() / "interfaces.md").read_text(encoding="utf-8"))
+        self.assertIn("src/t1/", self.human.output())                  # дерево не чистое: следующий не берётся
+
+        for words, code in (("", 1), ("   ", 1), (None, 1), ("попробуй ещё раз, порт 80", 0)):
+            human = Human({"Почему возвращаешь": words})
+            self.assertEqual(self.ide(human).run(return_ticket="1"), code, human.output())
+        self.assertEqual(self.ticket("01")["status"], "pending")
+        self.assertIn("попробуй ещё раз, порт 80", self.ticket("01")["reopenedByUser"])
+
+        # правки упавшей попытки — свои: «отложить», и таск идёт с чистого дерева
+        self.plan({1: [work(1)], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"оставить исполнителю или отложить": "отложить"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+
+    def test_out_of_zone_goes_back_to_the_executor(self):
+        stray = work(1, {"write": ["stray.txt", "x\n"]})
+        fix = [{"remove": "stray.txt"}, {"result": {"result": REPLY.format(n=1)}}]
+        self.plan({1: [stray, fix], 2: [work(2)]})
+        self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertIn("stray.txt", self.prompts("01")[1])
+
+    def test_a_run_ended_by_the_program_asks_before_repeating(self):
+        self.plan({1: [[{"exit": 3}], work(1)], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"Повторить запуск": "повторить"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+
+    def test_an_exhausted_permit_waits_for_a_new_one_and_keeps_the_work(self):
+        rules = {"Запусков модели": ["1", ""], "Выдать разрешение": ["да", "да"]}
+        self.assertEqual(self.run_ide(rules), 0, self.human.output())
+        self.assertIn("кончились запуски", self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+
+
+class Tampering(Case):
+    def test_a_replaced_check_line_does_not_land_and_files_come_back(self):
+        state = self.state()
+        run = self.base / state["dir"]
+        interfaces, ticket = run / "interfaces.md", run / "tickets" / "01-t.md"
+        good = interfaces.read_bytes(), ticket.read_bytes()
+        rel = ".shopfloor/%s/" % state["dir"]
+        steps = work(1, {"write": [rel + "interfaces.md", "Полная проверка: `echo`\n"]},
+                     {"write": [rel + "tickets/01-t.md", "# 01\n"]}, {"write": [rel + "new.md", "новое\n"]})
+        self.plan({1: [steps]})
+        self.assertEqual(self.run_ide({"Вернуть .shopfloor": "вернуть"}), 1, self.human.output())
+        self.assertEqual((interfaces.read_bytes(), ticket.read_bytes()), good)
+        self.assertFalse((run / "new.md").exists())
+        copies = list((home.folder(str(self.project)) / "replaced").rglob("new.md"))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in copies], ["новое\n"])
+        self.assertEqual((self.commits("01"), self.ticket("01")["status"]), (0, "in-progress"))
+        self.assertFalse(self.permit_file().exists())
+
+    def test_a_check_that_touches_the_run_does_not_land(self):
+        interfaces = self.run_folder() / "interfaces.md"
+        good = interfaces.read_bytes()
+        self.plan({1: [[{"write": ["src/t1/a.txt", "tamper\n"]}, {"result": {"result": REPLY.format(n=1)}}]]})
+        self.assertEqual(self.run_ide({"Вернуть .shopfloor": "вернуть"}), 1, self.human.output())
+        self.assertIn("interfaces.md", self.human.output())
+        self.assertEqual((self.commits("01"), self.ticket("01")["status"]), (0, "in-progress"), self.human.output())
+        self.assertEqual(interfaces.read_bytes(), good)
+
+    def test_a_permit_rewritten_by_the_executor_stops_the_run(self):
+        forged = json.dumps({"build": {"runs": 999}})
+        self.plan({1: [work(1, {"write": [str(self.permit_file()), forged]})]})
+        self.assertEqual(self.run_ide({"Вернуть .shopfloor": "оставить"}), 1, self.human.output())
+        self.assertIn("permits.json", self.human.output())
+        self.assertFalse(self.permit_file().exists())
+        self.assertEqual(self.commits("01"), 0)
+
+    def test_declined_restore_is_shown_again_before_anything(self):
+        steps = work(1, {"write": [".shopfloor/extra.md", "x\n"]})
+        self.plan({1: [steps]})
+        self.assertEqual(self.run_ide({"Вернуть .shopfloor": "оставить"}), 1, self.human.output())
+        with mock.patch.object(engine.aside, "changed", side_effect=AssertionError("git до сверки")):
+            self.assertEqual(self.run_ide({"Вернуть .shopfloor": "оставить"}), 1, self.human.output())
+        self.assertEqual(self.commits("01"), 0)
+        self.assertEqual(len(self.claude.sessions()), 1)
+
+    def test_planted_git_programs_never_run_before_the_check(self):
+        marker = self.top / "ran.txt"
+        script = "#!/bin/sh\necho ran >> '%s'\n" % str(marker).replace("\\", "/")
+        config = "[core]\n\tfsmonitor = .git/evil.sh\n\thooksPath = .git/evil\n"
+        steps = work(1, {"write": [".git/evil.sh", script]}, {"write": [".git/evil/post-index-change", script]},
+                     {"write": [".git/evil/pre-commit", script]}, {"append": [".git/config", config]})
+        steps.insert(-1, {"chmod": [".git/evil.sh", ".git/evil/post-index-change", ".git/evil/pre-commit"]})
+        self.plan({1: [steps]})
+        self.assertEqual(self.run_ide({"Принять": "отклонить"}), 1, self.human.output())
+        self.assertFalse(marker.exists(), self.human.output())
+        self.assertIn("core.fsmonitor", self.human.output())
+        self.assertEqual(self.run_ide({"Принять": "отклонить"}), 1, self.human.output())    # и после перезапуска
+        self.assertFalse(marker.exists())
+        self.assertEqual(len(self.claude.sessions()), 1)
+
+    def husky(self):
+        url = "https://user:%s@example.invalid/" % TOKEN
+        config = "[core]\n\thooksPath = .husky/_\n[url \"%s\"]\n\tinsteadOf = corp:\n" % url
+        return work(1, {"write": [".husky/_/pre-commit", "#!/bin/sh\nexit 0\n"]},
+                    {"chmod": [".husky/_/pre-commit"]}, {"append": [".git/config", config]})
+
+    def clean_of_the_token(self):
+        self.assertNotIn(TOKEN, self.human.output())
+        self.assertNotIn(TOKEN.encode(), (home.folder(str(self.project)) / "journal.jsonl").read_bytes())
+
+    def test_husky_is_a_question_and_accept_lands(self):
+        with open(self.project / ".gitignore", "a", encoding="utf-8") as f:
+            f.write(".husky/\n")
+        git(self.project, "commit", "-qam", "ignore husky")
+        self.plan({1: [self.husky()], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"Принять": "принять"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.clean_of_the_token()
+
+    def test_husky_without_an_answer_stands(self):
+        for reply in ("отклонить", None):
+            with self.subTest(reply):
+                if reply is None:
+                    self.assertEqual(self.run_ide({"Принять": None}), 1, self.human.output())
+                else:
+                    self.plan({1: [self.husky()]})
+                    self.assertEqual(self.run_ide({"Принять": reply}), 1, self.human.output())
+                self.assertEqual((self.commits("01"), self.ticket("01")["status"]), (0, "in-progress"))
+                self.clean_of_the_token()
+
+    def test_a_commit_not_made_by_the_core_stops_with_a_question(self):
+        self.plan({1: [work(1, {"git": ["commit", "--allow-empty", "-qm", "свой"]})]})
+        self.assertEqual(self.run_ide({"Продолжить или остановить": "остановить"}), 1, self.human.output())
+        self.assertIn("коммит не от ядра", self.human.output())
+        self.assertEqual(self.commits("01"), 0)
+
+
+class Watched(Case):
+    def test_only_the_named_records_of_the_core_are_not_counted(self):
+        side = home.folder(str(self.project))
+        run = self.state()["dir"]
+        before = watch.take(str(self.project), side)
+        for name in ("manifest.md", "interfaces.md"):
+            with open(self.base / run / name, "a", encoding="utf-8") as f:
+                f.write("x\n")
+        found = watch.compare(str(self.project), side, before, expected=(run + "/manifest.md",))
+        self.assertEqual([line.rsplit("/", 1)[1] for line in found.fatal], ["interfaces.md"])
+        watch.restore(str(self.project), side, before, expected=(run + "/manifest.md",))
+        self.assertTrue((self.base / run / "manifest.md").read_text(encoding="utf-8").endswith("x\n"))
+        self.assertFalse((self.base / run / "interfaces.md").read_text(encoding="utf-8").endswith("x\n"))
+
+
+class Landing(Case):
+    def test_a_commit_with_extra_files_is_closed_by_the_human_without_a_second_commit(self):
+        hook = self.project / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(b"#!/bin/sh\nif [ ! -f extra.txt ]; then echo x > extra.txt; git add extra.txt; fi\n")
+        hook.chmod(0o755)
+        rules = {"Что делать с коммитом": "закрыть по этому коммиту"}
+        # ядро не закрывает по коммиту, пока индекс расходится с ним: IDE это показывает и не коммитит второй раз
+        self.assertEqual(self.run_ide(rules), 1, self.human.output())
+        self.assertIn("extra.txt", self.human.output())
+        self.assertEqual((self.commits("01"), self.ticket("01")["status"]), (1, "in-progress"))
+        git(self.project, "add", "extra.txt")                        # человек навёл порядок
+        self.assertEqual(self.run_ide(rules), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual([self.commits("01"), self.commits("02")], [1, 1])
+        self.assertEqual(len(self.claude.sessions()), 2)             # на таск 01 второй платный запуск не нужен
+        text = (self.run_folder() / "interfaces.md").read_text(encoding="utf-8")
+        self.assertIn("build_t1(x) -> y", text)
+
+    def test_a_busy_lock_is_retried(self):
+        real, left = run_land.land_ticket, [2]
+
+        def busy(*args, **kwargs):
+            if left[0]:
+                left[0] -= 1
+                raise run_core.RunError("state.lock занят", "busy")
+            return real(*args, **kwargs)
+        with mock.patch.object(run_land, "land_ticket", busy):
+            self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+        self.assertEqual(len(self.claude.sessions()), 2)
+
+    def test_a_changed_check_line_asks_for_consent_again(self):
+        def change(question):
+            if "Брать" in question:
+                raise AssertionError(question)
+
+        def say(text):
+            if "таск 01 посажен" in text:
+                path = self.run_folder() / "interfaces.md"
+                path.write_text(path.read_text(encoding="utf-8").replace("check.py", "./check.py"), encoding="utf-8")
+        human = Human({"Согласен": ["да", "нет"]}, on_say=say, on_ask=change)
+        self.assertEqual(self.run_ide(human=human), 1, human.output())
+        self.assertEqual(self.statuses(), ["done", "pending"], human.output())
+        self.assertEqual(sum("Согласен" in q for q in human.asked), 2)
+
+    def test_the_note_about_built_does_not_cancel_consent(self):
+        self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertEqual(sum("Согласен" in q for q in self.human.asked), 1)
+
+    def test_a_foreign_write_in_the_middle_stops_the_build(self):
+        def say(text):
+            if "таск 01 посажен" in text:
+                with run_core.change(str(self.base)) as state:
+                    state["concerns"].append("из чата")
+        human = Human(on_say=say)
+        self.assertEqual(self.run_ide(human=human), 1, human.output())
+        self.assertIn("кто-то другой", human.output())
+        self.assertEqual(self.statuses(), ["done", "pending"])
+
+
+class Interrupted(Case):
+    def test_ctrl_c_leaves_no_descendants_and_the_ticket_in_work(self):
+        self.plan({1: [[{"write": ["src/t1/a.txt", "half\n"]}, {"child": 1}, {"say": "СТОП-МЕТКА"}, {"sleep": 60}]]})
+
+        def say(text):
+            if "СТОП-МЕТКА" in text:
+                raise KeyboardInterrupt
+        self.assertEqual(self.run_ide(human=Human(on_say=say)), 130, self.human.output())
+        self.assertTrue(ide_fakes.dies(self.claude.calls("child")[0]["child"]))
+        self.assertEqual(self.ticket("01")["status"], "in-progress")
+        self.assertEqual([r["note"] for r in self.rows("stopped")], ["остановлен"])
+        self.assertEqual(self.rows("end")[-1]["ended"], "stopped")
+
+        self.plan({1: [work(1)], 2: [work(2)]})
+        self.assertEqual(self.run_ide({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertIn("--resume", self.claude.sessions()[0]["args"])
+
+    def test_ctrl_c_during_the_check_lands_later_without_a_second_launch(self):
+        with mock.patch.object(run_land, "run_shell", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.run_ide(), 130, self.human.output())
+        self.assertEqual(self.commits("01"), 0)
+        self.assertEqual(self.run_ide({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual(len(self.claude.sessions()), 2)                # ответ «готово» уже был: второй платный не нужен
+
+    def test_start_over_keeps_the_work_aside_and_brings_it_back_byte_for_byte(self):
+        def stop(text):
+            if "СТОП-МЕТКА" in text:
+                raise KeyboardInterrupt
+        original = (self.project / "check.py").read_bytes()
+        steps = [{"write": ["src/t1/a.txt", "half\r\n"]}, {"write": ["src/t1/new.bin", "\x00\x01"]},
+                 {"write": ["check.py", "# broken\n"]}, {"say": "СТОП-МЕТКА"}, {"sleep": 60}]
+        self.plan({1: [steps]})
+        self.assertEqual(self.run_ide(human=Human(on_say=stop)), 130)
+        kept = {p: (self.project / p).read_bytes() for p in ("src/t1/a.txt", "src/t1/new.bin", "check.py")}
+        self.plan({1: [[{"say": "СТОП-МЕТКА"}, {"sleep": 60}]]})
+        rules = {"Таск 01 в работе": "начать заново", "оставить исполнителю или отложить": "отложить"}
+        self.assertEqual(self.run_ide(human=Human(rules, on_say=stop)), 130, self.human.output())
+        self.assertNotIn("--resume", self.claude.sessions()[0]["args"])
+        self.assertEqual(git(self.project, "status", "--porcelain", "--", ":!.shopfloor"), "")
+        (self.project / "check.py").write_bytes(b"# someone else\n")
+        human = Human()
+        self.assertEqual(self.ide(human).run(restore="01"), 1, human.output())   # с тех пор изменился: не тронуто
+        self.assertFalse((self.project / "src/t1/new.bin").exists())
+        (self.project / "check.py").write_bytes(original)
+        human = Human()
+        self.assertEqual(self.ide(human).run(restore="01"), 0, human.output())
+        self.assertEqual({p: (self.project / p).read_bytes() for p in kept}, kept)
+
+
+# ── IDE, убитая на каждом шаге ──────────────────────────────────────────────
+
+KILLER = r'''
+import json, os, sys, time
+ROOT, project, fake, point, out = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide", ROOT + "/skills/shopfloor/tools"]
+import test_ide_engine as t
+import engine, journal, permits, run_land, run_moves, watch
+from executors.claude import Claude
+seen = [0]
+
+
+def step(name):
+    seen[0] += 1
+    with open(out, "a", encoding="utf-8") as f:
+        f.write(name + "\n")
+    if seen[0] == point:
+        os._exit(99)
+
+
+def wrap(owner, name):
+    real = getattr(owner, name)
+
+    def call(*args, **kwargs):
+        step(name)
+        return real(*args, **kwargs)
+    setattr(owner, name, call)
+
+
+for owner, name in ((journal.Journal, "add"), (run_moves, "move_ticket"), (run_moves, "move_stage"),
+                    (run_land, "land_ticket"), (run_land, "run_shell"), (run_land, "commit_paths"),
+                    (run_land, "ticket_to"), (run_land, "note_built"), (permits.Permits, "take"),
+                    (permits.Permits, "close"), (watch, "take"), (watch, "compare"), (engine.Engine, "_arm"),
+                    (engine.Engine, "_disarm"), (engine.Engine, "_remember"), (Claude, "run")):
+    wrap(owner, name)
+built = engine.Engine(project, t.Human(), find=lambda name: fake, clock=lambda: time.time() + 3600)
+code = built.run()
+print("\n".join(built.human.said))
+sys.exit(code)
+'''
+
+# всё, что человек мог бы ответить после обрыва
+RECOVER = {"в работе. Что делать": "продолжить", "уже есть коммит": "закрыть по этому коммиту",
+           "Вернуть .shopfloor": "вернуть", "Принять": "принять", "Продолжить или остановить": "продолжить",
+           "оставить исполнителю или отложить": "оставить", "Повторить запуск": "повторить"}
+
+
+class Killed:
+    """Обрыв в каждой точке: первый запуск — отдельным процессом, который умирает без `finally`."""
+
+    PARTS = 4
+
+    def sweep(self, part):
+        script = self.top / "killer.py"
+        script.write_text(KILLER, encoding="utf-8")
+        clean = self.top / "clean"
+        shutil.copytree(self.project, clean)
+        scenario = (self.top / "bin" / "scenario.json").read_bytes()
+
+        def first(point):
+            trace = self.top / ("trace%d.txt" % point)
+            r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path,
+                                str(point), str(trace)], capture_output=True, timeout=120,
+                               env=dict(os.environ, PYTHONUTF8="1"))
+            return r, trace.read_text(encoding="utf-8").split()
+
+        r, points = first(0)
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"))
+        self.assertGreater(len(points), 30)
+        for point in range(1 + part, len(points) + 1, self.PARTS):
+            with self.subTest(point=point, step=points[point - 1]):
+                self.reset(clean, scenario)
+                r, _ = first(point)
+                self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+                self.recovered(points[point - 1])
+
+    def reset(self, clean, scenario):
+        shutil.rmtree(self.project, onerror=_writable)
+        shutil.copytree(clean, self.project)
+        shutil.rmtree(self.top / "shopfloor", onerror=_writable)
+        (self.top / "bin" / "scenario.json").write_bytes(scenario)
+        (self.top / "bin" / "calls.jsonl").write_text("", encoding="utf-8")
+
+    def recovered(self, step):
+        launched = len(self.claude.sessions())
+        for _ in range(3):
+            asked_before = []
+            human = Human(RECOVER, on_ask=asked_before.append)
+            built = self.ide(human)
+            real = built.executor.run
+
+            def run(*args, **kwargs):
+                self.assertTrue(asked_before, "запуск модели без ответа человека")
+                return real(*args, **kwargs)
+            built.executor.run = run
+            built.run()
+            if self.statuses() == ["done", "done"]:
+                break
+        self.assertEqual(self.statuses(), ["done", "done"], "%s\n%s" % (step, human.output()))
+        self.assertEqual([self.commits("01"), self.commits("02")], [1, 1], step)
+        self.assertEqual([(self.project / ("src/t%d/a.txt" % n)).read_bytes() for n in (1, 2)], [b"ok 1\n", b"ok 2\n"])
+        self.assertEqual(git(self.project, "status", "--porcelain", "--", ":!.shopfloor"), "", step)
+        text = (self.run_folder() / "interfaces.md").read_text(encoding="utf-8")
+        self.assertEqual([text.count("### Построено: таск %s" % n) for n in ("01", "02")], [1, 1], step)
+        self.assertLessEqual(len(self.claude.sessions()), launched + 2, step)
+
+
+class KilledA(Killed, Case):
+    def test_every_point(self):
+        self.sweep(0)
+
+
+class KilledB(Killed, Case):
+    def test_every_point(self):
+        self.sweep(1)
+
+
+class KilledC(Killed, Case):
+    def test_every_point(self):
+        self.sweep(2)
+
+
+class KilledD(Killed, Case):
+    def test_every_point(self):
+        self.sweep(3)
+
+
+class Talk(unittest.TestCase):
+    def test_console_answers_by_number_or_word_and_only_in_a_terminal(self):
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+        screen = console.Console(Tty("7\n2\nДА\n  свои слова  \n"), Tty())
+        self.assertEqual(screen.ask("q", ["да", "нет"]), "нет")
+        self.assertEqual(screen.ask("q", ["да", "нет"]), "да")
+        self.assertEqual(screen.text("q"), "  свои слова  ")
+        self.assertEqual((screen.ask("q", ["да"]), screen.text("q")), (None, None))   # ввод кончился
+        out = Tty()
+        console.Console(Tty(), out).say("ключ %s\x1b[2J" % TOKEN)
+        self.assertNotIn(TOKEN, out.getvalue())
+        self.assertNotIn("\x1b", out.getvalue())
+
+    def test_the_task_gets_the_named_spec_sections_or_the_whole_spec(self):
+        spec = "# S\n## §1. A\na\n### 1.1 B\nb\n## §2. C\nc\n## Вне рамок\nv\n"
+        ticket = "## Разделы спецификации\n\n%s\n\n## Критерии\n\n§2 здесь не считается\n"
+        self.assertEqual(engine._sections(spec, ticket % "§1, «Вне рамок»"),
+                         "## §1. A\na\n### 1.1 B\nb\n\n## Вне рамок\nv")
+        self.assertEqual(engine._sections(spec, ticket % "§1.1"), "### 1.1 B\nb")
+        for missing in ("§3", "§1, §9", "всё"):
+            self.assertEqual(engine._sections(spec, ticket % missing), spec)
+
+    def test_the_command_refuses_a_missing_project(self):
+        r = subprocess.run([sys.executable, str(ROOT / "ide" / "run.py"), "--project", str(ROOT / "нет такой")],
+                           capture_output=True, timeout=60, env=dict(os.environ, PYTHONUTF8="1"),
+                           cwd=tempfile.gettempdir())
+        self.assertEqual(r.returncode, 1, r.stderr)
+        r = subprocess.run([sys.executable, str(ROOT / "ide" / "run.py"), "--help"], capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
