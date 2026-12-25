@@ -20,7 +20,7 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-25T20:31:40+01:00",
+  "updatedAt": "2026-12-25T20:36:10+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -70,22 +70,30 @@ window.STATE =
         }
       ],
       "startedAt": "2026-12-25T20:06:13+01:00",
-      "finishedAt": "2026-12-25T20:08:28+01:00"
+      "finishedAt": "2026-12-25T20:35:54+01:00"
     },
     {
       "id": "plan",
-      "status": "active",
+      "status": "done",
       "segments": [
         {
           "startedAt": "2026-12-25T20:08:28+01:00",
-          "finishedAt": null
+          "finishedAt": "2026-12-25T20:36:10+01:00"
         }
       ],
-      "startedAt": "2026-12-25T20:08:28+01:00"
+      "startedAt": "2026-12-25T20:08:28+01:00",
+      "finishedAt": "2026-12-25T20:36:10+01:00"
     },
     {
       "id": "build",
-      "status": "pending"
+      "status": "active",
+      "segments": [
+        {
+          "startedAt": "2026-12-25T20:36:10+01:00",
+          "finishedAt": null
+        }
+      ],
+      "startedAt": "2026-12-25T20:36:10+01:00"
     },
     {
       "id": "review",
@@ -568,9 +576,13 @@ window.STATE =
     "2026-12-25T20:27:50+01:00",
     "2026-12-25T20:31:38+01:00",
     "2026-12-25T20:31:39+01:00",
-    "2026-12-25T20:31:40+01:00"
+    "2026-12-25T20:31:40+01:00",
+    "2026-12-25T20:35:54+01:00",
+    "2026-12-25T20:35:55+01:00",
+    "2026-12-25T20:36:01+01:00",
+    "2026-12-25T20:36:10+01:00"
   ],
-  "rev": 27,
+  "rev": 33,
   "waiting": null,
   "waits": [
     {
@@ -813,6 +825,54 @@ window.STATE =
       "applied": false,
       "tickets": 7,
       "blocked": 7
+    },
+    {
+      "t": "2026-12-25T20:35:54+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 49
+    },
+    {
+      "t": "2026-12-25T20:35:54+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-25T20:35:55+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-25T20:36:01+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-25T20:36:10+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 7,
+      "blocked": 7
+    },
+    {
+      "t": "2026-12-25T20:36:10+01:00",
+      "k": "stage",
+      "id": "plan",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-25T20:36:10+01:00",
+      "k": "stage",
+      "id": "build",
+      "act": "start"
     }
   ],
   "reqList": [
@@ -1064,9 +1124,10 @@ window.STATE =
   ],
   "gates": {
     "G1": {
-      "ok": false,
-      "at": "2026-12-25T20:31:39+01:00",
-      "reason": "plan-changed"
+      "ok": true,
+      "at": "2026-12-25T20:35:54+01:00",
+      "open": 0,
+      "total": 49
     },
     "G2": {
       "ok": true,
@@ -1077,7 +1138,7 @@ window.STATE =
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-25T20:31:39+01:00",
+      "at": "2026-12-25T20:36:01+01:00",
       "problems": 0
     },
     "G4": {
