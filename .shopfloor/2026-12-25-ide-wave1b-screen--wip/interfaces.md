@@ -1,0 +1,61 @@
+# Интерфейсы и правила проекта
+
+Полная проверка: `python tools/run-tests.py`
+
+Один файл тестов: `python -m unittest discover -s tests -p test_ide_rights.py`. Python 3.11+, только стандартная библиотека. На этой машине интерпретатор — `py -3`.
+
+## Команды-генераторы
+
+| Имя | Команда | Файлы |
+|---|---|---|
+| tests-count | `python skills/shopfloor/tools/test_count.py --write` | `AGENTS.md`, `README.md`, `README.ru.md`, `README.de.md` |
+
+## Правила проекта (из «Договорились»)
+
+- Гейты, слепую приёмку, подписи, guard, строгий режим, `spend_guard.py`, `codex_dispatch.py`, `gui_bridge.py`, правила Opus и Fable не менять. `dropped` ставит только пользователь. `main` в `origin` — только по его слову.
+- Исполнитель не коммитит. **Ни исполнитель, ни его тесты не запускают `claude`, `codex`, `dsh` и `ide/probe.py --execute` с настоящими программами:** платный запуск делает только пользователь. Разрешены `--help` и `--version`.
+- Навык (`skills/`) от `ide/` не зависит: ни импорта, ни упоминания как условия.
+- В отслеживаемых файлах нет путей машины (`tests/test_no_machine_data.py`). Тесты работают во временных папках; настоящие `~/.claude`, `~/.gitconfig`, `~/.shopfloor` не читают и не пишут: `HOME`, `USERPROFILE`, `GIT_CONFIG_GLOBAL`, `SHOPFLOOR_HOME` подменяются.
+- Имена папок и переменных — из `brand.py`. Пути и зоны сравниваются по целым сегментам. Файлы тасков — через `run_core.ticket_files`. `state.js` — только через `state_io`.
+- Тесты, копирующие `ap.py` в свою папку, копируют и новые модули, которые он подключает.
+- Тест на новый код сначала красный. Windows и Linux: CI гоняет обе, 3.11 и 3.13.
+- Комментарии и тексты — по-русски, коротко, имена — по-английски; стиль соседнего кода. Лишних слоёв, настроек и «на будущее» не добавлять.
+- Страница: HTML, CSS, JavaScript без библиотек и CDN; текст модели и проекта на страницу только через `textContent`, не `innerHTML`. Все подписи — в `ide/page/strings.ru.js`. Страницу проверять в браузере, а не только тестом шаблона.
+
+## Границы, решённые в спецификации
+
+### Защита субагентов (T01)
+
+- `claude_stream.command(...)` добавляет `--forward-subagent-text`.
+- `claude_stream.ModelGuard(opus_main=False, opus_sub=False)`: `check(event) -> str | None` — причина остановки словами. Смотрит `init.model`, `message.model` (по `parent_tool_use_id` — субагент), `tool_use_result.resolvedModel` / `modelsUsed` / `status == "remote_launched"`, ключи `result.modelUsage`; законченный субагент, чью модель ничего не назвало, — тоже причина.
+- `rights.decide`: `isolation: remote` — deny (рядом с `fork`).
+
+### Сервер и страница (T02)
+
+- `ide/serve.py`: `main(argv) -> int`; `python ide/serve.py --project ПУТЬ [--port N]`. Модуль называется `serve`, не `server`.
+- `ide/web.py`: `Hub` — тот же договор, что `console.Console` (`say`, `ask`, `text`), плюс `choose(question: dict) -> str | None`; `emit(kind, data) -> int`, `since(seq) -> [event]`, `answer(card: int, value: str) -> bool`, `close()`. `make_server(hub, app, token, port=0)`; `app` — объект с `state() -> dict` и `action(name, data) -> dict`.
+- Запросы: `GET /`, статика из `ide/page/`, `GET /api/state`, `GET /api/events` (SSE, `Last-Event-ID`), `POST /api/answer`, `POST /api/action`. Всё, кроме статики, — только с `?t=<токен>`; `POST` — ещё `Origin` и `application/json`. Образец — `make_server` в `ap.py`.
+- `Engine(project, human, find=None, clock=time.time, stop=None)` — подпись не меняется.
+
+### Планирование (T03)
+
+- `ide/firstrun.py`: `check(project, find=None) -> [(name, ok, todo)]`.
+- `ide/plan.py`: `skill_copy(folder) -> (add_dir, skill_dir)`; `Planning(project, human, …)` — задача, ходы, карточки ожиданий; `digest(project) -> str`; `approved(project) -> bool` (запись в папке IDE). Один ход сессии — один запуск из разрешения `plan`, следующий — `--resume`.
+- `ide/manifest_guard.py`: `rows(base) -> list`, `violations(before, after, words, approved) -> [str]`.
+- `rights.Scene` получает `readable: tuple = ()` и `scratch: str = ""`; роли `planner` и `review` пишут только `.shopfloor/`, `docs/`, `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `.gitignore`, `.env.example` и `scratch`.
+- `executors.Task` получает `add_dir`, `readable`, `scratch`; `Claude.run(..., choose=None)`.
+- `watch`: сверка сессии планировщика и ревью — те же снимки, изменения в разрешённых им путях не считаются.
+
+### Таблица плана (T04)
+
+- `ide/views.py`: `plan_rows(project) -> [dict(id, title, difficulty, model, effort, advised_model, advised_effort, reviewer, reason, status)]`.
+- `run_moves.route_ticket(base, ids, model=, effort=, reason=, planned=True)` — обычный прогон, только `pending`, пишет маршрут без профиля; иначе `RunError`. `ap.py` не меняется.
+
+### Ревью и сдача (T05)
+
+- `ide/review.py`: `point(engine, ident)`, `land_run(engine)` — сессии роли `review`, запуски из разрешения `build`; F-таски ведёт цикл движка.
+
+### Результат и слова (T06)
+
+- `views.ticket_detail(project, ident) -> dict(files, diff, tests, commit)`, `views.report(project) -> dict`, `views.open_file(project, path)`.
+- `ide/words.py`: `apply(app, kind, ident, text)`, `kind` — `drop | reset | finish`; пустой текст — отказ.
