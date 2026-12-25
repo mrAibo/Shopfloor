@@ -785,7 +785,7 @@ def _git(ctx, args):
             if why and path != ".":
                 found.append(_deny(why))
             if verb in GIT_PATHS and ctx.scene.role != "executor":
-                found.append(_write(ctx, path))
+                found.append(_write(ctx, ctx.root if path.startswith(":") else path))      # `:/x` — не от этой папки
     if verb in GIT_TREE and not (verb in GIT_PATHS and paths) and ctx.scene.role != "executor":
         found.append(_write(ctx, ctx.root if _inside(ctx, ctx.cwd) else "."))      # всё дерево, из какой папки ни зови
     # вне репозитория (и с --no-index) diff сравнивает папки целиком, со всеми файлами

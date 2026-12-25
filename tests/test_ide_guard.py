@@ -4,6 +4,7 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -111,6 +112,27 @@ class Snapshot(Case):
         self.put("node_modules/evil.js", "1\n")
         self.put("src/__pycache__/evil.py", "1\n")
         self.assertEqual(self.names(), ["dist/kept.py", "node_modules/evil.js", "src/__pycache__/evil.py", "web/dist"])
+
+    def test_a_project_in_a_subfolder_is_judged_by_its_own_paths(self):
+        """git считает пути от корня репозитория, снимок — от проекта; правила игнорирования лежат и выше него."""
+        repo = self.top / "repo"
+        shutil.copytree(self.project, repo / "apps/web", ignore=shutil.ignore_patterns(".git"))
+        self.project = repo / "apps/web"
+        self.folder = home.folder(str(self.project))
+        for rel, text in {"../../.gitignore": "/dist/\n*.log\n", "../.gitignore": "node_modules/\n/web/out/\n",
+                          ".gitignore": "__pycache__/\n", "../../dist/x.js": "1\n", "dist/real.py": "x = 1\n"}.items():
+            self.put(rel, text)
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        self.put("../../.git/info/exclude", "/apps/web/tmp/\n")
+        self.put("a.log", "1\n")
+        self.put("node_modules/x.js", "1\n")
+        self.take()
+        self.put("../../.gitignore", "*\n")
+        for rel in ("dist/evil.py", "dist/real.py", "a.log", "b.log", "node_modules/x.js", "node_modules/y.js", "out/x.js",
+                    "tmp/x.js"):
+            self.put(rel, "2\n")
+        self.assertEqual(self.names(), ["dist/evil.py", "dist/real.py"])
 
     def test_no_secret_is_shown_even_on_the_cut(self):
         self.put(".gitignore", "")

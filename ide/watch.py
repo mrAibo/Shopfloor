@@ -194,15 +194,17 @@ def _ide(home):
 
 # ── код проекта: для ролей, которые его не пишут ────────────────────────────
 
-def _ignored(project):
-    """Что игнорируется само, папки — с `/` на конце; папку, где лишь всё содержимое игнорируется, git так не
-    называет (`ls-files --directory` назвал бы). Зовётся только до агента. Сбой git — OSError."""
+def _ignored(project, prefix):
+    """Что в проекте игнорируется само, папки — с `/` на конце; папку, где лишь всё содержимое игнорируется, git так
+    не называет (`ls-files --directory` назвал бы). `prefix` — путь проекта в репозитории: `status` считает пути от его
+    корня. Зовётся только до агента. Сбой git — OSError."""
     r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", project, "status", "-z",
                         "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=all",
                         "--no-renames"], capture_output=True, timeout=600)
     if r.returncode:
         raise OSError("git status не отвечает")
-    return [os.fsdecode(p[3:]) for p in r.stdout.split(b"\0") if p.startswith(b"!! ")]
+    start = b"!! " + os.fsencode(prefix)
+    return [os.fsdecode(p[len(start):]) for p in r.stdout.split(b"\0") if p.startswith(start)]
 
 
 def _code(project, skipped, keep=None):
@@ -219,26 +221,33 @@ def _code(project, skipped, keep=None):
 
 def _take_code(project, copies, info):
     """Часть снимка о коде. Игнорируемое сейчас не сверяется; правила игнорирования запоминаются: `.gitignore` роль
-    менять вправе, но спрятать за ним новый код — нет."""
-    skipped, rules, saved = _ignored(project), {}, set()
+    менять вправе, но спрятать за ним новый код — нет. Правила записаны путями от корня репозитория: они есть и выше
+    проекта."""
+    found = _rev(project, "--show-prefix")                  # в корне — пустая строка
+    if not found:
+        raise OSError("git rev-parse не отвечает")
+    prefix, rules, saved = found[0], {}, set()
+    skipped, parts = _ignored(project, prefix), prefix.split("/")[:-1]
     with zipfile.ZipFile(copies / CODE_COPIES, "w") as box:
-        def keep(rel, sha, data):
+        def keep(rel, sha, data, start=prefix):
             rule = rel.rsplit("/", 1)[-1] == ".gitignore" or rel == ".git/info/exclude"
             if rule:
-                rules[rel] = sha
+                rules[start + rel] = sha
             if sha not in saved and (rule or len(data) <= DIFF_MAX and not rights._key_name(rel.rsplit("/", 1)[-1].casefold())):
                 saved.add(sha)
                 box.writestr(sha, data)
         code = _code(project, set(skipped), keep)
-        for rel, path in ((".gitignore", os.path.join(project, ".gitignore")), (".git/info/exclude", info)):
+        above = [("/".join([*parts[:i], ".gitignore"]), os.path.join(project, *[".."] * (len(parts) - i), ".gitignore"))
+                 for i in range(len(parts) + 1)]
+        for rel, path in (*above, (".git/info/exclude", info)):
             mark, data = _mark(path)
             if data is not None:
-                keep(rel, content(mark), data)
-    return {"code": code, "skipped": skipped, "rules": rules}
+                keep(rel, content(mark), data, "")
+    return {"code": code, "skipped": skipped, "rules": rules, "prefix": prefix}
 
 
-def _was_ignored(box, rules, paths):
-    """Какие из `paths` игнорировались бы по правилам из снимка: они выкладываются в пустой репозиторий."""
+def _was_ignored(box, rules, prefix, paths):
+    """Какие из `paths` проекта игнорировались бы по правилам из снимка: они выкладываются в пустой репозиторий."""
     if not paths:
         return set()
     with tempfile.TemporaryDirectory() as folder:
@@ -251,9 +260,10 @@ def _was_ignored(box, rules, paths):
         git("init", "-q", "--template=")
         for rel, sha in rules.items():
             write_file(os.path.join(folder, *rel.split("/")), box.read(sha))
-        out = git("check-ignore", "--no-index", "-z", "--stdin", codes=(0, 1),        # `./`: имя с `:` — не шаблон
-                  data=b"".join(b"./" + os.fsencode(p) + b"\0" for p in paths))
-    return {os.fsdecode(p[2:]) for p in out.split(b"\0") if p}
+        start = b"./" + os.fsencode(prefix)                 # `./`: имя с `:` — не шаблон
+        out = git("check-ignore", "--no-index", "-z", "--stdin", codes=(0, 1),
+                  data=b"".join(start + os.fsencode(p) + b"\0" for p in paths))
+    return {os.fsdecode(p[len(start):]) for p in out.split(b"\0") if p}
 
 
 def _diff(old, new):
@@ -274,7 +284,7 @@ def _code_changes(project, home, before):
         return []
     out = []
     with zipfile.ZipFile(home / "before" / CODE_COPIES) as box:
-        hidden = _was_ignored(box, before["rules"], [k for k in moved if k not in old])
+        hidden = _was_ignored(box, before["rules"], before["prefix"], [k for k in moved if k not in old])
         for rel in moved:
             if rel in hidden:
                 continue

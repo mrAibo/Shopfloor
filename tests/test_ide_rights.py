@@ -450,6 +450,8 @@ class RolePaths(Case):
             "git diff --output=src/x", "python tools/run-tests.py > log.txt", "cd src && echo x > app.py",
             "bash -c 'echo x > src/app.py'", "curl -o src/x http://example.invalid"], roles=PLANNERS)
         self.assertIn("код проекта", self.verdict(*edit(p / "src/app.py"), "planner").reason)
+        self.table("deny", ["git rm :/src/app.py", "git checkout -- ':(top)src/app.py'", "git clean -f :/"],
+                   roles=PLANNERS, cwd=p / "docs")           # такой путь git считает от корня репозитория
 
     def test_its_own_paths_are_allowed_and_protected_ones_stay_denied(self):
         p = self.project
