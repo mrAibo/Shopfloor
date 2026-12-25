@@ -1,0 +1,526 @@
+"""Исполнители IDE (spec §5) на поддельных программах: общий набор по реестру, отдельно Claude и разбор ответа."""
+import json
+import os
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import ide_fakes
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ide"))
+import executors  # noqa: E402
+import permits  # noqa: E402
+from executors import claude  # noqa: E402
+
+RUN = "demo|2026-12-25T10:00:00"
+
+
+class Human:
+    """Человек в консоли: отвечает по очереди, помнит вопросы."""
+
+    def __init__(self, *answers, delay=0):
+        self.answers, self.delay, self.asked = list(answers), delay, []
+
+    def __call__(self, question, options):
+        self.asked.append((question, list(options)))
+        time.sleep(self.delay)
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.top = ide_fakes.isolate(self)
+        self.project = self.top / "project"
+        self.project.mkdir()
+        self.permits = permits.Permits(self.top / "shopfloor" / "ide" / "p", RUN)
+        self.permits.grant("build", runs=20, minutes=60, tokens=10**9, usd=10, hours=2)
+        self.fake = ide_fakes.FakeClaude(self.top / "bin")
+        self.lines = []
+
+    def executor(self, name="claude"):
+        return executors.get(name, find=self.fake.find)
+
+    def task(self, **more):
+        return executors.Task(**dict({"prompt": "Сделай таск 01.", "root": str(self.project), "model": "sonnet",
+                                      "effort": "medium"}, **more))
+
+    def take(self):
+        return self.permits.take("build")
+
+    def run_task(self, task=None, ask=None, launch=None, stop=None, **plan):
+        if plan:
+            self.fake.scenario(**plan)
+        return self.executor().run(task or self.task(), launch or self.take(), ask, self.lines.append,
+                                   stop or threading.Event())
+
+    def adapters(self):
+        for name in executors.REGISTRY:
+            with self.subTest(name):
+                self.fake = ide_fakes.FAKES[name](self.top / "bin")
+                yield name
+
+    def replies(self):
+        return [(r["asked"], r["reply"]["behavior"], r["reply"].get("message", "")) for r in self.fake.calls("asked")]
+
+
+def ask(tool, **data):
+    return {"ask": [tool, data]}
+
+
+def bash(command, **more):
+    return ask("Bash", command=command, **more)
+
+
+class Common(Case):
+    """Договор, который обязан выполнить каждый адаптер реестра."""
+
+    def test_every_adapter_has_a_fake(self):
+        self.assertEqual(set(executors.REGISTRY), set(ide_fakes.FAKES))
+        for adapter in executors.REGISTRY.values():
+            for method in ("probe", "command", "run", "usage", "outcome"):
+                self.assertTrue(callable(getattr(adapter, method)), method)
+
+    def test_an_unknown_executor_is_refused_with_the_known_ones(self):
+        with self.assertRaises(executors.ExecutorError) as caught:
+            executors.get("gemini")
+        self.assertIn("gemini", str(caught.exception))
+        self.assertIn("claude", str(caught.exception))
+
+    def test_probe_names_the_program_version_login_and_choices(self):
+        for name in self.adapters():
+            info = self.executor(name).probe()
+            self.assertEqual((info.problem, info.warnings), (None, ()))
+            self.assertEqual(info.path, self.fake.path)
+            self.assertEqual(info.version, "2.1.330")
+            self.assertTrue(info.auth and info.models and info.efforts)
+            self.assertNotIn("example.invalid", info.auth)           # почта из статуса в консоль не идёт
+
+    def test_without_a_launch_or_with_a_used_one_nothing_starts(self):
+        for name in self.adapters():
+            adapter = self.executor(name)
+            forged = permits.Launch("0" * 32, "build", 5.0, 600)
+            for launch in (None, forged, ("x", "build", 1.0, 600)):
+                with self.assertRaises(permits.PermitError):
+                    adapter.run(self.task(), launch, None, None, threading.Event())
+            self.assertEqual(self.fake.calls(), [])                  # ни одного запуска, даже `--version`
+            launch = self.take()
+            adapter.run(self.task(), launch, None, None, threading.Event())
+            self.fake.scenario()
+            with self.assertRaises(permits.PermitError):
+                adapter.run(self.task(), launch, None, None, threading.Event())
+            self.assertEqual(self.fake.calls(), [])
+            closed = self.take()
+            self.permits.close(closed, None)
+            with self.assertRaises(permits.PermitError):
+                adapter.run(self.task(), closed, None, None, threading.Event())
+            self.assertEqual(self.fake.calls(), [])
+
+    def test_a_run_returns_the_reply_and_the_usage(self):
+        for name in self.adapters():
+            outcome = self.executor(name).run(self.task(), self.take(), None, self.lines.append, threading.Event())
+            self.assertEqual((outcome.ended, outcome.reply.status, outcome.reply.files), ("done", "DONE", ("a.py",)))
+            self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (7, 0.5))
+            self.assertGreater(outcome.usage.seconds, 0)
+            self.assertEqual(outcome.session, "fake-session-1")
+            self.assertEqual(self.fake.calls("prompt")[0]["prompt"], "Сделай таск 01.")
+
+
+class Command(Case):
+    def test_the_command_has_model_effort_manual_mode_and_80_percent_of_what_is_left(self):
+        self.run_task()
+        args = self.fake.sessions()[0]["args"]
+
+        def value(flag):
+            return args[args.index(flag) + 1]
+        self.assertEqual((value("--model"), value("--effort")), ("sonnet", "medium"))
+        self.assertEqual((value("--permission-mode"), value("--setting-sources")), ("manual", "project"))
+        self.assertEqual((value("--max-budget-usd"), value("--permission-prompt-tool")), ("8.00", "stdio"))
+        self.assertIn("--strict-mcp-config", args)
+        self.assertNotIn("acceptEdits", " ".join(args))
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        self.assertNotIn("--resume", args)
+
+    def test_the_next_budget_is_80_percent_of_what_the_last_run_left(self):
+        launch = self.take()
+        outcome = self.run_task(launch=launch, steps=[{"result": {"total_cost_usd": 3.0}}])
+        self.permits.close(launch, outcome.usage)
+        self.fake.scenario()
+        self.run_task()
+        args = self.fake.sessions()[0]["args"]
+        self.assertEqual(args[args.index("--max-budget-usd") + 1], "5.60")      # (10 - 3) * 0.8
+
+    def test_command_without_a_launch_is_the_same_line(self):
+        line = self.executor().command(self.task())
+        self.assertEqual(line[:2], [self.fake.path, "-p"])
+        self.assertNotIn("acceptEdits", line)
+
+    def test_a_session_is_continued_and_a_strange_id_is_refused(self):
+        self.run_task(self.task(session="abc-123"))
+        args = self.fake.sessions()[0]["args"]
+        self.assertEqual(args[args.index("--resume") + 1], "abc-123")
+        self.refused(self.task(session="x & calc"), "сесси")
+
+    def refused(self, task, word):
+        """Отказ до старта: программа сессии не запускалась, запуск не начат."""
+        self.fake.scenario()
+        launch = self.take()
+        with self.assertRaises(executors.ExecutorError) as caught:
+            self.run_task(task, launch=launch)
+        self.assertIn(word, str(caught.exception))
+        self.assertEqual(self.fake.sessions(), [])
+        self.assertFalse(launch.used)
+        self.permits.close(launch, None)                     # как делает цикл: иначе предел остаётся удержан
+
+    def test_opus_only_with_approval_and_fable_never(self):
+        for model in ("opus", "claude-opus-4-1", "fable", "opusplan", "gpt-6-astra", ""):
+            self.refused(self.task(model=model), "модел")
+        self.refused(self.task(model="fable", opus=True), "модел")
+        self.refused(self.task(effort="ultra"), "усили")
+        self.assertEqual(self.run_task(self.task(model="opus", opus=True)).ended, "done")
+
+    def test_a_premium_model_reported_by_the_program_stops_the_run(self):
+        outcome = self.run_task(init_model="claude-opus-4-1", steps=[{"deaf": True}])
+        self.assertEqual(outcome.ended, "crash")
+        self.assertIn("claude-opus-4-1", outcome.text)
+
+    def test_a_plan_launch_does_not_run_a_task_and_a_build_launch_does_not_plan(self):
+        self.permits.grant("plan", runs=1, minutes=5, tokens=100, usd=1, hours=1)
+        for task, kind in ((self.task(), "plan"), (self.task(role="planner"), "build")):
+            with self.assertRaises(permits.PermitError):
+                self.run_task(task, launch=self.permits.take(kind))
+        self.assertEqual(self.fake.calls(), [])
+
+    def test_stop_before_the_start_runs_nothing(self):
+        stop = threading.Event()
+        stop.set()
+        launch = self.take()
+        self.assertEqual(self.run_task(launch=launch, stop=stop).ended, "stopped")
+        self.assertEqual(self.fake.calls(), [])
+
+    def test_project_settings_that_break_the_guard_or_move_the_bill_refuse(self):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        for content, word in (({"disableAllHooks": True}, "disableAllHooks"),
+                              ({"env": {"ANTHROPIC_BASE_URL": "http://router.invalid"}}, "ANTHROPIC_BASE_URL"),
+                              ({"env": {"anthropic_api_key": "x"}}, "anthropic_api_key"),
+                              ({"env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-opus-4"}}, "ANTHROPIC_DEFAULT"),
+                              ({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}, "CLAUDE_CODE_USE_BEDROCK"),
+                              ({"env": {"HTTPS_PROXY": "http://proxy.invalid"}}, "HTTPS_PROXY"),
+                              ({"apiKeyHelper": "echo x"}, "apiKeyHelper"),
+                              ({"fallbackModel": "opus"}, "fallbackModel"),
+                              ({"modelOverrides": {"a": "b"}}, "modelOverrides")):
+            settings.write_text(json.dumps(content), encoding="utf-8")
+            self.refused(self.task(), word)
+        settings.write_text("{", encoding="utf-8")
+        self.refused(self.task(), "settings.json")
+        settings.write_text(json.dumps({"env": {"APP_MODE": "test"}, "permissions": {"allow": ["Bash(ls)"]}}),
+                            encoding="utf-8")
+        self.assertEqual(self.run_task().ended, "done")
+
+    def test_a_claude_inside_the_project_is_never_run(self):
+        inner = self.project / "node_modules" / ".bin"
+        inner.mkdir(parents=True)
+        planted = ide_fakes.FakeClaude(inner)
+        self.fake = planted
+        info = self.executor().probe(str(self.project))
+        self.assertIn("внутри проекта", info.problem)
+        with self.assertRaises(executors.ExecutorError):
+            self.run_task()
+        self.assertEqual(planted.calls(), [])
+
+
+class Login(Case):
+    def keys(self):
+        return self.fake.sessions()[0]["env"]
+
+    def test_the_program_gets_no_foreign_keys_no_router_and_no_shopfloor_home(self):
+        os.environ.update({"ANTHROPIC_BASE_URL": "http://router.invalid", "ANTHROPIC_API_KEY": "fake-0001",
+                           "ANTHROPIC_AUTH_TOKEN": "fake-0002", "OPENAI_API_KEY": "fake-0003",
+                           "DEEPSEEK_API_KEY": "fake-0004", "GITHUB_TOKEN": "fake-0005", "MY_SECRET": "fake-0006",
+                           "CLAUDECODE": "1", "CLAUDE_CODE_USE_VERTEX": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "opus"})
+        (self.project / "interfaces.md").write_text("Переменные проверки: `GITHUB_TOKEN`\n", encoding="utf-8")
+        self.run_task()
+        session, = self.fake.sessions()
+        self.assertEqual(session["env"], ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
+        self.assertEqual(session["mds"], "1")
+        self.assertIn("вход Claude Code", " ".join(self.lines))
+
+    def test_the_subscription_token_is_the_subscription(self):
+        os.environ.update({"CLAUDE_CODE_OAUTH_TOKEN": "fake-0007", "ANTHROPIC_API_KEY": "fake-0001"})
+        self.run_task()
+        self.assertEqual(self.keys(), ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_OAUTH_TOKEN"])
+
+    def test_the_api_key_goes_only_when_there_is_no_subscription(self):
+        os.environ["ANTHROPIC_API_KEY"] = "fake-0001"
+        self.run_task(auth={"loggedIn": False})
+        self.assertEqual(self.keys(), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
+        self.assertIn("ANTHROPIC_API_KEY", " ".join(self.lines))
+        self.assertNotIn("fake-0001", " ".join(self.lines))
+        for call in self.fake.calls("args"):                       # вход узнаётся без ключа
+            if call["args"] == ["auth", "status"]:
+                self.assertNotIn("ANTHROPIC_API_KEY", call["env"])
+
+    def test_no_login_no_program_and_an_unreadable_status_name_the_command(self):
+        os.environ["ANTHROPIC_API_KEY"] = "fake-0001"
+        for plan in (dict(auth="not json"), dict(auth={"status": "new format"})):
+            self.fake.scenario(**plan)
+            self.assertIn("claude auth login", self.executor().probe().problem, plan)    # и ключ наугад не берётся
+        del os.environ["ANTHROPIC_API_KEY"]
+        self.fake.scenario(auth={"loggedIn": False})
+        problem = self.executor().probe().problem
+        self.assertIn("claude auth login", problem)
+        self.assertNotIn("ключ", problem.casefold())
+        launch = self.take()
+        with self.assertRaises(executors.ExecutorError) as caught:
+            self.run_task(launch=launch)
+        self.assertIn("claude auth login", str(caught.exception))
+        self.assertEqual(self.fake.sessions(), [])
+        missing = executors.get("claude", find=lambda name: None).probe()
+        self.assertIn("claude auth login", missing.problem)
+        self.assertIsNone(missing.path)
+
+    def test_an_unfamiliar_version_warns_and_a_too_old_one_refuses(self):
+        for version in ("3.0.1 (Claude Code)", "2.2.0 (Claude Code)", "что-то новое"):
+            self.fake.scenario(version=version)
+            info = self.executor().probe()
+            self.assertIsNone(info.problem, version)
+            self.assertIn("не проверялась", " ".join(info.warnings), version)
+        self.lines.clear()
+        self.assertEqual(self.run_task().ended, "done")
+        self.assertIn("не проверялась", " ".join(self.lines))
+        self.fake.scenario(version="2.1.200 (Claude Code)")        # хук в exec-форме там не работает
+        self.assertIn("claude update", self.executor().probe().problem)
+
+
+class Permission(Case):
+    def test_an_ask_reaches_the_human_with_the_exact_command(self):
+        human = Human("да", "нет")
+        self.run_task(ask=human, steps=[bash("git commit -m one"), bash("git push origin main"), {"result": {}}])
+        self.assertEqual([r[1] for r in self.replies()], ["allow", "deny"])
+        self.assertEqual(self.fake.calls("asked")[0]["reply"]["updatedInput"], {"command": "git commit -m one"})
+        self.assertEqual([options for _, options in human.asked], [["да", "да, до конца сборки", "нет"]] * 2)
+        self.assertIn("git commit -m one", human.asked[0][0])
+        self.assertIn("git push origin main", human.asked[1][0])
+
+    def test_allowed_and_forbidden_are_decided_without_a_question(self):
+        human = Human()
+        self.run_task(ask=human, steps=[bash("git status"), bash("cat .env"), ask("Agent", prompt="x"),
+                                        ask("Write", file_path=str(self.project / ".claude" / "settings.json")),
+                                        {"result": {}}])
+        self.assertEqual(human.asked, [])
+        self.assertEqual([r[1] for r in self.replies()], ["allow", "deny", "deny", "deny"])
+        self.assertIn("ключ", self.replies()[1][2])
+
+    def test_always_covers_exactly_that_command_for_the_whole_build(self):
+        approved = set()
+        human = Human("да, до конца сборки", "нет", "нет")
+        task = self.task(approved=approved)
+        self.run_task(task, ask=human, steps=[bash("git push", description="раз"), bash("git push", description="два"),
+                                              bash("git push --force"), {"result": {}}])
+        self.assertEqual([r[1] for r in self.replies()], ["allow", "allow", "deny"])
+        self.run_task(task, ask=human, steps=[bash("git push"), ask("PowerShell", command="git push"), {"result": {}}])
+        self.assertEqual([r[1] for r in self.replies()], ["allow", "deny"])
+        self.assertEqual(len(human.asked), 3)
+
+    def test_nobody_to_ask_is_a_refusal(self):
+        steps = [bash("git push"), {"result": {}}]
+        for human in (None, Human(EOFError()), Human(""), Human(None), Human("yes please")):
+            self.run_task(ask=human, steps=steps)
+            self.assertEqual([r[1] for r in self.replies()], ["deny"], human)
+
+    def test_a_question_of_a_reviewer_reaches_the_human_and_an_executor_has_nobody_to_ask(self):
+        question = ask("AskUserQuestion", questions=[{"question": "Где хранить?",
+                                                      "options": [{"label": "JSON"}, {"label": "SQLite"}]}])
+        human = Human("SQLite")
+        self.run_task(self.task(role="review"), ask=human, steps=[question, {"result": {}}])
+        self.assertEqual(human.asked, [("Где хранить?", ["JSON", "SQLite"])])
+        self.assertEqual(self.fake.calls("asked")[0]["reply"]["updatedInput"]["answers"], {"Где хранить?": "SQLite"})
+        self.run_task(self.task(role="review"), ask=None, steps=[question, {"result": {}}])
+        self.assertEqual([r[1] for r in self.replies()], ["deny"])
+        silent = Human()
+        self.run_task(ask=silent, steps=[question, {"result": {}}])
+        self.assertEqual((silent.asked, self.replies()[0][1]), ([], "deny"))
+        self.assertIn("NEEDS_CONTEXT", self.replies()[0][2])
+
+    def test_the_hook_of_the_session_holds_the_same_rules(self):
+        self.run_task(steps=[{"hook": ["Bash", {"command": "cat .env"}]}, {"hook": ["Bash", {"command": "git push"}]},
+                             {"hook": ["Read", {"file_path": str(self.project / "a.py")}]}, {"result": {}}])
+        self.assertEqual([(r["verdict"], r["code"]) for r in self.fake.calls("hook")],
+                         [("deny", 0), ("ask", 0), (None, 0)])
+        session, = self.fake.calls("settings")
+        self.assertIn("Agent", session["settings"]["permissions"]["deny"])
+        self.assertEqual((session["scene"]["role"], session["scene"]["root"]), ("executor", str(self.project)))
+        self.assertFalse(Path(session["folder"]).is_relative_to(self.project))
+        self.assertFalse(Path(session["folder"]).exists())
+
+
+class Results(Case):
+    def test_usage_is_summed_over_the_models_of_the_session(self):
+        models = {"claude-sonnet-x": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 300,
+                                      "cacheCreationInputTokens": 4000, "costUSD": 0.2},
+                  "claude-haiku-x": {"inputTokens": 1, "outputTokens": 2, "costUSD": 0.01}}
+        outcome = self.run_task(steps=[{"result": {"modelUsage": models, "total_cost_usd": 0.21}}])
+        self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (4333, 0.21))
+
+    def test_no_usage_is_no_data_not_zero(self):
+        outcome = self.run_task(steps=[{"result": {"usage": None, "total_cost_usd": None}}])
+        self.assertEqual((outcome.ended, outcome.usage.tokens, outcome.usage.usd), ("done", None, None))
+
+    def test_the_money_limit_is_its_own_end_and_errors_are_crashes(self):
+        for step, ended in (({"result": {"subtype": "error_max_budget_usd", "is_error": True, "result": None}}, "limit"),
+                            ({"result": {"subtype": "error_during_execution", "result": None}}, "crash"),
+                            ({"result": {"is_error": True, "result": "API Error: overloaded"}}, "crash")):
+            outcome = self.run_task(steps=[step])
+            self.assertEqual((outcome.ended, outcome.reply, outcome.usage.usd), (ended, None, 0.5), outcome.text)
+            self.assertTrue(outcome.text)
+
+    def test_a_program_that_dies_is_a_crash_with_its_words_and_no_secret(self):
+        outcome = self.run_task(steps=[{"exit": 3}])
+        self.assertEqual((outcome.ended, outcome.usage.tokens), ("crash", None))
+        self.assertIn("код 3", outcome.text)
+        self.assertIn("fake failure", outcome.text)
+        self.assertNotIn("sk-abcdefgh", outcome.text)
+
+    def test_a_program_that_vanished_after_the_probe_is_a_crash_not_a_traceback(self):
+        launch = self.take()
+        with mock.patch.object(claude.claude_stream, "Session", side_effect=OSError("нет файла")):
+            outcome = self.run_task(launch=launch)
+        self.assertEqual(outcome.ended, "crash")
+        self.assertIn("нет файла", outcome.text)
+        self.assertTrue(launch.used)
+
+    def test_the_feed_shows_the_work_without_secrets_and_control_characters(self):
+        tool = {"id": "m1", "content": [{"type": "tool_use", "id": "t", "name": "Bash",
+                                         "input": {"command": "python -m unittest\r\x1b[2Kls"}}]}
+        self.run_task(steps=[{"say": "Ключ sk-abcdefgh12345678 найден\nвторая строка"}, {"assistant": tool},
+                             {"result": {}}])
+        feed = "\n".join(self.lines)
+        self.assertIn("агент: Ключ [REDACTED:API_KEY] найден", feed)
+        self.assertIn("Bash: python -m unittest", feed)
+        for bad in ("sk-abcdefgh", "\x1b", "\r"):
+            self.assertNotIn(bad, feed)
+
+
+class Timing(Case):
+    """Остановки и пределы времени. Пределы короткие, поэтому класс идёт без соседей по загрузке."""
+
+    serial = True
+
+    def test_time_and_stop_leave_no_process(self):
+        for name in self.adapters():
+            for how in ("timeout", "stopped"):
+                self.fake.scenario(steps=[{"child": True}, {"deaf": True}])
+                stop = threading.Event()
+                if how == "stopped":
+                    threading.Timer(3, stop.set).start()
+                began = time.monotonic()
+                with mock.patch.object(claude, "TIME_LIMIT", 3 if how == "timeout" else 60), \
+                        mock.patch.object(claude, "GRACE", 0.3), mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+                    outcome = self.executor(name).run(self.task(), self.take(), None, None, stop)
+                self.assertEqual(outcome.ended, how, outcome.text)
+                self.assertLess(time.monotonic() - began, 30)
+                child, = self.fake.calls("child")
+                self.assertTrue(ide_fakes.dies(child["child"]), "потомок жив после %s" % how)
+                self.assertEqual(os.listdir(self.top / "tmp"), [])   # файлы сессии убраны
+
+    def test_waiting_for_the_human_is_not_counted_in_the_limit(self):
+        with mock.patch.object(claude, "TIME_LIMIT", 3):
+            outcome = self.run_task(ask=Human("да", delay=4), steps=[bash("git push"), {"sleep": 0.3}, {"result": {}}])
+        self.assertEqual(outcome.ended, "done", outcome.text)
+        self.assertLess(outcome.usage.seconds, 3)
+
+    def test_a_stopped_turn_is_interrupted_first_and_its_cost_is_kept(self):
+        with mock.patch.object(claude, "TIME_LIMIT", 3):
+            outcome = self.run_task(steps=[{"interrupt": {"total_cost_usd": 0.7}}])
+        self.assertEqual((outcome.ended, outcome.usage.usd), ("timeout", 0.7))
+        self.assertEqual(len(self.fake.calls("interrupted")), 1)
+
+    def test_a_killed_turn_keeps_the_tokens_already_reported(self):
+        message = {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 5}, "content": []}
+        other = {"id": "m2", "usage": {"input_tokens": 7}, "content": []}
+        with mock.patch.object(claude, "TIME_LIMIT", 3), mock.patch.object(claude, "GRACE", 0.3), \
+                mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+            outcome = self.run_task(steps=[{"assistant": message}, {"assistant": message}, {"assistant": other},
+                                           {"deaf": True}])
+        self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (112, None))
+
+    def test_a_request_after_the_stop_is_refused_without_a_question(self):
+        human = Human()
+        with mock.patch.object(claude, "TIME_LIMIT", 3):
+            self.fake.scenario(steps=[{"sleep": 4}, bash("git push"), {"interrupt": {}}])
+            self.run_task(ask=human)
+        self.assertEqual(human.asked, [])
+
+    def test_the_time_left_of_the_permit_limits_the_run(self):
+        self.permits.grant("build", runs=2, minutes=0.05, tokens=100, usd=1, hours=1)    # 3 секунды
+        with mock.patch.object(claude, "GRACE", 0.3), mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+            outcome = self.run_task(steps=[{"deaf": True}])
+        self.assertEqual(outcome.ended, "timeout")
+
+    def test_ctrl_c_inside_the_run_stops_it(self):
+        with mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+            outcome = self.run_task(ask=Human(KeyboardInterrupt()), steps=[{"child": True}, bash("git push")])
+        self.assertEqual(outcome.ended, "stopped")
+        self.assertTrue(ide_fakes.dies(self.fake.calls("child")[0]["child"]))
+
+
+class Replies(unittest.TestCase):
+    FULL = """STATUS: DONE_WITH_CONCERNS
+FILES: src/a.py, tests/test_a.py
+TESTS: `python -m unittest` → 12 passed, было 10
+REDPROOF: test_a → AssertionError
+INTERFACES:
+```python
+def add(a, b) -> int
+
+def sub(a, b) -> int
+```
+REQUIREMENTS: R01 done | R02 placeholder — нет цены
+COMMIT: —
+CONCERNS:
+- одна
+- две
+BLOCKERS: —"""
+
+    def test_the_contract_is_parsed(self):
+        reply = executors.parse_reply(self.FULL)
+        self.assertEqual(reply.status, "DONE_WITH_CONCERNS")
+        self.assertEqual(reply.files, ("src/a.py", "tests/test_a.py"))
+        self.assertEqual(reply.tests, "`python -m unittest` → 12 passed, было 10")
+        self.assertEqual(reply.interfaces, "def add(a, b) -> int\n\ndef sub(a, b) -> int")
+        self.assertEqual(reply.requirements, "R01 done | R02 placeholder — нет цены")
+        self.assertEqual((reply.concerns, reply.blockers), ("- одна\n- две", ""))
+
+    def test_text_around_does_not_matter(self):
+        wrapped = ("Готово. Формат был `STATUS: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`.\n"
+                   "STATUS: DONE | BLOCKED\n\n```\n" + self.FULL.replace("```python\n", "").replace("\n```\n", "\n")
+                   + "\n```\n\nЕсли что — пиши.\nCONCERNS это слово в прозе.")
+        reply = executors.parse_reply(wrapped)
+        self.assertEqual((reply.status, reply.blockers), ("DONE_WITH_CONCERNS", ""))
+        self.assertEqual(reply.concerns, "- одна\n- две")
+        for text in ("**STATUS:** BLOCKED\n**BLOCKERS:** нет доступа\n\nС уважением.",
+                     "**STATUS**: BLOCKED\nBLOCKERS:\n\nнет доступа\n\nС уважением."):
+            reply = executors.parse_reply(text)
+            self.assertEqual((reply.status, reply.blockers), ("BLOCKED", "нет доступа"), text)
+
+    def test_underscores_of_a_name_are_not_markdown(self):
+        self.assertEqual(executors.parse_reply("STATUS: DONE\nFILES:__init__.py").files, ("__init__.py",))
+
+    def test_the_last_block_wins(self):
+        self.assertEqual(executors.parse_reply("STATUS: BLOCKED\n...\nSTATUS: DONE\nFILES: —").status, "DONE")
+
+    def test_without_status_there_is_no_reply(self):
+        for text in ("", None, "Всё сделал, DONE.", "STATUS: готово", "STATUS: DONE_ALMOST",
+                     "STATUS: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT"):
+            self.assertIsNone(executors.parse_reply(text), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

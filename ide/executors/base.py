@@ -1,0 +1,102 @@
+"""Договор исполнителя (spec §5): задание, итог, разбор ответа по `prompts/executor.md`."""
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from permits import Usage  # noqa: E402
+
+# ответы на вопрос о разрешении (spec §4.10): консоль возвращает один из них
+YES, ALWAYS, NO = "да", "да, до конца сборки", "нет"
+
+
+class ExecutorError(Exception):
+    """Запуск не начинался; текст — причина словами."""
+
+
+class Task(NamedTuple):
+    prompt: str
+    root: str                  # папка проекта
+    model: str
+    effort: str
+    role: str = "executor"     # роль из rights.ROLES
+    checks: tuple = ()         # согласованные команды проверки
+    session: str = None        # продолжить эту сессию
+    approved: set = None       # «да, до конца сборки»: один набор на все запуски сборки
+    waiting: bool = False
+    words: tuple = ()
+    opus: bool = False         # пользователь подтвердил Opus для этого таска
+
+
+class Reply(NamedTuple):
+    status: str                # DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
+    files: tuple = ()
+    tests: str = ""
+    interfaces: str = ""
+    requirements: str = ""
+    concerns: str = ""
+    blockers: str = ""
+
+
+class Outcome(NamedTuple):
+    ended: str                 # done | timeout | stopped | limit | crash
+    session: str
+    usage: Usage
+    reply: Reply               # None — ответ не по договору
+    text: str                  # последний ответ модели или причина сбоя
+
+
+class Probe(NamedTuple):
+    path: str
+    version: str
+    auth: str                  # откуда вход, словами
+    models: tuple
+    efforts: tuple
+    warnings: tuple
+    problem: str               # None — можно запускать; иначе причина и команда
+
+
+class Executor:
+    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop)`, `usage(event)`,
+    `outcome(events)`. `find(имя)` — поиск программы."""
+
+    name = ""
+
+    def __init__(self, find=None):
+        self.find = find or shutil.which
+
+
+STATUS = re.compile(r"^[ \t>*_`#-]*STATUS[*_`]*[ \t]*:[ \t*_`]*(DONE_WITH_CONCERNS|DONE|BLOCKED|NEEDS_CONTEXT)\b"
+                    r"(?![ \t*_`]*\|)")           # строка с `|` — это сам образец из договора, а не ответ
+FIELD = re.compile(r"^[ \t>*_`#-]*(FILES|TESTS|REDPROOF|INTERFACES|REQUIREMENTS|COMMIT|CONCERNS|BLOCKERS)"
+                   r"[*_`]*[ \t]*:(?:\*\*)?[ \t]*(.*)$")
+
+
+def parse_reply(text):
+    """→ Reply или None, если строки `STATUS:` нет. Берётся последний блок: выше может быть что угодно."""
+    lines = str(text or "").splitlines()
+    starts = [i for i, line in enumerate(lines) if STATUS.match(line)]
+    if not starts:
+        return None
+    fields, name = {}, None
+    for line in lines[starts[-1] + 1:]:
+        found = FIELD.match(line)
+        if found:
+            name = found[1].lower()
+            fields[name] = [found[2]]
+        elif line.strip().startswith("```"):                  # конец блока; внутри INTERFACES — пример кода
+            name = name if name == "interfaces" else None
+        elif not line.strip() and name != "interfaces" and any(fields.get(name, ())):
+            name = None                                       # пустая строка после значения: дальше уже не поле
+        elif name:
+            fields[name].append(line)
+
+    def value(key):
+        joined = "\n".join(x.rstrip() for x in fields.get(key, ())).strip()
+        return "" if joined.casefold() in ("—", "-", "нет", "none", "n/a") else joined
+    files = (x.strip().lstrip("-*• ").strip().strip("`") for x in re.split(r"[\n,]|[ \t]·[ \t]", value("files")))
+    return Reply(STATUS.match(lines[starts[-1]])[1], tuple(x for x in files if x not in ("", "—", "-")), value("tests"),
+                 value("interfaces"), value("requirements"), value("concerns"), value("blockers"))

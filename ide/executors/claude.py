@@ -1,0 +1,353 @@
+"""Claude Code как исполнитель (spec §5): `claude -p` по взятому из разрешения запуску, права — `rights.decide`."""
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+IDE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(IDE))
+sys.path.insert(0, str(IDE.parent / "skills" / "shopfloor" / "tools"))
+
+import claude_stream  # noqa: E402
+import land_guard  # noqa: E402
+import permits  # noqa: E402
+import rights  # noqa: E402
+from executors.base import (ALWAYS, NO, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
+                            parse_reply)
+from model_router import is_allowed_subagent_model, is_premium_model  # noqa: E402
+from run_core import redact_secrets  # noqa: E402
+
+VERIFIED = (2, 1, 330)               # обмен проверен живьём на этой версии (пункты г, д, ж пробы)
+MODELS = ("haiku", "sonnet")         # Opus — только по подтверждению пользователя (Task.opus)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+TIME_LIMIT = 30 * 60                 # сек. работы модели на запуск, без ожидания человека
+GRACE = 5                            # сек. после interrupt: успеть получить итог с расходом
+CLOSE_WAIT = 10
+POLL = 0.1
+SUBSCRIPTION = ("CLAUDE_CODE_OAUTH_TOKEN",)          # вход по подписке долгоживущим токеном
+BY_KEY = "ключ ANTHROPIC_API_KEY из окружения (входа по подписке нет)"
+LOGIN = "выполни `claude auth login`"
+# настройки проекта, которые переносят счёт или трафик мимо проверенного входа
+BILLING_SETTINGS = ("apiKeyHelper", "fallbackModel", "modelOverrides")
+BILLING_ENV = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_OAUTH")
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+MODEL_FIELDS = ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")
+
+
+def visible(text):
+    """Управляющие знаки — видимыми: команда на экране не может спрятать часть себя."""
+    return "".join(c if c.isprintable() or c == "\n" else repr(c)[1:-1] for c in str(text))
+
+
+def brief(text):
+    """Одна короткая строка ленты без значений секретов."""
+    return visible(" ".join(redact_secrets(str(text))[0].split()))[:200]
+
+
+def _detail(data):
+    for key in ("command", "file_path", "notebook_path"):
+        if isinstance(data.get(key), str):
+            return data[key]
+    return json.dumps(data, ensure_ascii=False)[:1000]
+
+
+def _planted(path, root):
+    """Программа из текущей папки или из проекта — чужой файл (Windows ищет и в текущей папке)."""
+    if os.path.dirname(os.path.normcase(path)) == os.path.normcase(os.getcwd()):
+        return True
+    if not root:
+        return False
+    top = os.path.join(os.path.normcase(os.path.realpath(root)), "")
+    return any(os.path.normcase(p).startswith(top) for p in (path, os.path.realpath(path)))
+
+
+def _check_project(root):
+    """Настройки проекта грузятся в сессию: они не должны выключать хук и менять, чем и через что платить."""
+    try:
+        if rights.project_rules(root).hooks_off:
+            raise ExecutorError("в .claude/settings.json проекта стоит disableAllHooks: хук прав не сработает — убери")
+        path = Path(root) / ".claude" / "settings.json"
+        data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+    except ValueError as exc:
+        raise ExecutorError(str(exc)) from exc
+    env = data.get("env") if isinstance(data.get("env"), dict) else {}
+    found = [k for k in BILLING_SETTINGS if data.get(k)] + [
+        "env." + k for k in env
+        if k.upper().startswith(BILLING_ENV) or k.upper().endswith(land_guard.KEY_SUFFIXES + ("_PROXY",))]
+    if found:
+        raise ExecutorError("настройки проекта (.claude/settings.json) меняют, чем и через что платить: %s — убери"
+                            % ", ".join(found))
+
+
+def _answer(ask, question, options):
+    if ask is None:
+        return None
+    try:
+        return ask(question, options)
+    except Exception:                                        # нет консоли (EOFError, OSError) — не «да»
+        return None
+
+
+def _questions(data, ask):
+    answers = {}
+    for question in data.get("questions") or []:
+        text = question.get("question", "")
+        answer = _answer(ask, visible(text), [visible(o.get("label", "")) for o in question.get("options") or []])
+        if not answer:
+            return "deny", "спросить некого: обойдись без ответа"
+        answers[text] = answer
+    return "allow", {"questions": data.get("questions"), "answers": answers}
+
+
+def _decide(scene, tool, data, ask, feed, approved):
+    """Запрос разрешения: «нельзя» — без вопроса, «спросить» — человеку, «да, до конца сборки» — в `approved`."""
+    decision = rights.decide(scene, tool, data)
+    if decision.verdict == "deny":
+        feed(brief("отклонено: %s — %s" % (tool, decision.reason)))
+        return "deny", decision.reason
+    if tool == "AskUserQuestion":
+        return _questions(data, ask)
+    if decision.verdict == "allow":
+        return "allow", data
+    key = (tool, json.dumps({k: v for k, v in data.items() if k not in ("description", "timeout")}, sort_keys=True))
+    if key not in approved:
+        question = "Агент просит %s: %s\n%s" % (tool, visible(_detail(data)), decision.reason)
+        answer = _answer(ask, question, [YES, ALWAYS, NO])
+        if answer == ALWAYS:
+            approved.add(key)
+        elif answer != YES:
+            return "deny", "человек не разрешил это действие" if ask else "спросить некого: обойдись без этого действия"
+    return "allow", data
+
+
+def _settings(task, folder):
+    """Обстановка для хука и настройки сессии — вне проекта, на время запуска."""
+    root = os.path.realpath(task.root)
+    scene = rights.Scene(root, root, task.role, tuple(task.checks), task.waiting, tuple(task.words), task.opus)
+    (folder / "scene.json").write_text(json.dumps(scene._asdict()), encoding="utf-8")
+    settings = rights.session_settings(task.role, sys.executable)
+    settings["hooks"]["PreToolUse"][0]["hooks"][0].update(       # без оболочки: пробелы в путях и Windows
+        args=["-I", str(IDE / "hook.py"), str(folder / "scene.json")], onFailure="block")
+    (folder / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    return scene, folder / "settings.json"
+
+
+def _tokens(rows, fields):
+    found = [row[k] for row in rows if isinstance(row, dict) for k in fields if type(row.get(k)) is int]
+    return sum(found) if found else None
+
+
+def _keep(event, events, feed):
+    """Что нужно для итога — в `events`, что сделал агент — в ленту."""
+    kind = event.get("type")
+    if kind in ("assistant", "result") or (kind == "system" and event.get("subtype") == "init"):
+        events.append(event)
+    if kind != "assistant":
+        return
+    for block in (event.get("message") or {}).get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and str(block.get("text") or "").strip():
+            feed("агент: " + brief(str(block["text"]).strip().splitlines()[0]))
+        elif block.get("type") == "tool_use":
+            feed(brief("%s: %s" % (block.get("name"), _detail(block.get("input") or {}))))
+
+
+class Claude(Executor):
+    name = "claude"
+
+    def probe(self, root=None):
+        """Путь, версия, откуда вход. Модель не вызывается: только `--version` и `auth status`."""
+        info = Probe(None, None, None, MODELS, EFFORTS, (), None)
+        found = self.find("claude")
+        if not found:
+            return info._replace(problem="программы claude нет: поставь Claude Code "
+                                         "(`npm install -g @anthropic-ai/claude-code`) и " + LOGIN)
+        path = os.path.abspath(found)
+        info = info._replace(path=path)
+        if _planted(path, root):
+            return info._replace(problem="claude найден внутри проекта или текущей папки (%s): чужой файл не "
+                                         "запускаю — убери его из PATH" % path)
+        env = claude_stream.child_env(SUBSCRIPTION)
+        try:
+            version_text, status_text = (claude_stream.run_cli([path, *args], Path.home(), env, timeout=60)[1]
+                                         for args in (("--version",), ("auth", "status")))
+        except (OSError, claude_stream.StreamError) as exc:
+            return info._replace(problem="claude не запускается (%s): переустанови Claude Code" % type(exc).__name__)
+        import ap                                            # разбор и минимум версии — те же, что у навыка
+        version, warnings = ap.parse_claude_version(version_text), []
+        if version:
+            info = info._replace(version=".".join(map(str, version)))
+            level, lines = ap.claude_version_report(version)
+            if level == "refuse":                            # там хук в exec-форме молча не сработал бы
+                return info._replace(problem="; ".join(lines) + ": `claude update`")
+            warnings += lines if level == "warn" else []
+        if not version or version[:2] != VERIFIED[:2]:
+            warnings.append("версия Claude Code %s не проверялась с IDE (проверена %s)"
+                            % (info.version or "не определена", ".".join(map(str, VERIFIED))))
+        info = info._replace(warnings=tuple(warnings))
+        try:
+            status = json.loads(status_text)
+            logged = status.get("loggedIn")
+        except (ValueError, AttributeError):
+            logged = None
+        if logged is True:
+            return info._replace(auth="вход Claude Code (%s)" % brief(status.get("authMethod") or "подписка"))
+        if logged is False and os.environ.get("ANTHROPIC_API_KEY"):
+            return info._replace(auth=BY_KEY)
+        if logged is False:
+            return info._replace(problem="нет входа в Claude Code: " + LOGIN)
+        return info._replace(problem="не понять, есть ли вход (`claude auth status`): " + LOGIN)
+
+    def command(self, task, launch=None, settings=None, path=None):
+        """Строка запуска; недопустимые модель, усилие и номер сессии — ExecutorError."""
+        if not is_allowed_subagent_model(task.model, premium_ok=task.opus):
+            raise ExecutorError("модель «%s» так не запускается: haiku и sonnet; Opus — только по подтверждению "
+                                "пользователя, Fable — никогда" % task.model)
+        if task.effort not in EFFORTS:
+            raise ExecutorError("неизвестное усилие «%s»; есть: %s" % (task.effort, ", ".join(EFFORTS)))
+        if task.session and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task.session):
+            raise ExecutorError("странный номер сессии — начни заново")
+        return claude_stream.command(path or self.find("claude") or "claude", task.model,
+                                     launch and "%.2f" % launch.usd, effort=task.effort, settings=settings,
+                                     resume=task.session)
+
+    def run(self, task, launch, ask=None, feed=None, stop=None):
+        """Один запуск → Outcome. `ask(вопрос, варианты)` — человек, None — спросить некого; `feed(строка)` — ход
+        работы; `stop` — threading.Event. PermitError и ExecutorError — отказ до старта, модель не запускалась."""
+        feed = feed or (lambda line: None)
+        stop = stop or threading.Event()
+        if not isinstance(launch, permits.Launch) or launch.used:
+            raise permits.PermitError("запуск не взят из разрешения или уже использован")
+        if launch.kind != ("plan" if task.role == "planner" else "build"):
+            raise permits.PermitError("разрешение другого вида такой запуск не даёт")
+        if stop.is_set():
+            return Outcome("stopped", task.session, Usage(), None, "")
+        if task.role not in rights.ROLES:
+            raise ExecutorError("неизвестная роль «%s»" % task.role)
+        info = self.probe(task.root)
+        if info.problem:
+            raise ExecutorError(info.problem)
+        _check_project(task.root)
+        self.command(task, launch, path=info.path)           # модель и прочее — до того, как запуск начат
+        launch.use()
+        for line in (*info.warnings, "Claude Code %s, модель %s (%s); %s"
+                     % (info.version or "?", task.model, task.effort, info.auth)):
+            feed(brief(line))
+        return self._converse(task, launch, info, ask, feed, stop)
+
+    def _converse(self, task, launch, info, ask, feed, stop):
+        began, waited, events = time.monotonic(), [0.0], []
+        ended, problem, ready, session = None, "", False, None
+        limit = min(TIME_LIMIT, launch.seconds)
+        approved = task.approved if task.approved is not None else set()
+        closing = threading.Event()
+        folder = Path(tempfile.mkdtemp(prefix="sf-ide-"))
+        try:
+            scene, settings = _settings(task, folder)
+
+            def permit(tool, data):
+                if closing.is_set() or stop.is_set():
+                    return "deny", "запуск остановлен"
+                asked = time.monotonic()
+                try:
+                    return _decide(scene, tool, data, ask, feed, approved)
+                finally:
+                    waited[0] += time.monotonic() - asked    # ожидание человека в предел времени не входит
+
+            env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
+            env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+            session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)
+            session.initialize()
+            while not ended:
+                if stop.is_set():
+                    ended = "stopped"
+                elif time.monotonic() - began - waited[0] >= limit:
+                    ended = "timeout"
+                else:
+                    event = session.read(POLL)
+                    if not event:
+                        continue
+                    if event.get("type") == "eof":
+                        problem = session.closed_why()
+                        break
+                    if not ready:
+                        if event.get("type") == "control_response":
+                            ready = True
+                            session.say_later(task.prompt)
+                        continue
+                    _keep(event, events, feed)
+                    model = event.get("model") if event.get("subtype") == "init" else None
+                    if model and is_premium_model(model) and not task.opus:
+                        ended, problem = "crash", "программа взяла модель %s без подтверждения: остановлена" % model
+                        session.kill()                       # без вежливостей: каждая секунда стоит денег
+                    elif session.done(event):
+                        break
+            if ended in ("stopped", "timeout") and ready and not session.writing():
+                closing.set()
+                session.interrupt()
+                deadline = time.monotonic() + GRACE
+                while time.monotonic() < deadline:
+                    event = session.read(POLL)
+                    if event:
+                        _keep(event, events, feed)
+                        if event.get("type") in ("result", "eof"):
+                            break
+        except KeyboardInterrupt:
+            ended = "stopped"
+        except Exception as exc:                             # запуск уже начат: итог нужен и при сбое
+            ended, problem = "crash", "%s: %s" % (type(exc).__name__, exc)
+        finally:
+            closing.set()
+            if session:
+                session.close(CLOSE_WAIT) if ready else session.kill()
+            shutil.rmtree(folder, ignore_errors=True)
+        outcome = self.outcome(events)
+        if not ended and outcome.ended == "crash" and stop.is_set():
+            ended = "stopped"                                # Ctrl+C дошёл до программы раньше, чем до нас
+        if ended:
+            outcome = outcome._replace(ended=ended)
+        if problem and outcome.ended != "done":              # закрылась уже после удачного итога — ответ остаётся
+            outcome = outcome._replace(text=redact_secrets(problem)[0])
+        seconds = max(time.monotonic() - began - waited[0], 0.001)
+        return outcome._replace(session=outcome.session or task.session,
+                                usage=outcome.usage._replace(seconds=seconds))
+
+    def usage(self, event):
+        """Расход из события: итог сессии — по всем моделям (`modelUsage`), сообщение — только токены."""
+        if event.get("type") == "result":
+            models = event.get("modelUsage")
+            rows, fields = ((list(models.values()), MODEL_FIELDS) if isinstance(models, dict) and models
+                            else ([event.get("usage")], TOKEN_FIELDS))
+            cost = event.get("total_cost_usd")
+            return Usage(_tokens(rows, fields), cost if type(cost) in (int, float) else None)
+        if event.get("type") == "assistant":
+            return Usage(_tokens([(event.get("message") or {}).get("usage")], TOKEN_FIELDS))
+        return None
+
+    def outcome(self, events):
+        """Итог по событиям: чем кончилось, номер сессии, расход, ответ."""
+        init = next((e for e in events if e.get("subtype") == "init"), {})
+        last = next((e for e in reversed(events) if e.get("type") == "result"), None)
+        usage = self.usage(last) if last else Usage()
+        if usage.tokens is None:                             # итога нет (остановка): что программа успела сообщить
+            seen = {(e.get("message") or {}).get("id"): self.usage(e).tokens
+                    for e in events if e.get("type") == "assistant"}
+            known = [t for t in seen.values() if t is not None]
+            usage = usage._replace(tokens=sum(known) if known else None)
+        ended, text = "crash", ""
+        if last:
+            subtype = last.get("subtype")
+            if subtype == "error_max_budget_usd":
+                ended = "limit"
+            elif subtype == "success" and not last.get("is_error"):
+                ended = "done"
+            text = str(last.get("result") or "") or ("" if ended == "done"
+                                                     else "программа кончила ход ошибкой: %s" % subtype)
+        session = (last or {}).get("session_id") or init.get("session_id")
+        return Outcome(ended, session, usage, parse_reply(text) if ended == "done" else None, text)

@@ -11,7 +11,6 @@ import argparse
 import json
 import os
 import platform
-import queue
 import re
 import shutil
 import stat
@@ -19,7 +18,6 @@ import statistics
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
@@ -30,12 +28,13 @@ SKILL = REPO / "skills" / "shopfloor"
 sys.path.insert(0, str(SKILL / "tools"))
 sys.path.insert(0, str(REPO / "ide"))
 import agent_profiles  # noqa: E402
-import process_containment  # noqa: E402
+import claude_stream  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import shell  # noqa: E402
+from claude_stream import LIVE, STOP, StreamError as Fail, json_line, last_line, run_cli  # noqa: E402
 from shell import SED_PRINT, SUB, native  # noqa: E402
 
 OK, FAIL, SKIP = "проверено", "не вышло", "не запускалось"
@@ -53,26 +52,12 @@ QUIET = 120                       # сек. тишины после result, чь
                                   # меньше нельзя: первый блок нового хода после субагента генерируется и дольше 30 с
 MESSAGES = 15
 
-LIVE = set()                      # запущенные деревья процессов: по Ctrl+C гасятся все
-STOP = threading.Event()
 
-
-class Fail(Exception):
-    pass
-
-
-# ── процессы и окружение ────────────────────────────────────────────────────
+# ── окружение ───────────────────────────────────────────────────────────────
 
 def child_env(program, home, tmp):
     """Без ключей чужих провайдеров: унаследованный адрес роутера увёл бы запуск с подписки."""
-    env = {}
-    for key, value in os.environ.items():
-        up = key.upper()
-        if up == "CLAUDE_CODE_GIT_BASH_PATH" or (up == "CLAUDE_CODE_OAUTH_TOKEN" and program == "claude"):
-            env[key] = value
-        elif not (up.startswith(("ANTHROPIC_", "OPENAI_", "DEEPSEEK_", "CLAUDE_CODE_")) or up == "CLAUDECODE"
-                  or up.endswith(("_API_KEY", "_TOKEN", "_SECRET"))):
-            env[key] = value
+    env = claude_stream.child_env(("CLAUDE_CODE_OAUTH_TOKEN",) if program == "claude" else ())
     for key in {"dsh": ("DEEPSEEK_API_KEY",), "codex": ("OPENAI_API_KEY", "CODEX_API_KEY")}.get(program, ()):
         if os.environ.get(key):
             env[key] = os.environ[key]
@@ -81,69 +66,6 @@ def child_env(program, home, tmp):
     env.update(SHOPFLOOR_HOME=str(home), SHOPFLOOR_CONTEXT_HINT="0", CI="1",
                TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
     return env
-
-
-class Child:
-    """Программа вместе с потомками."""
-
-    def __init__(self, cmd, cwd, env):
-        if STOP.is_set():
-            raise Fail("прервано")
-        self.job = process_containment.OwnedJob()
-        self.proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, start_new_session=os.name != "nt")
-        try:
-            self.job.assign(self.proc)
-        except BaseException:
-            self.proc.kill()
-            raise
-        LIVE.add(self)
-
-    def stop(self):
-        try:
-            self.job.terminate()
-        except OSError:
-            pass
-        finally:
-            self.proc.kill()
-            try:
-                self.proc.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-            self.job.close()
-            LIVE.discard(self)
-
-
-def run_cli(cmd, cwd, env, text="", timeout=60):
-    """→ (код, stdout, stderr); код None — вышло время, дерево процессов убито."""
-    child = Child(cmd, cwd, env)
-    try:
-        try:
-            out, err = child.proc.communicate(text.encode("utf-8"), timeout=timeout)
-            code = child.proc.returncode
-        except subprocess.TimeoutExpired:
-            child.stop()
-            code = None
-            try:
-                out, err = child.proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                out, err = b"", b""
-    finally:
-        child.stop()
-    return code, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-
-
-def last_line(text):
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
-    return lines[-1][:200] if lines else ""
-
-
-def json_line(line):
-    try:
-        value = json.loads(line)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
 
 
 # ── права сессий ────────────────────────────────────────────────────────────
@@ -310,194 +232,36 @@ def pick(data, index):
             for q in data.get("questions") or [] if q.get("options")}
 
 
-class Session:
-    """`claude -p` с потоком stream-json в обе стороны (протокол Agent SDK)."""
+class Session(claude_stream.Session):
+    """Сессия пробы: отвечает на запросы по её правилам и пишет поток в папку пункта."""
 
     def __init__(self, ctx, repo, model, budget, answer=None, add_dir=None, settings=None, resume=None):
-        cmd = [ctx.path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--setting-sources", "project",
-               "--strict-mcp-config", "--model", model, "--max-budget-usd", "%g" % budget]
-        for flag, value in (("--add-dir", add_dir), ("--settings", settings), ("--resume", resume)):
-            if value:
-                cmd += [flag, str(value)]
+        cmd = claude_stream.command(ctx.path, model, "%g" % budget, add_dir=add_dir, settings=settings, resume=resume)
         self.ctx, self.repo, self.answer = ctx, str(repo), answer or (lambda data: pick(data, 0))
-        self.init, self.eof, self.asked, self.requests, self.tools = None, False, [], [], []
-        self.pending, self.ended, self.results = set(), {}, 0     # субагенты: живые и чем кончились; число result
-        self.returned, self.held, self.heard = set(), None, 0     # tool_result; промежуточный result и когда слышали
-        self.lines, self.errors = queue.Queue(), []
+        self.asked, self.requests = [], []
+        self.turn_timeout, self.quiet, self.poll = TURN_TIMEOUT, QUIET, POLL
         ctx.sessions.append(self)
-        self.child = Child(cmd, repo, ctx.env)
         ctx.count += 1
-        self.log = ctx.dir / ("claude-%d" % ctx.count)
-        self.readers = [threading.Thread(target=t, daemon=True) for t in (self._read_out, self._read_err)]
-        for thread in self.readers:                           # stderr — своим потоком, иначе полный буфер остановит программу
-            thread.start()
-        self.send({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize", "hooks": None}})
-        self.until(lambda e: e.get("type") == "control_response", TURN_TIMEOUT, "ответ на initialize")
+        super().__init__(cmd, repo, ctx.env, self._rules, ctx.dir / ("claude-%d" % ctx.count))
+        self.initialize()
+        self.until(lambda e: e.get("type") == "control_response", self.turn_timeout, "ответ на initialize")
 
-    def _read_out(self):
-        try:
-            with open(str(self.log) + ".jsonl", "ab") as log:
-                for line in self.child.proc.stdout:
-                    log.write(line)
-                    self.lines.put(line.decode("utf-8", "replace"))
-        except (OSError, ValueError):
-            pass
-        self.lines.put(None)
-
-    def _read_err(self):
-        try:
-            with open(str(self.log) + ".err", "ab") as log:
-                for line in self.child.proc.stderr:
-                    log.write(line)
-                    self.errors = (self.errors + [line.decode("utf-8", "replace")])[-20:]
-        except (OSError, ValueError):
-            pass
-
-    def send(self, message):
-        try:
-            self.child.proc.stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
-            self.child.proc.stdin.flush()
-        except (OSError, ValueError):
-            pass                                              # программа уже закрылась: это увидит чтение
-
-    def say(self, text):
-        self.held = None
-        self.send({"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
-                   "session_id": ""})
-
-    def interrupt(self):
-        self.send({"type": "control_request", "request_id": "stop-%d" % time.monotonic_ns(),
-                   "request": {"subtype": "interrupt"}})
-
-    def read(self, timeout):
-        """Следующее событие; None — тихо; {"type": "eof"} — программа закрыла вывод. Запросы к нам обслуживаются тут."""
-        if STOP.is_set():
-            raise Fail("прервано")
-        if not self.eof:
-            try:
-                line = self.lines.get(timeout=max(timeout, 0.01))
-            except queue.Empty:
-                if not (self.held and not self.pending and time.monotonic() - self.heard >= QUIET):
-                    return None
-                held, self.held = self.held, None             # нового хода нет: этот result и был последним
-                return held
-            self.heard = time.monotonic()
-            if line is not None:
-                event = json_line(line)
-                if event:
-                    self._handle(event)
-                return event
-            self.eof = True
-        return {"type": "eof"}
-
-    def _handle(self, event):
-        kind = event.get("type")
-        if kind == "system" and event.get("subtype") == "init":
-            self.init = event
-        elif kind == "system" and event.get("subtype") == "task_started":
-            if event.get("task_type") in ("local_agent", "local_workflow"):     # фоновая оболочка может не кончиться
-                self.pending.add(event.get("task_id"))
-        elif kind == "system" and event.get("subtype") in ("task_notification", "task_updated"):
-            status = (event if event["subtype"] == "task_notification" else event.get("patch") or {}).get("status")
-            if event["subtype"] == "task_notification" or status in ("completed", "failed", "stopped", "killed"):
-                if event.get("task_id") in self.pending:
-                    self.pending.discard(event.get("task_id"))
-                    self.ended[event.get("task_id")] = status
-        elif kind == "result":
-            self.results += 1
-            self.held = event if self.pending else None
-        elif kind == "user":
-            content = (event.get("message") or {}).get("content")
-            self.returned.update(b.get("tool_use_id") for b in (content if isinstance(content, list) else [])
-                                 if isinstance(b, dict) and b.get("type") == "tool_result")
-        elif kind == "assistant":
-            if not event.get("parent_tool_use_id"):           # начался новый ход
-                self.held = None
-            for block in (event.get("message") or {}).get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "tool_use":
-                    self.tools.append(block)
-        elif kind == "control_request":
-            self._permit(event.get("request_id"), event.get("request") or {})
-
-    def _permit(self, request_id, request):
-        def reply(**body):
-            self.send({"type": "control_response", "response": dict(body, request_id=request_id)})
-
-        def allow(data):
-            reply(subtype="success", response={"behavior": "allow", "updatedInput": data})
-
-        def deny(message):
-            reply(subtype="success", response={"behavior": "deny", "message": message})
-        if request.get("subtype") != "can_use_tool":
-            return reply(subtype="error", error="проба не знает такой запрос")
-        tool, data = request.get("tool_name"), request.get("input") or {}
+    def _rules(self, tool, data):
         if tool == "AskUserQuestion":
             self.asked.append(data)
             answers = self.answer(data)
             if answers is None:
                 return None                                   # вопрос намеренно оставлен без ответа
             if isinstance(answers, str):
-                return deny(answers)
-            return allow({"questions": data.get("questions"), "answers": answers})
+                return "deny", answers
+            return "allow", {"questions": data.get("questions"), "answers": answers}
         self.requests.append((tool, data))
         why = refusal(str(self.ctx.dir), self.repo, tool, data)
         if why:
             self.ctx.denied.append(why)
-            return deny("Проба это не разрешает (%s). Замени: файл пиши инструментом Write, команду — простую, без "
-                        "переменных и подстановок, с путём внутри проекта; временную копию клади в ../tmp/." % why)
-        return allow(data)
-
-    def closed_why(self):
-        try:
-            self.child.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            pass
-        return "программа закрылась (код %s) %s" % (self.child.proc.poll(), last_line("".join(self.errors)))
-
-    def until(self, wanted, timeout, what):
-        deadline = time.monotonic() + timeout
-        while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise Fail("вышло время: ждали %s" % what)
-            event = self.read(min(left, POLL))
-            if event and wanted(event):
-                return event
-            if event and event.get("type") == "eof":
-                raise Fail(self.closed_why())
-
-    def done(self, event):
-        """Конец работы: result без живых фоновых задач (с ними он промежуточный) или result с ошибкой."""
-        return event.get("type") == "result" and (event.get("subtype") != "success" or not self.pending)
-
-    def turn(self):
-        result = self.until(lambda e: e.get("type") == "result", TURN_TIMEOUT, "конец хода")
-        if result.get("subtype") != "success":
-            raise Fail("ход кончился ошибкой %s" % result.get("subtype"))
-        return result
-
-    def alive(self):
-        return self.child.proc.poll() is None
-
-    def close(self):
-        try:
-            self.child.proc.stdin.close()
-            self.child.proc.wait(10)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            pass
-        self.kill()
-
-    def kill(self):
-        self.child.stop()
-        for thread, pipe in zip(self.readers, (self.child.proc.stdout, self.child.proc.stderr)):
-            thread.join(5)
-            if not thread.is_alive():
-                pipe.close()
-        try:
-            self.child.proc.stdin.close()
-        except OSError:
-            pass                                              # остаток в буфере некому отдать
+            return "deny", ("Проба это не разрешает (%s). Замени: файл пиши инструментом Write, команду — простую, без "
+                            "переменных и подстановок, с путём внутри проекта; временную копию клади в ../tmp/." % why)
+        return "allow", data
 
 
 # ── одноразовые проекты ─────────────────────────────────────────────────────
