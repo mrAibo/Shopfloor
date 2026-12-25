@@ -450,6 +450,10 @@ class Aside(Asided):
     def clean_except_runs(self):
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "?? .shopfloor/state.js")
 
+    def test_changed_works_before_the_first_commit(self):
+        self.git("checkout", "-q", "--orphan", "empty")
+        self.assertIn(("новый", "app.py"), aside.changed(self.project))
+
     def test_nothing_to_put_aside(self):
         self.refused(self.put_aside, "нечего")
         self.refused(lambda: aside.restore(self.project, self.home, "01"), "01")
@@ -542,6 +546,48 @@ class Aside(Asided):
         (self.project / "secret.env").write_bytes(b"S=2\n")   # файл пользователя меняется и после чистки
         aside.restore(self.project, self.home, "01")
         self.assertEqual(self.tree(), dict(worked, **{"secret.env": b"S=2\n"}))
+
+    SECRET = b"PASSWORD=not-for-copies-7f3a\n"
+
+    def assert_left_alone(self, rel):
+        """Игнорируемое по HEAD: не тронуто, не в индексе, в папке IDE его содержимого нет и `restore` его не пишет."""
+        self.assertEqual((self.project / rel).read_bytes(), self.SECRET)
+        self.assertEqual(self.git("ls-files", "--", rel), "")
+        for name, data in files(self.home, skip=()).items():
+            self.assertNotIn(self.SECRET.strip(), data, name)
+
+    def assert_not_overwritten(self, rel):
+        (self.project / rel).write_bytes(b"PASSWORD=newer\n")
+        aside.restore(self.project, self.home, "01")
+        self.assertEqual((self.project / rel).read_bytes(), b"PASSWORD=newer\n")
+
+    def test_a_rewritten_gitignore_does_not_put_an_ignored_file_into_the_copies(self):
+        self.put("secret.env", self.SECRET)
+        self.put(".gitignore", "node_modules/\n")
+        self.put("app.py", "2\n")
+        self.put_aside()
+        self.assert_left_alone("secret.env")
+        self.clean()
+        self.assert_not_overwritten("secret.env")
+        self.assertEqual((self.project / "app.py").read_bytes(), b"2\n")
+
+    def test_a_self_hiding_gitignore_does_not_get_an_ignored_file_removed(self):
+        self.put("sub/user.env", self.SECRET)
+        self.put("sub/.gitignore", "!*.env\n.gitignore\n")
+        self.put_aside()
+        self.assert_left_alone("sub/user.env")
+        self.clean()                                          # и спрятанное правило убрано: git файл больше не видит
+        self.assert_not_overwritten("sub/user.env")
+        self.assertTrue((self.project / "sub" / ".gitignore").exists())
+
+    def test_an_ignored_file_forced_into_the_index_stays_where_it_is(self):
+        self.put("secret.env", self.SECRET)
+        self.git("add", "-f", "secret.env")
+        self.put("app.py", "2\n")
+        self.put_aside()
+        self.assert_left_alone("secret.env")
+        self.clean()
+        self.assert_not_overwritten("secret.env")
 
     def test_an_executor_that_hides_its_files_does_not_keep_them(self):
         self.put(".gitignore", "*.env\nbuild/\nhidden.py\n")

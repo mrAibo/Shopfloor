@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 IDE = Path(__file__).resolve().parent
@@ -30,10 +31,10 @@ class AsideError(Exception):
     pass
 
 
-def _git(root, *args, codes=(0,)):
+def _git(root, *args, codes=(0,), data=None, before=("--literal-pathspecs",)):
     """git в проекте, имена файлов — буквально. Код не из `codes` — AsideError."""
     try:
-        r = subprocess.run(["git", "--literal-pathspecs", "-C", root, *args], capture_output=True, timeout=600)
+        r = subprocess.run(["git", *before, "-C", root, *args], input=data, capture_output=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         raise AsideError("git не отвечает (%s)" % type(exc).__name__) from exc
     if r.returncode not in codes:
@@ -50,8 +51,53 @@ def _root(project):
     return root
 
 
+def _head_tree(root):
+    """{путь: (режим, номер объекта)} всего, что в HEAD."""
+    if _git(root, "rev-parse", "-q", "--verify", "HEAD", codes=(0, 1)).returncode:
+        return {}                                            # ещё нет ни одного коммита
+    found = {}
+    for entry in filter(None, _git(root, "ls-tree", "-r", "-z", "HEAD").stdout.split(b"\0")):
+        meta, _, path = entry.partition(b"\t")
+        mode, _, oid = meta.split()
+        found[os.fsdecode(path)] = (mode, oid.decode("ascii"))
+    return found
+
+
+def _ignored(root, tree, paths):
+    """Какие из `paths` игнорируются правилами HEAD (и `.git/info/exclude`). Рабочие `.gitignore` мог переписать
+    исполнитель, поэтому читаются только те, что в HEAD, выложенные в пустую папку."""
+    if not paths:
+        return set()
+    gitdir = _git(root, "rev-parse", "--absolute-git-dir").stdout.decode("utf-8", "surrogateescape").rstrip("\r\n")
+    try:
+        with tempfile.TemporaryDirectory() as rules:
+            for path, (mode, oid) in tree.items():
+                if path.rsplit("/", 1)[-1] == ".gitignore" and mode != b"120000":      # ссылку git не читает
+                    copy = Path(rules, path)
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_bytes(_git(root, "cat-file", "blob", oid).stdout)
+            # `--no-index`: и добавленное силой; `./` — имя с `:` не особый шаблон (буквального режима тут нет)
+            out = _git(rules, "check-ignore", "--no-index", "-z", "--stdin", codes=(0, 1),
+                       data=b"".join(b"./" + os.fsencode(p) + b"\0" for p in paths),
+                       before=("--git-dir=" + gitdir, "--work-tree=" + rules)).stdout
+    except OSError as exc:
+        raise AsideError("правила игнорирования из HEAD не прочитаны: %s" % exc) from exc
+    return {os.fsdecode(p[2:]) for p in out.split(b"\0") if p}
+
+
+def _negates(full):
+    """В файле правил есть «!»: только такой может открыть git игнорируемое."""
+    try:
+        with open(full, "rb") as f:
+            return any(line.startswith(b"!") for line in f.read().removeprefix(b"\xef\xbb\xbf").splitlines())
+    except OSError:
+        return False
+
+
 def _status(root):
-    """{путь: {XY}} без папок сборок; переименование — удалённый и новый."""
+    """→ (что откладывается, что не трогается), то и другое {путь: {XY}}; без папок сборок, переименование —
+    удалённый и новый. Не трогается игнорируемое по правилам HEAD, даже когда git показывает его из-за переписанных
+    `.gitignore`: оно не копируется и не убирается."""
     out = _git(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all").stdout
     found = {}
     for entry in out.split(b"\0"):
@@ -59,7 +105,18 @@ def _status(root):
             path = os.fsdecode(entry[3:])
             if path.split("/")[0].casefold() not in brand.FOLDERS:
                 found.setdefault(path, set()).add(entry[:2].decode("ascii"))     # «D » и «??» — два раза один путь
-    return found
+    tree = _head_tree(root)
+    kept = {p: found.pop(p) for p in _ignored(root, tree, [p for p, codes in found.items() if _new(codes)])}
+    # спрятавший себя `.gitignore` с «!», открывший git игнорируемое, — тоже правка исполнителя
+    above = {"/".join(p.split("/")[:n] + [".gitignore"]) for p in kept for n in range(p.count("/") + 1)}
+    rules = [r for r in above if r not in found and r not in tree and _negates(os.path.join(root, r))]
+    found.update((r, {"??"}) for r in set(rules) - _ignored(root, tree, rules))
+    return found, kept
+
+
+def _indexed(kept):
+    """Игнорируемое, добавленное в индекс силой: из индекса убирается, сам файл остаётся."""
+    return [p for p, codes in kept.items() if codes != {"??"}]
 
 
 def _new(codes):
@@ -74,9 +131,10 @@ def _conflict(codes):
 def changed(project):
     """Что не закоммичено, кроме папок сборок и игнорируемого: [(статус, путь)]."""
     root = _root(project)
+    status, kept = _status(root)                # в списке всё, что видит git, и открытое переписанным правилом
     return [("конфликт" if _conflict(codes) else "новый" if _new(codes)
              else "изменён" if os.path.lexists(os.path.join(root, path)) else "удалён", path)
-            for path, codes in sorted(_status(root).items())]
+            for path, codes in sorted({**status, **kept}.items())]
 
 
 # ── отказ до первой правки ──────────────────────────────────────────────────
@@ -140,8 +198,7 @@ def _refuse(root, home, status):
     if (os.name == "nt" or sys.platform == "darwin") and len({p.casefold() for p in status}) < len(status):
         raise AsideError("есть пути, отличающиеся только регистром: разберись с ними руками")
     home = os.path.realpath(home)
-    tree = _git(root, "ls-tree", "-r", "-z", "HEAD").stdout.split(b"\0")
-    links = {os.fsdecode(e.partition(b"\t")[2]) for e in tree if e.startswith(b"120000 ")}
+    links = {p for p, (mode, _) in _head_tree(root).items() if mode == b"120000"}
     for path in status:
         why = _trouble(root, home, path, status, links)
         if why:
@@ -209,27 +266,28 @@ def _prune(root, full):
         folder = os.path.dirname(folder)
 
 
-def _clean(root, status):
-    """Пути `status` — к состоянию HEAD. Всё здесь уже скопировано и сверено."""
+def _clean(root, status, indexed):
+    """Пути `status` — к состоянию HEAD, всё здесь уже скопировано и сверено; `indexed` — только из индекса."""
     new = [p for p, codes in status.items() if _new(codes)]
     for path in sorted(new, key=lambda p: p.count("/"), reverse=True):
         full = os.path.normpath(os.path.join(root, path))
         if os.path.isfile(full):
             remove_path(full)
             _prune(root, full)
-    for args, paths in ((("rm", "--cached", "-f", "-q", "--ignore-unmatch"), [p for p in new if status[p] != {"??"}]),
+    for args, paths in ((("rm", "--cached", "-f", "-q", "--ignore-unmatch"),
+                         [p for p in new if status[p] != {"??"}] + indexed),
                         (("checkout", "-q", "HEAD"), [p for p in status if p not in new])):
         for start in range(0, len(paths), 100):             # длина командной строки Windows ограничена
             _git(root, *args, "--", *paths[start:start + 100])
 
 
 def put_aside(project, home, ident):
-    """Отложить все правки дерева (кроме папок сборок и игнорируемого) в `home/aside/<ident>` → эта папка.
+    """Отложить все правки дерева (кроме папок сборок и игнорируемого по HEAD) в `home/aside/<ident>` → эта папка.
     Прежнее отложенное того же имени остаётся как `<ident>.<n>`."""
     root, folder = _root(project), _folder(home, ident)
     head = _git(root, "rev-parse", "--verify", "HEAD").stdout.decode("ascii").strip()
-    status = _status(root)
-    if not status:
+    status, kept = _status(root)
+    if not status and not kept:
         raise AsideError("откладывать нечего: дерево чистое")
     _refuse(root, home, status)
     part = folder.with_name(folder.name + ".part")
@@ -250,15 +308,16 @@ def put_aside(project, home, ident):
         done = set()
         while True:
             rules = {p: c for p, c in status.items() if p.rsplit("/", 1)[-1] in RULES and p not in done}
-            _clean(root, rules or status)
+            _clean(root, rules or status, _indexed(kept))
             if not rules:
                 break
             done.update(rules)
-            status = _status(root)              # по прежним правилам видно и спрятанное, и ставшее игнорируемым
+            status, kept = _status(root)        # по прежним правилам видно и спрятанное, и ставшее игнорируемым
             _refuse(root, home, status)
             known = {e["path"] for e in manifest["files"]}
             _save(folder, root, {p: c for p, c in status.items() if p not in known}, manifest)
-        left = sorted(_status(root))
+        status, kept = _status(root)
+        left = sorted({*status, *kept})
         if left:
             raise AsideError("после чистки остались правки: " + ", ".join(left[:5]))
     except (OSError, AsideError) as exc:
