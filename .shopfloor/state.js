@@ -18,9 +18,9 @@ window.STATE =
   "memoryFile": "AGENTS.md",
   "memoryOwner": "shopfloor",
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
-  "baseCommit": null,
+  "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-25T20:08:37+01:00",
+  "updatedAt": "2026-12-25T20:18:07+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -139,8 +139,8 @@ window.STATE =
       "plannedRouting": {
         "ticket": "01",
         "provider": "anthropic",
-        "model": "sonnet",
-        "effort": "xhigh",
+        "model": "opus",
+        "effort": "high",
         "effortEnforced": null,
         "profile": "critical",
         "score": 65,
@@ -152,7 +152,7 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=от проверки зависит, на чьи деньги и какой моделью идёт работа, разбор потока чужой программы, отказ должен быть в сторону остановки",
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=от проверки зависит, на чьи деньги и какой моделью идёт работа, разбор потока чужой программы, отказ должен быть в сторону остановки",
         "requiresReview": true,
         "status": "blocked",
         "fingerprint": "aa918a6cf6cfef6069c8338bdb8d5891859ce71b6b64856f4063d57e1438f009",
@@ -203,8 +203,8 @@ window.STATE =
       "plannedRouting": {
         "ticket": "02",
         "provider": "anthropic",
-        "model": "sonnet",
-        "effort": "xhigh",
+        "model": "opus",
+        "effort": "high",
         "effortEnforced": null,
         "profile": "critical",
         "score": 65,
@@ -216,7 +216,7 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=локальный сервер, через который человек даёт согласие на запуск кода и трату денег, потоки, SSE, догон после обрыва",
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=локальный сервер, через который человек даёт согласие на запуск кода и трату денег, потоки, SSE, догон после обрыва",
         "requiresReview": true,
         "status": "blocked",
         "fingerprint": "a78e0181f4d3e2ee2374ab234695c236997630eccec3efdf2d767c7e576005d0",
@@ -272,8 +272,8 @@ window.STATE =
       "plannedRouting": {
         "ticket": "03",
         "provider": "anthropic",
-        "model": "sonnet",
-        "effort": "xhigh",
+        "model": "opus",
+        "effort": "high",
         "effortEnforced": null,
         "profile": "critical",
         "score": 65,
@@ -285,7 +285,7 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=первый запуск агента, который ведёт прогон сам: утверждение плана, права роли, сверка манифеста и снимок вокруг чужой сессии",
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=первый запуск агента, который ведёт прогон сам: утверждение плана, права роли, сверка манифеста и снимок вокруг чужой сессии",
         "requiresReview": true,
         "status": "blocked",
         "fingerprint": "9cfda115125c9bb26bb0fc462b390392b02a5fdcf8e6a978ff38bfb124d97e91",
@@ -388,8 +388,8 @@ window.STATE =
       "plannedRouting": {
         "ticket": "05",
         "provider": "anthropic",
-        "model": "sonnet",
-        "effort": "xhigh",
+        "model": "opus",
+        "effort": "high",
         "effortEnforced": null,
         "profile": "critical",
         "score": 65,
@@ -401,7 +401,7 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=65; profile=critical; high-risk=True; class=сложный; risk=высокий; why=длинная связка движка и сессий с навыком, приёмка запускает код проекта, сдача меняет состояние прогона",
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=длинная связка движка и сессий с навыком, приёмка запускает код проекта, сдача меняет состояние прогона",
         "requiresReview": true,
         "status": "blocked",
         "fingerprint": "dc7c86cbba805408ca29e7f93c512cad7ae39d524582c29fc9b72dfed489efc6",
@@ -452,7 +452,7 @@ window.STATE =
       "plannedRouting": {
         "ticket": "06",
         "provider": "anthropic",
-        "model": "sonnet",
+        "model": "opus",
         "effort": "high",
         "effortEnforced": null,
         "profile": "strong",
@@ -465,7 +465,7 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=66; profile=strong; high-risk=True; class=обычный; risk=высокий; why=`--by-user` и открытие файла, написанного моделью: ошибка тут даёт поддельное решение или запуск чужого кода",
+        "reason": "score=66; profile=strong; high-risk=True; premium tier; class=обычный; risk=высокий; why=`--by-user` и открытие файла, написанного моделью: ошибка тут даёт поддельное решение или запуск чужого кода",
         "requiresReview": true,
         "status": "blocked",
         "fingerprint": "10de986c9f02a3fe92e47a4578ceea482bc11c920eeb1856d7af798ed34e125a",
@@ -504,11 +504,20 @@ window.STATE =
     "2026-12-25T20:06:59+01:00",
     "2026-12-25T20:08:28+01:00",
     "2026-12-25T20:08:29+01:00",
-    "2026-12-25T20:08:37+01:00"
+    "2026-12-25T20:08:37+01:00",
+    "2026-12-25T20:08:49+01:00",
+    "2026-12-25T20:18:06+01:00",
+    "2026-12-25T20:18:07+01:00"
   ],
-  "rev": 14,
+  "rev": 19,
   "waiting": null,
-  "waits": [],
+  "waits": [
+    {
+      "kind": "plan",
+      "from": "2026-12-25T20:08:49+01:00",
+      "to": "2026-12-25T20:18:06+01:00"
+    }
+  ],
   "log": [
     {
       "t": "2026-12-25T20:03:38+01:00",
@@ -595,6 +604,37 @@ window.STATE =
     },
     {
       "t": "2026-12-25T20:08:37+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 6,
+      "blocked": 6
+    },
+    {
+      "t": "2026-12-25T20:08:49+01:00",
+      "k": "ask",
+      "kind": "plan",
+      "note": "проверь план волны 1б: 6 тасков, код не начат"
+    },
+    {
+      "t": "2026-12-25T20:18:06+01:00",
+      "k": "answered",
+      "kind": "plan"
+    },
+    {
+      "t": "2026-12-25T20:18:06+01:00",
+      "k": "opus-approve",
+      "tickets": [
+        "01",
+        "02",
+        "03",
+        "05",
+        "06"
+      ],
+      "quote": "Утверждаю план; таски 01, 02, 03, 05, 06 отдать Opus"
+    },
+    {
+      "t": "2026-12-25T20:18:07+01:00",
       "k": "plan-models",
       "provider": "anthropic",
       "applied": false,
@@ -1060,5 +1100,22 @@ window.STATE =
   ],
   "logFailures": 0,
   "planContractDigest": "99a383c30a47bca8adeccc1c5df030ed3963cf1226f2935b7f14ab092e68e65d",
-  "planValidationDigest": "1519b50774e8f97a91b4ddc0a1deee1f7d6b240fcac2dd04fe60ef3d6a1f69cb"
+  "planValidationDigest": "1519b50774e8f97a91b4ddc0a1deee1f7d6b240fcac2dd04fe60ef3d6a1f69cb",
+  "opusApproval": {
+    "tickets": [
+      "01",
+      "02",
+      "03",
+      "05",
+      "06"
+    ],
+    "roles": [],
+    "sig": "6e5b327de78c2d3aa5d1879828b911b10ad0fd55bb9bd1c140cc86ae3da93925",
+    "quotes": [
+      {
+        "at": "2026-12-25T20:18:06+01:00",
+        "quote": "Утверждаю план; таски 01, 02, 03, 05, 06 отдать Opus"
+      }
+    ]
+  }
 }
