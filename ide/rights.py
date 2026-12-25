@@ -1400,6 +1400,8 @@ def _decide(scene, tool, data):
             return _deny("исполнителю субагенты запрещены")
         if tool == "Workflow":                             # модели внутри скрипта не видны: прошли бы Opus и Fable
             return _deny("Workflow не запускается: его модели не проверить, субагента зови через Agent")
+        if str(data.get("subagent_type") or "").strip().casefold() == "fork":      # model он не слушает
+            return _deny("fork не запускается: он идёт на модели родителя; выбери другой subagent_type")
         model = data.get("model")
         if not model and tool != "SendMessage":            # без model субагент наследует модель сессии (бывает Opus)
             return _deny("укажи model явно: haiku или sonnet")
@@ -1439,7 +1441,7 @@ def session_settings(role, hook_command):
     if role == "executor":
         writes += ["**/%s/**" % f for f in brand.FOLDERS]
         deny += ["Agent", "Task"]
-    deny += ["Workflow"] + ["Edit(%s)" % p for p in writes]
+    deny += ["Workflow", "Agent(fork)"] + ["Edit(%s)" % p for p in writes]
     ask = ["%s(*%s*)" % (tool, name) for tool in ("Bash", "PowerShell", "Monitor") for name in ("ap.py", "controller.py")]
     ask += ["Bash(*git push*)", "Bash(*git commit*)"]
     return {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command,

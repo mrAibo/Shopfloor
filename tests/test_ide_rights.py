@@ -280,6 +280,19 @@ class Executor(Case):
             self.table("deny", [fable], roles=ROLES, opus=opus)
             self.table("deny", [sonnet, opus_call], roles=("executor",), opus=opus)
 
+    def test_no_forks(self):
+        # fork не смотрит на model: идёт на модели родителя, а это бывает Opus
+        calls = [(tool, {"subagent_type": kind, **model}) for tool in ("Agent", "Task") for kind in ("fork", " Fork ")
+                 for model in ({}, {"model": "sonnet"}, {"model": "opus"})]
+        for opus in (False, True):
+            self.table("deny", calls, roles=ROLES, opus=opus)
+        for role in ("planner", "review"):
+            self.assertIn("fork", self.verdict("Agent", {"subagent_type": "fork", "model": "sonnet"}, role).reason)
+        self.table("allow", [("Agent", {"subagent_type": "shopfloor-reviewer", "model": "sonnet"})],
+                   roles=("planner", "review"))
+        for role in ROLES:
+            self.assertIn("Agent(fork)", rights.session_settings(role, "x")["permissions"]["deny"])
+
 
 class Lists(Case):
     def test_each_role_has_its_own_commands(self):
