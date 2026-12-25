@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/strings.ru.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title"></h1>
+    <p id="project" class="path"></p>
+  </div>
+  <div class="actions">
+    <span id="status" role="status"></span>
+    <button id="start" type="button" class="main" hidden></button>
+    <button id="stop" type="button" hidden></button>
+  </div>
+</header>
+<p id="link" class="banner bad" role="alert" hidden></p>
+<p id="notice" class="banner bad" role="alert" hidden></p>
+<p id="outcome" class="banner" role="status" hidden></p>
+<section id="waiting" class="banner" hidden></section>
+<main id="main" hidden>
+  <div>
+    <section id="cards" aria-live="polite"></section>
+    <section>
+      <h2 data-t="tasks"></h2>
+      <ol id="tickets"></ol>
+      <p id="problem" class="quiet" hidden></p>
+      <div id="aside" hidden></div>
+    </section>
+    <section>
+      <h2 data-t="spend"></h2>
+      <dl id="spend"></dl>
+      <p id="spend-note" class="quiet"></p>
+    </section>
+  </div>
+  <section class="side">
+    <h2 id="feed-title" data-t="feed"></h2>
+    <ol id="feed" tabindex="0" aria-labelledby="feed-title"></ol>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,651 @@
+"""Окно IDE (docs/ide/protocol.md): сервер, карточки, страница. Временные папки, поддельный claude, браузера нет.
+
+Запуск:  python -m unittest discover -s tests -p test_ide_web.py
+"""
+import contextlib
+import http.client
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+
+import ide_fakes
+import test_ide_engine as t
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ide"))
+import serve  # noqa: E402
+import web  # noqa: E402
+
+BAIT = "ghp_" + "Zz9Yy8Xx7W" * 4
+TOKEN = "test-token-0123456789"
+PAGE = ROOT / "ide" / "page"
+
+
+def wait_for(check, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.03)
+    return check()
+
+
+def aside(call, *args):
+    """`call` в своём потоке → (поток, [итог])."""
+    result = []
+
+    def body():
+        try:
+            result.append(call(*args))
+        except KeyboardInterrupt:
+            result.append("прервано")
+    thread = threading.Thread(target=body, daemon=True)
+    thread.start()
+    return thread, result
+
+
+class Cards(unittest.TestCase):
+    def setUp(self):
+        self.hub = web.Hub()
+
+    def card(self):
+        return wait_for(lambda: [e for e in self.hub.since(0) if e["kind"] == "card"], 5)[-1]["data"]
+
+    def closed(self):
+        return [e["data"] for e in self.hub.since(0) if e["kind"] == "answered"]
+
+    def test_one_answer_from_the_list_is_taken_once(self):
+        thread, result = aside(self.hub.ask, "Согласен?", ["да", "нет"])
+        number = self.card()["card"]
+        self.assertFalse(self.hub.answer(number, "ага"))
+        self.assertFalse(self.hub.answer(number + 1, "да"))
+        self.assertTrue(self.hub.answer(number, "да"))
+        self.assertFalse(self.hub.answer(number, "нет"))
+        thread.join(5)
+        self.assertFalse(self.hub.answer(number, "нет"))
+        self.assertEqual(result, ["да"])
+        self.assertEqual([(x["card"], x["value"]) for x in self.closed()], [(number, "да")])
+
+    def test_words_may_be_empty_and_come_as_typed(self):
+        for words in ("", "  своё  "):
+            thread, result = aside(self.hub.text, "Сколько?")
+            wait_for(lambda: self.hub.answer(self.card()["card"], words), 5)
+            thread.join(5)
+            self.assertEqual(result, [words])
+
+    def test_a_question_of_the_agent_takes_options_and_own_words(self):
+        question = {"question": "Где хранить?", "header": "База", "multiSelect": True,
+                    "options": [{"label": "SQLite", "description": "файл"}, {"label": "Память"}]}
+        thread, result = aside(self.hub.choose, question)
+        card = self.card()
+        self.assertEqual((card["type"], card["multi"], card["header"]), ("choose", True, "База"))
+        self.assertEqual(card["options"], [{"label": "SQLite", "description": "файл"},
+                                           {"label": "Память", "description": ""}])
+        self.assertFalse(self.hub.answer(card["card"], "  "))
+        self.assertTrue(self.hub.answer(card["card"], "SQLite, а потом решим"))
+        thread.join(5)
+        self.assertEqual(result, ["SQLite, а потом решим"])
+
+    def test_what_was_said_before_a_question_is_on_its_card(self):
+        self.hub.say("старое")
+        self.hub.feed("Read: a.py")                      # модель пошла работать: прежнее к вопросу не относится
+        self.hub.say("Изменилось: hooks")
+        aside(self.hub.ask, "Принять?", ["принять"])
+        self.assertEqual(self.card()["context"], ["Изменилось: hooks"])
+        self.hub.answer(self.card()["card"], "принять")
+        aside(self.hub.text, "Дальше?")
+        wait_for(lambda: self.card()["type"] == "text", 5)
+        self.assertEqual(self.card()["context"], [])
+        self.hub.close()
+
+    def test_only_the_missed_events_come_after_a_break(self):
+        numbers = [self.hub.emit("say", {"text": str(n)}) for n in range(4)]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        self.assertEqual([e["data"]["text"] for e in self.hub.since(numbers[1])], ["2", "3"])
+        self.assertEqual(self.hub.since(numbers[-1]), [])
+        with self.assertRaises(ValueError):
+            self.hub.emit("неизвестное", {})
+
+    def test_secrets_and_control_characters_are_hidden_but_the_option_stays_itself(self):
+        option = "взять " + BAIT
+        thread, result = aside(self.hub.ask, "Ключ %s\x1b[2J?" % BAIT, [option, "нет"])
+        card = self.card()
+        self.assertTrue(self.hub.answer(card["card"], card["options"][0]["label"]))
+        thread.join(5)
+        self.assertEqual(result, [option])
+        self.hub.say("password=" + "a1" * 20)
+        dump = json.dumps(self.hub.since(0), ensure_ascii=False)
+        self.assertNotIn(BAIT, dump)
+        self.assertNotIn("a1a1a1", dump)
+        self.assertNotIn("\x1b", card["question"])
+
+    def test_stop_ends_the_wait_and_the_next_run_asks_again(self):
+        thread, result = aside(self.hub.ask, "q", ["да"])
+        number = self.card()["card"]
+        self.hub.close()
+        thread.join(5)
+        self.assertEqual(result, ["прервано"])
+        self.assertEqual(self.closed()[-1], {"card": number, "value": None})
+        self.assertFalse(self.hub.answer(number, "да"))
+        thread, result = aside(self.hub.text, "q")                   # остановлено: новых карточек нет
+        thread.join(5)
+        self.assertEqual(result, ["прервано"])
+        self.hub.open()
+        thread, result = aside(self.hub.text, "снова")
+        wait_for(lambda: self.hub.answer(self.card()["card"], "ок"), 5)
+        thread.join(5)
+        self.assertEqual(result, ["ок"])
+
+
+class Client:
+    """Браузер глазами сервера: свои Host, Origin и токен."""
+
+    def __init__(self, port, token=TOKEN):
+        self.port, self.token, self.seen = port, token, []        # seen — всё, что сервер прислал
+
+    def call(self, method, path, body=None, token=True, raw=None, **headers):
+        host = "127.0.0.1:%d" % self.port
+        sent = {"Host": host}
+        if method == "POST":
+            sent.update({"Origin": "http://" + host, "Content-Type": "application/json"})
+        sent.update({k.replace("_", "-"): v for k, v in headers.items()})
+        data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.putrequest(method, path + ("?t=" + (self.token if token is True else token) if token else ""),
+                            skip_host=True, skip_accept_encoding=True)
+            for name, value in dict({"Content-Length": str(len(data))} if data is not None else {}, **sent).items():
+                if value is not None:
+                    conn.putheader(name, value)
+            conn.endheaders(data)
+            r = conn.getresponse()
+            text = r.read().decode("utf-8")
+            self.seen.append(text)
+            return r.status, text, r.headers
+        finally:
+            conn.close()
+
+    def state(self):
+        return json.loads(self.call("GET", "/api/state")[1])
+
+    def post(self, path, **body):
+        status, text, _ = self.call("POST", path, body)
+        return status, json.loads(text)
+
+    def events(self, last=None):
+        """События одно за другим, пока соединение открыто."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        with contextlib.closing(conn):
+            conn.request("GET", "/api/events?t=" + self.token, headers={"Last-Event-ID": str(last)} if last else {})
+            r = conn.getresponse()
+            assert r.status == 200 and r.headers.get_content_type() == "text/event-stream", r.status
+            ident = None
+            while True:
+                line = r.readline().decode("utf-8")
+                if not line:
+                    return
+                self.seen.append(line)
+                if line.startswith("id: "):
+                    ident = int(line[4:])
+                elif line.startswith("data: "):
+                    event = json.loads(line[6:])
+                    assert event["seq"] == ident, line
+                    yield event
+
+
+class FakeApp:
+    def __init__(self):
+        self.calls = []
+
+    def state(self):
+        return {"project": "p", "why": "ключ " + BAIT}
+
+    def action(self, name, data):
+        self.calls.append((name, data))
+        return {"ok": name == "build", "error": None if name == "build" else "idle"}
+
+
+class Door(unittest.TestCase):
+    def setUp(self):
+        self.hub, self.app, self.err = web.Hub(), FakeApp(), io.StringIO()
+        redirect = contextlib.redirect_stderr(self.err)
+        redirect.__enter__()
+        self.addCleanup(redirect.__exit__, None, None, None)
+        self.server = web.make_server(self.hub, self.app, TOKEN)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.client = Client(self.server.server_port)
+
+    def status(self, *args, **kw):
+        return self.client.call(*args, **kw)[0]
+
+    def test_it_listens_on_this_computer_only(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_data_needs_the_token_and_our_own_page(self):
+        port, body = self.server.server_port, {"name": "build"}
+        for method, path, data in (("GET", "/api/state", None), ("GET", "/api/events", None),
+                                   ("POST", "/api/answer", {"card": 1, "value": "да"}), ("POST", "/api/action", body)):
+            with self.subTest(path):
+                for wrong in ({"token": None}, {"token": "другой".encode().hex()}, {"Host": "evil.example"},
+                              {"Host": "evil.example:%d" % port}, {"Host": None}, {"Origin": "http://evil.example"},
+                              {"Origin": "http://127.0.0.1:%d" % (port + 1)}, {"Origin": "null"},
+                              {"Sec_Fetch_Site": "cross-site"}):
+                    self.assertEqual(self.status(method, path, data, **wrong), 403, wrong)
+        self.assertEqual(self.app.calls, [])
+        self.assertEqual(self.status("GET", "/api/state"), 200)
+        self.assertEqual(self.status("GET", "/api/state", Host="localhost:%d" % port), 200)
+        self.assertEqual(self.err.getvalue(), "")                     # ни адреса, ни токена в журнале консоли
+
+    def test_the_page_itself_comes_without_the_token_and_holds_no_data(self):
+        for path in web.STATIC:
+            status, text, headers = self.client.call("GET", path, token=None)
+            self.assertEqual(status, 200, path)
+            self.assertNotIn(TOKEN, text)
+            self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+            self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(self.status("GET", path, token=None, Host="evil.example"), 403)
+            self.assertEqual(self.status("GET", path, token=None, Sec_Fetch_Site="cross-site"), 403)
+        for path in ("/../serve.py", "/%2e%2e/serve.py", "/page/app.js", "/api/nothing", "/api/answer"):
+            self.assertEqual(self.status("GET", path), 404, path)
+
+    def test_a_post_needs_origin_json_and_a_small_body(self):
+        ok = {"name": "build"}
+        self.assertEqual(self.status("POST", "/api/action", ok, Origin=None), 403)
+        for kind in ("text/plain", "application/x-www-form-urlencoded", None):
+            self.assertEqual(self.status("POST", "/api/action", ok, Content_Type=kind), 403)
+        self.assertEqual(self.status("POST", "/api/action", raw=b"x" * (web.BODY_MAX + 1)), 413)
+        self.assertEqual(self.status("POST", "/api/action", ok, Content_Length="-1"), 400)
+        self.assertEqual(self.status("POST", "/api/action"), 400)                    # длины нет
+        for raw in (b"{", b"[]", b"{}", b'{"name": 1}', b"[" * 5000, b"\xff"):
+            self.assertEqual(self.status("POST", "/api/action", raw=raw), 400, raw[:10])
+        for raw in (b'{"card": true, "value": "x"}', b'{"card": 1}', b'{"card": 1, "value": 5}'):
+            self.assertEqual(self.status("POST", "/api/answer", raw=raw), 400, raw)
+        self.assertEqual(self.app.calls, [])
+        self.assertEqual(self.client.post("/api/action", name="build", ticket="01"), (200, {"ok": True, "error": None}))
+        self.assertEqual(self.app.calls, [("build", {"name": "build", "ticket": "01"})])
+        self.assertEqual(self.client.post("/api/action", name="stop"), (409, {"ok": False, "error": "idle"}))
+        self.assertEqual(self.status("PUT", "/api/action", ok), 501)
+
+    def test_a_reconnect_brings_only_the_missed_and_no_card_twice(self):
+        self.hub.say("раз")
+        thread, result = aside(self.hub.ask, "Согласен?", ["да", "нет"])
+        stream = self.client.events()
+        first = [next(stream), next(stream)]
+        stream.close()
+        self.assertEqual([e["kind"] for e in first], ["say", "card"])
+        self.hub.emit("feed", {"text": "пропущено"})
+        stream = self.client.events(last=first[-1]["seq"])
+        self.addCleanup(stream.close)
+        self.assertEqual(next(stream)["data"]["text"], "пропущено")
+        number = first[1]["data"]["card"]
+        self.assertEqual(self.client.post("/api/answer", card=number, value="да"), (200, {"ok": True}))
+        self.assertEqual(self.client.post("/api/answer", card=number, value="да"), (409, {"ok": False, "error": "closed"}))
+        self.assertEqual(next(stream), dict(next(stream_of(self.hub, "answered"))))
+        thread.join(5)
+        self.assertEqual(result, ["да"])
+
+    def test_a_secret_leaves_neither_in_state_nor_in_answers(self):
+        self.hub.say("agent said " + BAIT)
+        self.client.call("GET", "/api/state")
+        next(self.client.events())
+        self.assertNotIn(BAIT, "".join(self.client.seen))
+        self.assertIn("REDACTED", self.client.seen[0])
+
+
+def stream_of(hub, kind):
+    return (e for e in hub.since(0) if e["kind"] == kind)
+
+
+class Window(t.Case):
+    """Сборка из окна: настоящий сервер, движок, ядро и git; поддельная программа."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_window()
+
+    def open_window(self):
+        self.hub = web.Hub()
+        self.app = serve.App(str(self.project), self.hub, find=self.claude.find, clock=lambda: time.time() + t.LATER)
+        self.server = web.make_server(self.hub, self.app, TOKEN)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.app.shutdown, 5)
+        self.client, self.asked = Client(self.server.server_port), []
+
+    def person(self, rules=None):
+        """Человек у страницы: отвечает на карточки по правилам `Human`; без правила карточка ждёт."""
+        rules = dict(t.Human.DEFAULT, **(rules or {}))
+
+        def live():
+            with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+                for event in self.client.events():
+                    if event["kind"] != "card" or event["data"]["card"] in [n for n, _ in self.asked]:
+                        continue
+                    card = event["data"]
+                    self.asked.append((card["card"], card["question"]))
+                    value = next((v for part, v in rules.items() if part in card["question"]), None)
+                    if isinstance(value, list):
+                        value = value.pop(0) if value else None
+                    if value is not None:
+                        self.client.post("/api/answer", card=card["card"], value=value)
+        threading.Thread(target=live, daemon=True).start()
+
+    def build(self, **action):
+        self.assertEqual(self.client.post("/api/action", **(action or {"name": "build"}))[0], 200)
+
+    def finished(self, timeout=120):
+        self.assertTrue(wait_for(lambda: not self.client.state()["running"], timeout), self.output())
+        return self.client.state()["last"]
+
+    def output(self):
+        return "\n".join(str(e["data"].get("text", e["data"])) for e in self.hub.since(0))
+
+    def question(self, part):
+        return wait_for(lambda: next((n for n, q in self.asked if part in q), None))
+
+    def test_the_plan_reaches_the_last_commit(self):
+        ask = {"ask": ["Bash", {"command": "python -m http.server"}]}
+        self.plan({1: [t.work(1, {"say": "читаю " + BAIT}, ask)],
+                   2: [[t.answer("BLOCKED\nBLOCKERS: нужен цвет, ключ " + BAIT)], t.work(2)]})
+        before = self.client.state()
+        self.assertEqual((before["running"], before["title"], before["project"]),
+                         (False, "Демо", os.path.realpath(self.project)))
+        self.person({"Агент просит Bash": "да", "не может продолжать таск 02": "синий " + BAIT})
+        self.build()
+        self.assertEqual(self.client.post("/api/action", name="build")[1], {"ok": False, "error": "running"})
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual((self.statuses(), self.commits("01"), self.commits("02")), (["done", "done"], 1, 1))
+        self.assertIn("синий " + BAIT, self.prompts("02")[-1])               # агенту слова уходят как набраны
+        state = self.client.state()
+        self.assertEqual([x["status"] for x in state["tickets"]], ["done", "done"])
+        self.assertEqual((state["spend"]["runs"], state["spend"]["tokens"], state["spend"]["usd"]), (3, 21, 1.5))
+        self.assertEqual(state["left"]["runs"], 3)                           # по умолчанию 6 на два таска
+        everything = [e for e in self.hub.since(0)]
+        self.assertNotIn(BAIT, json.dumps(everything) + "".join(self.client.seen))
+        self.assertIn("REDACTED", self.output())
+        consent = next(e["data"] for e in everything if e["kind"] == "card")
+        self.assertIn("Полная проверка", "\n".join(consent["context"]))      # на что «да» — на самой карточке
+
+    def test_without_yes_and_without_a_permit_no_model_runs(self):
+        for rules in ({"Согласен": "нет"}, {"Выдать разрешение": "нет"}):
+            with self.subTest(rules):
+                self.person(rules)
+                self.build()
+                last = self.finished()
+                self.assertEqual(last["code"], 1)
+                self.assertIn("без ", last["reason"])
+                self.assertEqual((self.claude.sessions(), self.permit_file().exists()), ([], False))
+                self.assertEqual(self.statuses(), ["pending", "pending"])
+                self.open_window()
+
+    def test_stop_ends_the_processes_and_continue_resumes_the_same_session(self):
+        self.plan({1: [[{"child": 1}, {"say": "работаю"}, {"interrupt": {}}]]})
+        self.assertEqual(self.client.post("/api/action", name="stop")[1], {"ok": False, "error": "idle"})
+        self.person({"Таск 01 в работе": "продолжить"})
+        self.build()
+        child = wait_for(lambda: self.claude.calls("child"))[0]["child"]
+        wait_for(lambda: "работаю" in self.output())
+        self.assertEqual(self.client.post("/api/action", name="stop"), (200, {"ok": True}))
+        self.assertEqual(self.finished()["code"], 130, self.output())
+        self.assertTrue(ide_fakes.dies(child))
+        self.assertEqual(self.ticket("01")["status"], "in-progress")
+        self.plan({1: [t.work(1)], 2: [t.work(2)]})
+        self.build()
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+        self.assertIn("--resume", self.claude.sessions()[0]["args"])
+        self.assertIn("новый платный запуск", next(q for _, q in self.asked if "Таск 01 в работе" in q))
+
+    def test_a_paid_reply_is_not_bought_again_after_stop_at_a_question(self):
+        """Агент ответил, посадка ждёт человека; «Остановить», «Продолжить» — и садится тот же ответ."""
+        self.plan({1: [t.work(1, {"write": ["src/чужое.txt", "x\n"]})], 2: [t.work(2)]})
+        self.person({"Таск 01 в работе": "продолжить"})
+        self.build()
+        self.assertTrue(self.question("Это точно не твои правки"), self.output())
+        self.client.post("/api/action", name="stop")
+        self.assertEqual(self.finished()["code"], 130)
+        os.unlink(self.project / "src" / "чужое.txt")
+        self.build()
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual((self.statuses(), len(self.prompts("01"))), (["done", "done"], 1))
+
+    def test_a_closed_tab_stops_nothing_and_a_new_one_shows_the_open_card(self):
+        tab = self.client.events()
+        self.build()
+        card = next(e for e in tab if e["kind"] == "card")
+        tab.close()                                                          # вкладку закрыли
+        time.sleep(0.3)
+        self.assertTrue(self.client.state()["running"])
+        again = [e for e in self.hub.since(0) if e["kind"] in ("card", "answered")]
+        self.assertEqual([e["data"]["card"] for e in again], [card["data"]["card"]])
+        self.person()
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+
+    def test_a_waiting_run_shows_its_question_and_the_project(self):
+        with t.run_core.change(str(self.base)) as state:
+            state["waiting"] = {"kind": "plan", "since": "2026-01-01T10:00:00+03:00", "note": "два таска? " + BAIT}
+        self.assertEqual(self.client.state()["waiting"]["kind"], "plan")
+        self.assertIn("два таска?", self.client.state()["waiting"]["note"])
+        self.build()
+        last = self.finished()
+        self.assertEqual(last["code"], 1)
+        for part in ("утверждение плана", "два таска?", os.path.realpath(self.project)):
+            self.assertIn(part, last["reason"])
+        self.assertNotIn(BAIT, "".join(self.client.seen))
+
+    def test_return_and_restore_go_through_the_same_cards(self):
+        t.run_moves.move_ticket(str(self.base), ["01"], "start")
+        t.run_moves.move_ticket(str(self.base), ["01"], "fail", note="красная")
+        for wrong in ({}, {"ticket": 1}, {"ticket": "../x"}, {"ticket": "01/.."}):
+            self.assertEqual(self.client.post("/api/action", name="return", **wrong)[1],
+                             {"ok": False, "error": "bad-request"})
+        self.assertEqual(self.client.post("/api/action", name="наоборот")[1], {"ok": False, "error": "bad-request"})
+        self.person({"Почему возвращаешь": "проверку починил"})
+        self.build(name="return", ticket="01")
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual(self.statuses(), ["pending", "pending"])
+        self.assertEqual(self.client.state()["aside"], [])
+        (self.project / "src" / "t1").mkdir(parents=True)
+        (self.project / "src" / "t1" / "a.txt").write_text("моё\n", encoding="utf-8")
+        t.engine.aside.put_aside(str(self.project), t.home.folder(str(self.project)), "01")
+        self.assertEqual(self.client.state()["aside"], ["01"])
+        self.build(name="restore", ticket="01")
+        self.assertEqual(self.finished()["code"], 0, self.output())
+        self.assertEqual((self.project / "src" / "t1" / "a.txt").read_text(encoding="utf-8"), "моё\n")
+
+    def test_a_folder_without_a_run_is_told_in_words(self):
+        self.app = serve.App(str(self.top), self.hub, find=self.claude.find)
+        state = self.app.state()
+        self.assertIn("прогона нет", state["problem"])
+        self.assertEqual(state["tickets"], [])
+
+    def test_the_protocol_names_every_path_event_and_field(self):
+        text = (ROOT / "docs" / "ide" / "protocol.md").read_text(encoding="utf-8")
+        paths = set(re.findall(r"(?m)^### `((?:GET|POST) /\S*)`", text))
+        self.assertEqual(paths, {"%s %s" % route for route in web.ROUTES} | {"GET " + path for path in web.STATIC})
+
+        def section(name):
+            return re.search(r"(?ms)^### `%s`(.*?)(?=^##|\Z)" % re.escape(name), text)[1]
+        kinds = dict(re.findall(r"(?m)^\| `(\w+)` \|(.*)$", section("GET /api/events")))
+        self.assertEqual(set(kinds), set(web.KINDS))
+        actions = set(re.findall(r"(?m)^\| `(\w+)` \|", section("POST /api/action")))
+        self.assertEqual(actions, set(serve.ACTIONS))
+        self.plan({1: [[t.answer("BLOCKED")]]})
+        self.person({"не может продолжать": "", "Брать следующий": "нет"})
+        self.build()
+        self.finished()
+        seen = {}
+        for event in self.hub.since(0):
+            seen.setdefault(event["kind"], set()).update(event["data"])
+            for name in event:
+                self.assertIn("`%s`" % name, section("GET /api/events"))
+        self.assertEqual(set(seen), set(web.KINDS))
+        for kind, fields in seen.items():
+            for name in fields:
+                self.assertIn("`%s`" % name, kinds[kind], kind)
+        state = section("GET /api/state")
+        for name, value in self.client.state().items():
+            self.assertIn("`%s`" % name, state)
+            for inner in (value if isinstance(value, dict) else value[0] if value and isinstance(value, list) else ()):
+                self.assertIn("`%s`" % inner, state, name)
+
+
+# serve.py целиком: браузер подменён, страницу изображает поток, Ctrl+C — прерывание главного потока
+CTRL_C = r'''
+import _thread, json, os, sys, threading, time
+ROOT, project, token_file, calls = sys.argv[1:5]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide"]
+import test_ide_web as w
+import serve
+
+
+def page(url):
+    port, token = int(url.split(":")[2].split("/")[0]), url.split("?t=")[1]
+    client = w.Client(port, token)
+
+    def live():
+        client.post("/api/action", name="build")
+        for event in client.events():
+            if event["kind"] == "card":
+                question = event["data"]["question"]
+                value = next((v for k, v in w.t.Human.DEFAULT.items() if k in question), None)
+                client.post("/api/answer", card=event["data"]["card"], value=value)
+
+    def interrupt():
+        w.wait_for(lambda: '"child"' in open(calls, encoding="utf-8").read())
+        time.sleep(0.5)
+        _thread.interrupt_main()
+    for body in (live, interrupt):
+        threading.Thread(target=body, daemon=True).start()
+
+
+def browser(url):
+    open(token_file, "w").write(url)
+    page(url)
+    return True
+
+
+sys.exit(serve.main(["--project", project], browser=browser))
+'''
+
+
+class Command(t.Case):
+    COUNT = 1
+
+    def settle(self):
+        old = time.time() - t.LATER                                # план записан давно: чат закрыт
+        os.utime(self.base / "state.js", (old, old))
+
+    def test_ctrl_c_ends_the_server_and_every_process_of_the_model(self):
+        for steps in ([{"child": 1}, {"interrupt": {}}], [{"child": 1}, {"deaf": 1}]):     # вежливая и глухая
+            with self.subTest(steps):
+                self.settle()
+                self.plan({1: [steps]})
+                script, where = self.top / "ctrl_c.py", self.top / "url.txt"
+                script.write_text(CTRL_C, encoding="utf-8")
+                r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), str(where),
+                                    str(self.top / "bin" / "calls.jsonl")], capture_output=True, timeout=120,
+                                   env=dict(os.environ, PYTHONUTF8="1"))
+                out = (r.stdout + r.stderr).decode("utf-8", "replace")
+                self.assertEqual(r.returncode, 0, out)
+                self.assertTrue(ide_fakes.dies(self.claude.calls("child")[0]["child"]), out)
+                self.assertEqual(self.ticket("01")["status"], "in-progress")
+                url = where.read_text()
+                self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/\?t=\S{30,}$")
+                self.assertIn(url.split("?t=")[0], out)
+                self.assertNotIn("?t=", out)
+                self.assertNotIn(url.split("?t=")[1], out)
+                with t.run_core.change(str(self.base)) as state:                          # второй круг — с начала
+                    state["tickets"][0].update(status="pending")
+
+    def run_main(self, *args, opened=True):
+        """`main` до первого ожидания: браузер «открыт», дальше сразу Ctrl+C."""
+        urls, out = [], io.StringIO()
+
+        def browser(url):
+            urls.append(url)
+            if isinstance(opened, Exception):
+                raise opened
+            return opened
+        with contextlib.redirect_stdout(out), t.mock.patch.object(serve.time, "sleep", side_effect=KeyboardInterrupt):
+            code = serve.main(["--project", str(self.project), *args], browser=browser)
+        self.assertEqual(os.getcwd(), str(ROOT / "ide"))
+        return code, urls, out.getvalue()
+
+    def test_the_token_is_printed_only_on_request(self):
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        code, urls, out = self.run_main()
+        self.assertEqual((code, len(urls)), (0, 1))
+        token = urls[0].split("?t=")[1]
+        self.assertNotIn("?t=", out)
+        self.assertNotIn(token, out)
+        self.assertNotIn("--url", out)
+        for failed in (False, OSError("нет браузера")):
+            _, urls, out = self.run_main(opened=failed)
+            self.assertIn("--url", out)
+            self.assertNotIn(urls[0].split("?t=")[1], out)
+        _, urls, out = self.run_main("--url")
+        self.assertIn(urls[0], out)
+        self.assertNotEqual(urls[0].split("?t=")[1], token)                                # каждый запуск — новый
+
+    def test_a_missing_folder_and_a_busy_port_are_refused_in_words(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(serve.main(["--project", str(self.top / "нет такой")], browser=self.fail), 1)
+        self.assertIn("нет такой", out.getvalue())
+        taken = web.make_server(web.Hub(), FakeApp(), TOKEN)
+        self.addCleanup(taken.server_close)
+        with contextlib.redirect_stdout(out):
+            code = serve.main(["--project", str(self.project), "--port", str(taken.server_port)], browser=self.fail)
+        self.assertEqual(code, 1)
+        self.assertIn("порт", out.getvalue())
+
+
+class PageFiles(unittest.TestCase):
+    def read(self, name):
+        return (PAGE / name).read_text(encoding="utf-8")
+
+    def test_every_caption_lives_in_the_strings_file(self):
+        code = "\n".join(line for line in self.read("app.js").splitlines() if not line.strip().startswith("//"))
+        for name, text in (("app.js", code), ("index.html", self.read("index.html")), ("style.css", self.read("style.css"))):
+            self.assertIsNone(re.search("[а-яё]", re.sub(r"(?s)/\*.*?\*/", "", text), re.I), name)
+        strings = self.read("strings.ru.js")
+        used = set(re.findall(r"\bT\.(\w+)", code)) | set(re.findall(r'data-t="(\w+)"', self.read("index.html")))
+        self.assertTrue(used)
+        for key in used:
+            self.assertRegex(strings, r"(?m)^  %s:" % key)
+
+    def test_the_page_never_builds_html_from_text_and_loads_nothing_outside(self):
+        for name in ("app.js", "index.html", "strings.ru.js", "style.css"):
+            text = self.read(name)
+            for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "://"):
+                self.assertNotIn(banned, text, name)
+        self.assertEqual({"/" + p.name for p in PAGE.iterdir()} - {"/index.html"}, set(web.STATIC) - {"/"})
+        self.assertNotRegex(self.read("index.html"), r"<script>|\son\w+=|style=")                # CSP их не пустит
+
+    def test_every_kind_has_words_on_the_page(self):
+        strings = self.read("strings.ru.js")
+        for name, keys in (("waits", t.engine.WAITS), ("statuses", t.engine.WORDS),
+                           ("errors", ("running", "idle", "bad-request", "closed", "forbidden"))):
+            block = re.search(r"(?ms)^  %s: \{(.*?)^  \}" % name, strings)[1]
+            for key in keys:
+                self.assertRegex(block, r'(?m)^    "?%s"?:' % key)
+
+
+if __name__ == "__main__":
+    unittest.main()

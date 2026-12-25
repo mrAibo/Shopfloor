@@ -4,6 +4,7 @@
 файл есть, git проекта не идёт раньше сверки — и после обрыва тоже. Пока снимок не сверён, в папку IDE не пишется.
 """
 import contextlib
+import ctypes
 import hashlib
 import json
 import math
@@ -11,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -42,6 +44,8 @@ ASK_BLOCKED = "Агент не может продолжать таск %s. Чт
 DONE = ("DONE", "DONE_WITH_CONCERNS")
 WORDS = {"pending": "не начат", "in-progress": "в работе", "review": "на ревью", "repair": "на ремонте",
          "done": "посажен", "failed": "провален"}
+WAITS = {"briefing": "вопросы по задаче", "spec": "утверждение спецификации", "plan": "утверждение плана",
+         "accept": "приёмка сдачи", "action": "действие за тобой", "stop": "сборка остановлена до твоего решения"}
 # (поле разрешения, вопрос, тип, предел по умолчанию от числа оставшихся тасков)
 FIELDS = (("runs", "Запусков модели", int, lambda n: max(3, 3 * n)),
           ("minutes", "Минут работы модели", float, lambda n: 30 * n),
@@ -108,6 +112,34 @@ class Engine:
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
         self.before = []                         # state.sha, каким его оставил прошлый запуск IDE
         self.concerns, self.spent, self.why = [], [], {}
+        self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
+
+    def _halted(self):
+        """«Остановить» в окне (`stop`) — то же, что Ctrl+C в консоли: дальше ни таска, ни запуска."""
+        if self.stop and self.stop.is_set():
+            raise KeyboardInterrupt
+
+    def _breakable(self, call):
+        """`call()`, которую `stop` прерывает на любом месте: проверка и коммит внутри ядра о нём не знают. В чужом
+        потоке Ctrl+C не бывает, поэтому KeyboardInterrupt приходит ему через интерпретатор — один раз."""
+        if not self.stop:
+            return call()
+        mine, lock, over = threading.get_ident(), threading.Lock(), threading.Event()
+
+        def watch_stop():
+            while not over.wait(0.1):
+                if self.stop.is_set():
+                    with lock:
+                        if not over.is_set():
+                            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(mine),
+                                                                       ctypes.py_object(KeyboardInterrupt))
+                    return
+        threading.Thread(target=watch_stop, daemon=True).start()
+        try:
+            return call()
+        finally:
+            with lock:                           # взведённое под замком придёт здесь же, а не позже
+                over.set()
 
     def say(self, text):
         self.human.say(run_core.redact_secrets(str(text))[0])
@@ -405,7 +437,7 @@ class Engine:
         self._quiet()
         with contextlib.suppress(OSError):
             self.journal.add("stopped", run=self.run_id, note="остановлен")
-        self.say("Остановлено (Ctrl+C). Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним "
+        self.say("Остановлено. Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним "
                  "делать.")
 
     # ── допуск, согласие, разрешение ────────────────────────────────────────
@@ -427,7 +459,7 @@ class Engine:
                  "это изолированный прогон (worktree): IDE его не ведёт"),
                 (not tickets or not ((state.get("gates") or {}).get("G3") or {}).get("ok"),
                  "план не прошёл проверку (G3 не зелёный): доделай план в чате"),
-                (state.get("waiting"), "прогон ждёт ответа человека: ответь в чате и запусти IDE снова"),
+                (state.get("waiting"), self._waits(state.get("waiting") or {})),
                 (kinds.of_state(state) == "bug" and any(t.get("repro") and not t.get("redproof") for t in tickets),
                  "это баг, и у воспроизводящего таска нет redproof: сделай его в чате")):
             if bad:
@@ -440,6 +472,11 @@ class Engine:
                                                or run_land.targeted_check_command(self.base, state, tk["id"])):
                 raise Stop("в interfaces.md прогона нет строки «Полная проверка: `команда`» — впиши её в чате")
         return state
+
+    def _waits(self, waiting):
+        kind, note = waiting.get("kind"), waiting.get("note")
+        return ("прогон ждёт ответа человека — %s%s\nПроект: %s\nОтветь в чате этого проекта и запусти IDE снова"
+                % (WAITS.get(kind, kind), ": «%s»" % note if note else "", self.project))
 
     def _file(self, state, ident):
         run = run_core.run_dir(self.base, state["dir"])
@@ -466,8 +503,10 @@ class Engine:
             raise Stop("в строке проверки секрет — на экране он скрыт, и «да» на невидимое не принимается. Вынеси "
                        "значение в переменную окружения, назови её в interfaces.md строкой «Переменные проверки: `ИМЯ`» "
                        "и запусти IDE снова")
-        if self.human.ask(CONSENT, ["да", "нет"]) != "да":
-            raise Stop("без согласия сборка не идёт (отвечать можно только в консоли, не через перенаправленный ввод)")
+        answer = self.human.ask(CONSENT, ["да", "нет"])
+        if answer != "да":
+            raise Stop("без согласия сборка не идёт" + ("" if answer else
+                       " (отвечать можно только в консоли, не через перенаправленный ввод)"))
         self.consent = watch.approval(lines)
 
     def _consent(self, state):
@@ -513,6 +552,7 @@ class Engine:
             left = self.permits.left("build")
         except permits.PermitError:
             left = None
+        self.left = left
         if left and left["runs"] and left["minutes"] and left["tokens"] and left["usd"] >= 0.02 and left["hours"]:
             self.say("Остаток разрешения: запусков %d, минут %d, токенов %d, $%.2f, часов %.1f"
                      % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
@@ -545,6 +585,11 @@ class Engine:
         if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
             raise Stop("без разрешения модель не запускается")
         self.permits.grant("build", **values)
+        self._count_left()
+
+    def _count_left(self):
+        with contextlib.suppress(permits.PermitError):
+            self.left = self.permits.left("build")
 
     def _take(self):
         while True:
@@ -593,6 +638,7 @@ class Engine:
             tk = self._next(run_core.read(self.base), skipped)
             if not tk:
                 break
+            self._halted()
             self._reconsent()
             ident = tk["id"]
             step = self._resume(ident) if tk["status"] == "in-progress" else self._start(ident)
@@ -710,6 +756,7 @@ class Engine:
 
     def _launch(self, ident, prompt, session):
         """Один платный запуск: разрешение → журнал → снимок → модель → сверка → расход. → (итог, сверка)."""
+        self._halted()
         self._mine()
         state = run_core.read(self.base)
         model, effort, opus = self._route(state, _ticket(state, ident))
@@ -723,7 +770,8 @@ class Engine:
         outcome, verdict = None, "stop"
         try:
             self._arm(ident, "executor")
-            outcome = self.executor.run(task, launch, ask=self.human.ask, feed=self.say, stop=self.stop)
+            outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop,
+                                        feed=getattr(self.human, "feed", self.say))
             self._save_reply(dict(self._row(ident, launch.ident, outcome), seconds=outcome.usage.seconds,
                                   rejected=False))
             verdict = self._quiet() if outcome.ended == "stopped" else self._judge()
@@ -734,6 +782,15 @@ class Engine:
         if verdict == "stop" and outcome.ended != "stopped":
             raise Stop("сборка остановлена после сверки")
         return outcome, verdict
+
+    def _agent_asks(self, question, options):
+        """Вопрос агента человеку. Остановка здесь — «без ответа»: программа ещё успеет сообщить расход."""
+        try:
+            return self.human.ask(question, options)
+        except KeyboardInterrupt:
+            if self.stop and self.stop.is_set():
+                return None
+            raise
 
     def _row(self, ident, launch, outcome):
         """Запись `end` запуска, без итога сверки."""
@@ -751,6 +808,7 @@ class Engine:
         clean = verdict != "stop"
         self.journal.add("end", clean=clean, **self._row(ident, launch.ident, outcome))
         self.permits.close(launch, outcome.usage if outcome else None)
+        self._count_left()
         if clean or (self._saved_reply() or {}).get("rejected"):
             self._drop_reply()                    # иначе ответ ждёт: человек разберётся, и он сядет без запуска
 
@@ -870,7 +928,7 @@ class Engine:
             except Exception as exc:
                 return "сверка IDE не прошла (%s)" % type(exc).__name__
         try:
-            lines = call(verify)
+            lines = self._breakable(lambda: call(verify))
         except run_core.RunError as exc:
             return exc, self._judge(), []
         except BaseException:
@@ -919,6 +977,7 @@ class Engine:
 
     def _send_back(self, ident, cause, exc):
         """Красная проверка и правки вне зоны — исполнителю, не больше двух раз; потом таск провален."""
+        self._halted()                                 # проверку мог оборвать тот же Ctrl+C: это не красная проверка
         error = run_core.redact_secrets(str(exc))[0]
         try:
             self._core(run_moves.move_ticket, [ident], "retry", cause=cause)

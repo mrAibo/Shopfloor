@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -292,6 +293,17 @@ class Admission(Case):
                 self.set_state(**fields)
                 self.refused(word)
                 run_core.save(str(self.base), original)
+
+    def test_a_waiting_run_names_the_question_and_the_project(self):
+        since = "2026-01-01T10:00:00+03:00"
+        for kind, words in (("plan", "утверждение плана"), ("briefing", "вопросы по задаче")):
+            with self.subTest(kind):
+                self.set_state(waiting={"kind": kind, "since": since, "note": "режем на два таска?"})
+                text = self.refused("ждёт ответа").output()
+                for part in (words, "режем на два таска?", os.path.realpath(self.project)):
+                    self.assertIn(part, text)
+        self.set_state(waiting={"kind": "action", "since": since, "note": None})       # вопрос без текста
+        self.assertIn("действие за тобой", self.refused("ждёт ответа").output())
 
     def test_without_an_interactive_console_there_is_no_permit(self):
         out = io.StringIO()
@@ -914,6 +926,65 @@ class Interrupted(Case):
         self.assertEqual(self.run_ide({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
         self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
         self.assertEqual(len(self.claude.sessions()), 2)                # ответ «готово» уже был: второй платный не нужен
+
+    def stopped_from_outside(self, when):
+        """IDE идёт не в главном потоке и получает `stop`, как от кнопки «Остановить» → код выхода."""
+        stop, codes = threading.Event(), []
+        self.human = Human(on_say=lambda text: "СТОП-МЕТКА" in text and stop.set())
+        built = self.ide(self.human, stop=stop)
+        thread = threading.Thread(target=lambda: codes.append(built.run()), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 60
+        while thread.is_alive() and time.monotonic() < deadline:
+            if when():
+                stop.set()
+            time.sleep(0.05)
+        self.assertFalse(thread.is_alive(), self.human.output())
+        return codes[0]
+
+    def test_the_stop_button_lets_the_program_report_what_it_spent(self):
+        self.plan({1: [[{"child": 1}, {"say": "СТОП-МЕТКА"}, {"interrupt": {"total_cost_usd": 0.25}}]]})
+        self.assertEqual(self.stopped_from_outside(lambda: False), 130, self.human.output())
+        self.assertTrue(ide_fakes.dies(self.claude.calls("child")[0]["child"]))
+        self.assertTrue(self.claude.calls("interrupted"))
+        self.assertEqual((self.rows("end")[-1]["ended"], self.rows("end")[-1]["usd"]), ("stopped", 0.25))
+        self.assertEqual(self.ticket("01")["status"], "in-progress")
+        self.assertNotIn("Ctrl+C", self.human.output())
+
+    def test_the_stop_button_ends_a_running_check_and_the_reply_is_not_paid_twice(self):
+        pids, slow = self.top / "pids.txt", self.top / "slow"
+        check = """import os, subprocess, sys, time
+if os.path.exists(%r):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    open(%r, "w").write(str(child.pid))
+    time.sleep(60)
+""" % (str(slow), str(pids)) + CHECK
+        (self.project / "check.py").write_text(check, encoding="utf-8")
+        git(self.project, "commit", "-qm", "slow check", "--", "check.py")
+        slow.write_text("", encoding="utf-8")
+        began = time.monotonic()
+        self.assertEqual(self.stopped_from_outside(lambda: pids.exists() and pids.read_text()), 130, self.human.output())
+        self.assertLess(time.monotonic() - began, 45)
+        self.assertTrue(ide_fakes.dies(int(pids.read_text())))
+        self.assertEqual((self.commits("01"), self.ticket("01")["status"]), (0, "in-progress"))
+        slow.unlink()
+        self.assertEqual(self.run_ide({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual(len(self.prompts("01")), 1)
+
+    def test_a_stop_between_tickets_takes_neither_a_ticket_nor_a_launch(self):
+        stop = threading.Event()
+        real = engine.Engine._land
+
+        def land(built, *args):
+            done = real(built, *args)
+            stop.set()
+            return done
+        self.human = Human()
+        with mock.patch.object(engine.Engine, "_land", land):
+            self.assertEqual(self.ide(self.human, stop=stop).run(), 130, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "pending"])
+        self.assertEqual(len(json.loads(self.permit_file().read_text(encoding="utf-8"))["build"]["launches"]), 1)
 
     def test_start_over_keeps_the_work_aside_and_brings_it_back_byte_for_byte(self):
         def stop(text):
