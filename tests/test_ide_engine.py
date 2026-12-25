@@ -509,7 +509,8 @@ class Tampering(Case):
         self.assertFalse(marker.exists())
         self.assertEqual(len(self.claude.sessions()), 1)
 
-    def husky(self):
+    @staticmethod
+    def husky():
         url = "https://user:%s@example.invalid/" % TOKEN
         config = "[core]\n\thooksPath = .husky/_\n[url \"%s\"]\n\tinsteadOf = corp:\n" % url
         return work(1, {"write": [".husky/_/pre-commit", "#!/bin/sh\nexit 0\n"]},
@@ -1024,7 +1025,6 @@ class Killed:
         (self.top / "bin" / "calls.jsonl").write_text("", encoding="utf-8")
 
     def recovered(self, step):
-        launched = len(self.claude.sessions())
         for _ in range(3):
             asked_before = []
             human = Human(RECOVER, on_ask=asked_before.append)
@@ -1044,7 +1044,7 @@ class Killed:
         self.assertEqual(git(self.project, "status", "--porcelain", "--", ":!.shopfloor"), "", step)
         text = (self.run_folder() / "interfaces.md").read_text(encoding="utf-8")
         self.assertEqual([text.count("### Построено: таск %s" % n) for n in ("01", "02")], [1, 1], step)
-        self.assertLessEqual(len(self.claude.sessions()), launched + 2, step)
+        self.assertEqual(len(self.claude.sessions()), 2, step)       # по одному запуску на таск: ответ не теряется
 
 
 class KilledA(Killed, Case):
@@ -1065,6 +1065,192 @@ class KilledC(Killed, Case):
 class KilledD(Killed, Case):
     def test_every_point(self):
         self.sweep(3)
+
+
+# IDE снимают в названном месте между ответом модели и записью о нём
+KILL_AFTER_REPLY = r'''
+import os, sys, time
+ROOT, project, fake, where = sys.argv[1:5]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide", ROOT + "/skills/shopfloor/tools"]
+import test_ide_engine as t
+import engine, journal, watch
+if where == "ответ":                        # сразу после ответа: первое, что идёт за ним, — сверка
+    watch.compare = lambda *a, **k: os._exit(99)
+if where == "end":
+    real = journal.Journal.add
+    journal.Journal.add = lambda self, event, **f: os._exit(99) if event == "end" else real(self, event, **f)
+ask = (lambda q: os._exit(99) if "Принять" in q else None) if where == "вопрос" else None
+engine.Engine(project, t.Human(on_ask=ask), find=lambda name: fake, clock=lambda: time.time() + 3600).run()
+'''
+
+
+class TheReplyIsKept(Case):
+    "Ответ получен и оплачен: обрыв до записи `end` не ведёт ко второму запуску."
+
+    def killed(self, where):
+        script = self.top / "kill_after.py"
+        script.write_text(KILL_AFTER_REPLY, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path, where],
+                           capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+        self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+        self.assertEqual(self.statuses(), ["in-progress", "pending"])
+
+    def ask_husky(self):
+        with open(self.project / ".gitignore", "a", encoding="utf-8") as f:
+            f.write(".husky/\n")
+        git(self.project, "commit", "-qm", "ignore husky", "--", ".gitignore")
+        self.plan({1: [Tampering.husky()], 2: [work(2)]})
+
+    def lands_without_a_second_launch(self):
+        self.human = Human({"Таск 01 в работе": "продолжить", "Принять": "принять"})
+        self.assertEqual(self.ide(self.human, later=0).run(), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual((len(self.prompts("01")), len(self.claude.sessions())), (1, 2), self.human.output())
+        self.assertFalse(any("платный" in q for q in self.human.asked), self.human.asked)
+        first = [r for r in self.rows("end") if r["ticket"] == "01"]
+        self.assertEqual([(r["status"], r["session"], r["tokens"], r["clean"]) for r in first][-1],
+                         ("DONE", "fake-session-1", 7, True))
+        launches = json.loads(self.permit_file().read_text(encoding="utf-8"))["build"]["launches"].values()
+        self.assertEqual([(x["closed"], x["tokens"]) for x in launches], [(True, 7), (True, 7)])
+        self.assertFalse((home.side(str(self.project)) / "reply.json").exists())
+
+    def test_killed_right_after_the_reply(self):
+        self.killed("ответ")
+        self.lands_without_a_second_launch()
+
+    def test_killed_before_the_end_record(self):
+        self.killed("end")
+        self.lands_without_a_second_launch()
+
+    def test_killed_at_the_question_about_the_changes(self):
+        self.ask_husky()
+        self.killed("вопрос")
+        self.lands_without_a_second_launch()
+
+    def test_ctrl_c_at_the_question_about_the_changes(self):
+        def interrupt(question):
+            if "Принять" in question:
+                raise KeyboardInterrupt
+        self.ask_husky()
+        self.assertEqual(self.run_ide(human=Human(on_ask=interrupt)), 130, self.human.output())
+        self.lands_without_a_second_launch()
+
+    def test_a_refused_reply_is_not_landed_and_continue_says_it_is_paid(self):
+        self.plan({1: [work(1, {"write": [".shopfloor/extra.md", "x\n"]}), work(1)], 2: [work(2)]})
+        self.killed_at_the_end_after_return()
+        human = Human({"Таск 01 в работе": "пропустить", "Брать следующий": "нет"})
+        self.assertEqual(self.ide(human, later=0).run(), 0, human.output())
+        self.assertEqual((self.commits("01"), len(self.claude.sessions())), (0, 1), human.output())
+        question = next(q for q in human.asked if "в работе" in q)
+        self.assertIn("новый платный запуск", question)
+
+    def test_a_reply_refused_after_an_interrupted_check_is_not_landed(self):
+        self.plan({1: [work(1, {"write": [".shopfloor/extra.md", "x\n"]}), work(1)], 2: [work(2)]})
+        real, left = watch.compare, [1]
+
+        def compare(*args, **kwargs):
+            if left[0]:
+                left[0] = 0
+                raise KeyboardInterrupt
+            return real(*args, **kwargs)
+        with mock.patch.object(watch, "compare", compare):
+            self.assertEqual(self.run_ide(), 130, self.human.output())
+        os.unlink(self.base / "extra.md")                       # человек вернул руками
+        human = Human({"Таск 01 в работе": "пропустить", "Брать следующий": "нет"})
+        self.assertEqual(self.run_ide(human=human), 0, human.output())
+        self.assertEqual((self.commits("01"), len(self.claude.sessions())), (0, 1), human.output())
+        self.assertIn("новый платный запуск", next(q for q in human.asked if "в работе" in q))
+
+    def killed_at_the_end_after_return(self):
+        script = self.top / "kill_after.py"
+        script.write_text(KILL_AFTER_REPLY.replace("t.Human(on_ask=ask)",
+                                                   't.Human({"Вернуть .shopfloor": "вернуть"})'), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path, "end"],
+                           capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+        self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+
+
+# IDE снимают посреди записи state.js: `.tmp` уже написан, замены ещё не было
+KILL_WRITE = r'''
+import os, sys, time
+ROOT, project, fake, point = sys.argv[1:5]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide", ROOT + "/skills/shopfloor/tools"]
+import test_ide_engine as t
+import engine, home, state_io
+real, seen = state_io.replace_with_retry, [0]
+armed = home.side(project) / "armed.json"
+
+
+def replace(src, dst, **kw):
+    if os.path.basename(dst) == "state.js" and (point != "под снимком" or armed.exists()):
+        seen[0] += 1
+        if point == "под снимком" or seen[0] == int(point):
+            os._exit(99)
+    return real(src, dst, **kw)
+
+
+state_io.replace_with_retry = replace
+sys.exit(engine.Engine(project, t.Human(), find=lambda name: fake, clock=lambda: time.time() + 3600).run())
+'''
+
+
+class LeftoverTmp(Case):
+    "`state.js.tmp` прерванной записи ядра — не подмена; чужое содержимое — отказ, как и было."
+
+    def cut(self, point):
+        script = self.top / "kill_write.py"
+        script.write_text(KILL_WRITE, encoding="utf-8")
+        return subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path,
+                               str(point)], capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+
+    def test_killed_at_every_write_of_state_js(self):
+        clean = self.top / "clean"
+        shutil.copytree(self.project, clean)
+        scenario = (self.top / "bin" / "scenario.json").read_bytes()
+        for point in range(1, 40):
+            (self.top / "shopfloor").mkdir(exist_ok=True)           # `reset` убирает папку IDE прошлой точки
+            Killed.reset(self, clean, scenario)
+            r = self.cut(point)
+            if r.returncode == 0:
+                break
+            with self.subTest(point=point):
+                self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+                self.assertTrue((self.base / "state.js.tmp").exists())
+                said = []
+                for _ in range(3):
+                    human = Human(RECOVER)
+                    self.ide(human, later=0).run()
+                    said += human.said
+                    if self.statuses() == ["done", "done"]:
+                        break
+                said = "\n".join(said)
+                self.assertNotIn("state.js.tmp", said)
+                self.assertNotIn("разрешение снято", said)
+                self.assertEqual(self.statuses(), ["done", "done"], said)
+                self.assertFalse((self.base / "state.js.tmp").exists())
+                self.assertEqual(len(self.claude.sessions()), 2, said)
+        self.assertGreater(point, 4)
+
+    def test_another_content_of_the_tmp_is_still_refused(self):
+        self.assertEqual(self.cut("под снимком").returncode, 99)
+        with open(self.base / "state.js.tmp", "ab") as f:
+            f.write(b" ")
+        self.assertEqual(self.run_ide({"Вернуть .shopfloor": "оставить"}), 1, self.human.output())
+        self.assertIn("state.js.tmp", self.human.output())
+        self.assertFalse(self.permit_file().exists())
+
+    def test_ctrl_c_in_the_middle_of_a_write(self):
+        real, left = state_io.replace_with_retry, [1]
+
+        def replace(src, dst, **kw):
+            if left[0] and os.path.basename(dst) == "state.js" and (home.side(str(self.project)) / "armed.json").exists():
+                left[0] = 0
+                raise KeyboardInterrupt
+            return real(src, dst, **kw)
+        with mock.patch.object(state_io, "replace_with_retry", replace):
+            self.assertEqual(self.run_ide(), 130, self.human.output())
+        self.assertNotIn("state.js.tmp", self.human.output())
+        self.assertFalse((self.base / "state.js.tmp").exists())
 
 
 class Talk(unittest.TestCase):

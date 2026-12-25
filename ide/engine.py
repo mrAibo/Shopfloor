@@ -53,6 +53,8 @@ RULES = ("Ты исполнитель одного таска. Работай т
          "проверки. Файлы в `.shopfloor/` не меняй. Ответ — по договору ниже, первой строкой `STATUS: …`.")
 FOLLOWUP = ("Ответ не разобран. Ничего не переделывай: верни отчёт по договору — строки `STATUS:`, `FILES:`, `TESTS:`, "
             "`INTERFACES:`, `REQUIREMENTS:`, `CONCERNS:`, `BLOCKERS:`.")
+PAID = " «продолжить» — это новый платный запуск модели."
+REPLY = "reply.json"         # в `.run`: ответ модели, ещё не прошедший сверку, — обрыв не оплачивается второй раз
 CONTINUE = "Запуск прервался до ответа. Проверь, что уже сделано в дереве, доделай и верни ответ по договору."
 LIMITS = ("Пределы: один запуск может превысить остаток минут, токенов и долларов — предел программы мягкий; сумма в "
           "долларах — оценка программы, не потолок и не счёт; субагентов внутри сессии число запусков не видит.\n"
@@ -104,6 +106,7 @@ class Engine:
         self.pause = 2.0                         # между повторами при занятом state.lock
         self.seen = self.armed = self.consent = self.permits = self.run_id = None
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
+        self.before = []                         # state.sha, каким его оставил прошлый запуск IDE
         self.concerns, self.spent, self.why = [], [], {}
 
     def say(self, text):
@@ -170,6 +173,7 @@ class Engine:
             known = (self.side / "state.sha").read_text(encoding="ascii").split()
         except FileNotFoundError:
             known = []
+        self.before = known
         if self.seen and self.seen not in known:
             written = os.stat(os.path.join(self.base, "state.js")).st_mtime
             if self.clock() - written < FRESH:
@@ -235,8 +239,18 @@ class Engine:
             finally:
                 run_core.on_write = None
                 if ours:
+                    self._drop_own_tmp()                   # прерванная запись: пока её отпечаток ещё помнится
                     self._remember()
             time.sleep(self.pause)
+
+    def _drop_own_tmp(self):
+        """`state.js.tmp` с тем, что писало само ядро, — след прерванной записи, а не подмена: убрать. Другое
+        содержимое и ссылка остаются сверке."""
+        path = os.path.join(self.base, "state.js.tmp")
+        written = {*self.before, *self.own, *((self.armed or {}).get("wrote", {}).get("state.js") or ())} - {None}
+        if watch.current(path) in written and watch.link_target(path) is None:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
 
     # ── снимок и сверка ─────────────────────────────────────────────────────
 
@@ -293,6 +307,8 @@ class Engine:
 
     def _report_changes(self, found):
         lines = found.fatal + found.ask + found.commits
+        if found.fatal:
+            self._reject_reply()                   # до вопросов: «вернуть» снимает снимок, обрыв забыл бы отказ
         if watch.ide_tree(self.home) != self.armed["snapshot"]["ide"]:      # до первой своей записи в папку IDE
             self.armed["foreign"] = lines          # её IDE не возвращает: пока человек не разобрался, прогон стоит
             with contextlib.suppress(FileNotFoundError):
@@ -365,11 +381,14 @@ class Engine:
             self.armed = json.loads(path.read_text(encoding="ascii"))
             self.armed["ticket"], self.armed["phase"], self.armed["dir"], self.armed["snapshot"]["ide"]
         except FileNotFoundError:
+            self._drop_own_tmp()
+            self._recover_reply()
             return
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise Stop("снимок перед кодом модели не читается: проверь руками git status, .git/config, хуки, "
                        ".claude/ и .shopfloor/, потом удали %s" % path) from exc
         self.armed.setdefault("wrote", {})                  # снимок прежней версии IDE
+        self._drop_own_tmp()
         if self.armed.get("foreign"):
             self.say("Прошлый запуск (таск %s) остановлен, тогда изменилось:" % self.armed["ticket"])
             for line in self.armed["foreign"]:
@@ -380,6 +399,7 @@ class Engine:
         self.say("Прошлый запуск (таск %s) не сверен до конца: сначала сверка." % self.armed["ticket"])
         if self._judge() == "stop":
             raise Stop("пока не сверено, IDE дальше не идёт")
+        self._recover_reply()
 
     def _interrupted(self):
         self._quiet()
@@ -643,7 +663,9 @@ class Engine:
         dirty = aside.changed(self.project)
         for row in dirty[:20]:
             self.say("  %s %s" % row)
-        answer = self.human.ask("Таск %s в работе. Что делать?" % ident,
+        last = next((r for r in reversed(self._rows(ident)) if r["event"] in ("start", "end")), {})
+        landable = last.get("event") == "end" and last.get("status") in DONE and last.get("clean")
+        answer = self.human.ask("Таск %s в работе. Что делать?%s" % (ident, "" if landable else PAID),
                                 ["продолжить", "начать заново", "пропустить", "остановить"])
         if answer == "пропустить":
             self.why[ident] = "пропущен по твоему ответу"
@@ -654,8 +676,7 @@ class Engine:
             return self._work(ident, self._task(ident), None)
         if answer != "продолжить":
             raise Stop("остановлено: таск %s остаётся в работе" % ident)
-        last = next((r for r in reversed(self._rows(ident)) if r["event"] in ("start", "end")), {})
-        if last.get("event") == "end" and last.get("status") in DONE and last.get("clean"):
+        if landable:
             return self._finish(ident, last.get("note"))        # ответ уже есть: платный запуск не повторяется
         session = last.get("session")
         prompt = CONTINUE if session else (self._task(ident)
@@ -697,11 +718,14 @@ class Engine:
         task = executors.Task("Таск %s. %s" % (ident, prompt), self.project, model, effort, checks=checks,
                               session=session, approved=self.approved, opus=opus)
         launch = self._take()
+        self._drop_reply()
         self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=model)
         outcome, verdict = None, "stop"
         try:
             self._arm(ident, "executor")
             outcome = self.executor.run(task, launch, ask=self.human.ask, feed=self.say, stop=self.stop)
+            self._save_reply(dict(self._row(ident, launch.ident, outcome), seconds=outcome.usage.seconds,
+                                  rejected=False))
             verdict = self._quiet() if outcome.ended == "stopped" else self._judge()
         finally:
             if self.armed and not self.armed["reported"]:
@@ -711,17 +735,63 @@ class Engine:
             raise Stop("сборка остановлена после сверки")
         return outcome, verdict
 
-    def _end(self, ident, launch, outcome, verdict):
+    def _row(self, ident, launch, outcome):
+        """Запись `end` запуска, без итога сверки."""
         reply = outcome.reply if outcome else None
         usage = outcome.usage if outcome else None
-        if usage:
-            self.spent.append(usage)
-        self.journal.add("end", run=self.run_id, ticket=ident, launch=launch.ident,
-                         ended=outcome.ended if outcome else "crash", session=outcome.session if outcome else None,
-                         status=reply.status if reply else None, clean=verdict != "stop",
-                         note=self._note_of(reply) if reply else "", tokens=usage.tokens if usage else None,
-                         usd=usage.usd if usage else None)
-        self.permits.close(launch, usage)
+        return dict(run=self.run_id, ticket=ident, launch=launch,
+                    ended=outcome.ended if outcome else "crash", session=outcome.session if outcome else None,
+                    status=reply.status if reply else None,
+                    note=run_core.redact_secrets(self._note_of(reply))[0] if reply else "",
+                    tokens=usage.tokens if usage else None, usd=usage.usd if usage else None)
+
+    def _end(self, ident, launch, outcome, verdict):
+        if outcome and outcome.usage:
+            self.spent.append(outcome.usage)
+        clean = verdict != "stop"
+        self.journal.add("end", clean=clean, **self._row(ident, launch.ident, outcome))
+        self.permits.close(launch, outcome.usage if outcome else None)
+        if clean or (self._saved_reply() or {}).get("rejected"):
+            self._drop_reply()                    # иначе ответ ждёт: человек разберётся, и он сядет без запуска
+
+    # ── ответ, переживающий обрыв ──
+
+    def _save_reply(self, saved):
+        watch.write_file(str(self.side / REPLY), json.dumps(saved).encode("ascii"))
+
+    def _saved_reply(self):
+        """Сохранённый ответ; нет, не читается или не той формы — None."""
+        try:
+            saved = json.loads((self.side / REPLY).read_text(encoding="ascii"))
+            saved["run"], saved["launch"], saved["seconds"], saved["rejected"], saved["tokens"], saved["usd"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return saved
+
+    def _drop_reply(self):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self.side / REPLY)
+
+    def _reject_reply(self):
+        saved = self._saved_reply()
+        if saved:
+            self._save_reply(dict(saved, rejected=True))
+
+    def _recover_reply(self):
+        """Запуск оборвался после ответа модели: запись `end` и расход — из сохранённого. Звать только без снимка:
+        до сверки в папку IDE не пишется."""
+        saved = self._saved_reply()
+        if not saved:
+            return
+        seconds, rejected = saved.pop("seconds"), saved.pop("rejected")
+        if not any(r["event"] == "end" and r.get("launch") == saved["launch"] and r.get("clean")
+                   for r in self.journal.read()):
+            self.journal.add("end", clean=not rejected, **saved)
+        with contextlib.suppress(permits.PermitError):       # испорченный файл разрешений спросит новое сам
+            permits.Permits(self.home, saved["run"], self.clock).close(
+                permits.Launch(saved["launch"], "build", 0, 0),
+                permits.Usage(saved["tokens"], saved["usd"], seconds))
+        self._drop_reply()
 
     @staticmethod
     def _note_of(reply):

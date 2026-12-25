@@ -28,6 +28,10 @@ def main(argv):
             return answer("ask", "файл обстановки лежит в проекте: агент мог его изменить")
         decision = rights.decide(scene._replace(cwd=event.get("cwd") or scene.cwd), event["tool_name"],
                                  event["tool_input"])
+        # вопрос о разрешении решается уже от корня и молча пропустил бы то, что из этой папки требует человека
+        if decision.verdict == "ask" and rights.decide(scene, event["tool_name"], event["tool_input"]).verdict == "allow":
+            return answer("deny", 'из этой папки так нельзя: вернись в корень проекта (cd "%s") и повтори'
+                          % scene.root.replace("\\", "/"))
         if decision.verdict != "allow":
             answer(decision.verdict, decision.reason)
     except BaseException:                                  # упавший хук Claude Code пропускает — поэтому всё ловим

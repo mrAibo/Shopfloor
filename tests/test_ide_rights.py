@@ -664,6 +664,7 @@ class Hook(Case):
         answer = json.loads(done.stdout.decode("utf-8"))["hookSpecificOutput"]
         self.assertEqual(answer["hookEventName"], "PreToolUse")
         self.assertTrue(answer["permissionDecisionReason"])
+        self.reason = answer["permissionDecisionReason"]
         return answer["permissionDecision"]
 
     def event(self, command, **more):
@@ -678,6 +679,22 @@ class Hook(Case):
 
     def test_the_folder_of_the_request_counts(self):
         self.assertEqual(self.hook(self.event("cat config", cwd=str(self.project / ".ssh"))), "deny")
+
+    def test_a_link_out_of_the_project_from_a_subfolder_is_refused_with_the_way_back(self):
+        outside, sub = self.top / "снаружи", self.project / "sub"
+        put(outside / "file.txt")
+        put(sub / "keep.txt")
+        Bypass.link(self, outside, sub / "link")
+        root = str(self.project).replace("\\", "/")
+        for tool, data in (("Bash", {"command": "cat link/file.txt"}), ("Bash", {"command": "echo x > link/new.txt"}),
+                           ("Read", {"file_path": "link/file.txt"}),
+                           ("Write", {"file_path": "link/new.txt", "content": "x"})):
+            with self.subTest(tool=tool, data=data):
+                event = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": data, "cwd": str(sub)}
+                self.assertEqual(self.hook(event), "deny")
+                self.assertIn('cd "%s"' % root, self.reason)
+        self.assertIsNone(self.hook(self.event('cd "%s"' % root, cwd=str(sub))))      # подсказка выполнима
+        self.assertEqual(self.hook(self.event("git push", cwd=str(sub))), "ask")      # и от корня спросили бы
 
     def test_any_failure_asks(self):
         for raw in (b"", b"{", b"[]", b"null", b'{"tool_input": {}}', b"\xff\xfe\x00"):
