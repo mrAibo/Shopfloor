@@ -95,6 +95,18 @@ GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "
 GIT_TREE = ("checkout", "restore", "rm", "mv", "clean", "apply", "switch", "reset", "stash", "merge", "rebase", "pull",
             "cherry-pick", "revert")                     # меняют рабочие файлы
 GIT_TEXT = ("-m", "--message", "--grep", "--author", "--committer", "-S", "-G", "--format", "--pretty", "--trailer")
+# какая команда какой из них берёт значением отдельным словом (проверено git 2.51); иначе слово за ключом судится
+_SEARCH = ("--grep", "--author", "--committer", "-S", "-G")
+_MESSAGE = ("-m", "--message")
+GIT_VALUE = {"log": _SEARCH, "show": _SEARCH, "diff": _SEARCH, "shortlog": ("--grep", "--author", "-S", "-G"),
+             "blame": ("--grep", "--author", "--committer", "-G"),       # `-S` здесь берёт файл, а не текст
+             "rev-list": ("--grep", "--author", "--committer"), "ls-files": ("--format",),
+             "commit": _MESSAGE + ("--author", "--trailer"), "tag": _MESSAGE, "merge": _MESSAGE, "stash": _MESSAGE,
+             "notes": _MESSAGE, "commit-tree": _MESSAGE}
+# ключи без значения. Был раньше любой другой — следующий ключ мог стать его значением (`--since --grep файл`, и даже
+# `--since --source --grep файл`: `--source` git вынимает раньше), поэтому слово за ключом судится
+GIT_BARE = re.compile(r"-(?:[aipqsEFP]|\d+)|--(?:all|oneline|graph|reverse|follow|no-merges|first-parent|stat|patch|name-only|"
+                      r"name-status|all-match|invert-grep)")
 # ключи `git log`, с которыми содержимое файлов не печатается; с любым другим (-p, -U5, --cc, --binary, -L…) — может
 LOG_PLAIN = re.compile(
     r"-(?:\d+|n\d*|[SG].*|[iEFPgqsz])|--(?:oneline|graph|all|branches|tags|remotes|reverse|follow|walk-reflogs|merges|"
@@ -317,6 +329,9 @@ def _read(ctx, word, names=False):
 
 def _write(ctx, word, whole=False):
     """Запись по пути; `whole` — удаление или перенос целиком: нельзя задеть сам проект."""
+    if getattr(word, "mask", False):                      # имена подставит bash: судим и то, что он подставит
+        return _worst([_ask("куда пишется вывод, заранее не видно")]
+                      + [_write(ctx, m, whole) for m in _expand(word, ctx.cwd)[0]])
     if word == "/dev/null" or (os.name == "nt" and str(word).casefold() == "nul"):
         return ALLOW
     lexical, real = _full(word, ctx.cwd)
@@ -685,21 +700,24 @@ def _git(ctx, args):
         return _worst(found + [_git_grep(ctx, rest)])
     if verb not in GIT_READ:
         found.append(_ask("эта команда git меняет индекс, историю или уходит в сеть"))
-    paths, skip = [], ""
-    for arg in rest:
-        if skip:
-            if skip == "output":
-                found.append(_write(ctx, arg))
-            skip = ""
-        elif arg in GIT_TEXT and not (verb == "blame" and arg == "-S") or re.fullmatch(r"-[a-z]*m", arg):
-            skip = "text"
+    paths, takes, written = [], False, False
+    keys = GIT_VALUE.get(verb, ())
+    for i, arg in enumerate(rest):
+        value, takes = takes, False
+        if written and not arg.startswith("-"):             # файл `--output`: до него git пускает и другие ключи
+            found.append(_write(ctx, arg))
+        if value and not arg.startswith("-"):              # ключ судится всегда, чьим бы значением он ни был
+            continue
+        if (arg in keys or "-m" in keys and re.fullmatch(r"-[a-z]+m", arg)) and (verb not in GIT_READ or all(
+                not a.startswith("-") or "=" in a or GIT_BARE.fullmatch(a) for a in rest[:i])):
+            takes = True
         elif arg == "--output":
-            skip = "output"
+            written = True
         elif arg.startswith("--output="):
             found.append(_write(ctx, arg.split("=", 1)[1]))
         elif verb == "blame" and arg.startswith("-S"):      # здесь это файл со списком ревизий, а не текст
             paths += [arg[2:]] if arg[2:] else []
-        elif verb == "log" and arg.startswith("-L") and ":" in arg:     # `-L1,3:файл` слитно
+        elif verb in ("log", "show", "whatchanged") and re.match(r"-q*L.*:", arg):     # `-L1,3:файл` слитно
             paths.append(arg.rsplit(":", 1)[1])
         elif arg.startswith("-"):
             if arg in ("--ext-diff", "--textconv"):
@@ -718,8 +736,8 @@ def _git(ctx, args):
             found.append(_operand(ctx, word))
         else:
             found.append(_read(ctx, path))
-        after = _segments(path.split(":", 1)[1]) if ":" in path else []
-        if after and _key_name(after[-1]):                  # РЕВИЗИЯ:файл
+        after = map(_segments, path.split(":")[1:])         # РЕВИЗИЯ:файл, :функция:файл
+        if any(parts and _key_name(parts[-1]) for parts in after):
             found.append(_deny(KEY_REFUSED))
         if verb in GIT_TREE:
             why = _protected(ctx, *_full(path, ctx.cwd))
@@ -832,8 +850,11 @@ def _reader(ctx, base, args, names=False):
         else:
             operands.append(arg)
     found += [_operand(ctx, w, names) for w in operands]
-    if base in ("uniq", "xxd") and len(operands) > 1:       # второй файл у них — выходной
-        found.append(_write(ctx, operands[1]))
+    if base in ("uniq", "xxd"):                            # второй файл у них — выходной, в том числе из одной маски
+        masked = any(getattr(w, "mask", False) for w in operands)
+        files = [f for w in operands for f in (getattr(w, "mask", False) and _expand(w, ctx.cwd)[0] or [w])]
+        if len(files) > 1:                                 # порядок имён у bash свой: с маской судим все
+            found += [_write(ctx, f) for f in (files if masked else files[1:])]
     if base == "jq" and any(re.search(r"(?<![\w./-])env(?!\.json|[\w-])|\$ENV\b", a) for a in args):
         found.append(_ask("jq читает переменные окружения"))
     if base == "diff":

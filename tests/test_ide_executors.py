@@ -372,6 +372,24 @@ class Permission(Case):
         self.run_task(self.task(approved=set()), ask=human.ask, steps=[bash(command), {"result": {}}])
         return screen.getvalue(), [r[1] for r in self.replies()]
 
+    def test_a_file_path_is_not_a_secret_but_a_value_still_is(self):
+        for path in ("tests/auth/token/test_refresh_rotation_flow_handler.py",
+                     r"tests\auth\token\test_refresh_rotation_flow_handler.py",
+                     "src/secret/SecretRotationIntegrationTestSuite.java",
+                     "web/key/oauth2_refresh_rotation_flow_handler.spec.ts::rotates",
+                     "db/password/2024_10_01_create_password_reset_tokens_table.php"):
+            line = "python -m pytest " + path
+            self.assertEqual(claude.mask_secrets(line), line)
+        value = "aB3dE5fG7h" * 4
+        for line in ("token=%s" % value, "key/%s" % value, "secret/%s.json" % value, "tests/token/%s.py" % value,
+                     "token/" + "abcdefgh" * 5,                          # без расширения это не файл
+                     "key/0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c.pem",
+                     "password: correct_horse_battery_staple_and_more.txt",   # путь не начинается с ключевого слова
+                     "token/abcdefgh_abcdefgh_abcdefgh_abcdefgh=%s.py" % value):
+            self.assertIn("[REDACTED:SECRET]", claude.mask_secrets(line), line)
+        long = "a" * 5000 + "1!"                                         # разбор не зависает на длинном имени
+        claude.mask_secrets("token/%s.py" % long)
+
     def test_a_mask_hides_only_the_value_and_then_yes_is_not_accepted(self):
         key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj"
         for command, value, tail in (

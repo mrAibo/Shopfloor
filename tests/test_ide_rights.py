@@ -500,6 +500,42 @@ class Options(Case):
                             "sed 'w %s' src/app.py" % state, "cp --target=.git src/app.py", "rm --recurs ."],
                    roles=("executor",))
 
+    def test_a_git_key_before_it_hides_no_output_and_no_key(self):
+        state = ".shopfloor/state.js"
+        self.table("deny", [
+            # эти ключи значения отдельным словом не берут: дальше идёт ключ или файл
+            "git log -m --output=%s" % state, "git log --pretty --output=%s" % state,
+            "git show --trailer --output=%s" % state,
+            "git log -m -L1,1:key.pem", "git diff -m .env", "git diff --pretty .env", "git diff --message .env",
+            "git diff --format .env x --no-index", "git log --trailer .env", "git shortlog --committer .env",
+            "git blame --pretty key.pem", "git log --output -m %s" % state,
+            # берут, но сам ключ уже съеден предыдущим, и слово после него — файл
+            "git log -p --since --grep key.pem", "git log -p --decorate-refs --grep key.pem",
+            "git log -p --since --source --grep key.pem", "git log --since -q --grep key.pem",
+            "git blame --since -s --grep key.pem",
+            # значение-ключ всё равно судится как ключ
+            "git log --grep --output=%s" % state, "git log -S -L1,1:key.pem",
+            # между `--output` и файлом git пропускает другие ключи
+            "git log --output -q %s" % state, "git log --output --decorate-refs foo %s" % state,
+            # `-L` есть и у show, и в пучке с -q, и по имени функции
+            "git show -L1,1:key.pem", "git log -qL1,1:key.pem -p", "git log -L :x:key.pem", "git show -L:x:key.pem",
+            # здесь `-m` — не сообщение
+            "git checkout -m %s" % state, "git restore -m %s" % state, "git log -m --output=.git/config"])
+        self.table("ask", ["git log -m --output=../x", "git log --pretty --output ../x", "git commit -m .env",
+                           "git commit -am 'rotate server.key'", "git stash push -m .env", "git log -m --ext-diff"])
+        self.table("allow", ["git log -m", "git log -m -p", "git log --pretty", "git log --grep .env",
+                             "git log --all --grep .env", "git log -5 --grep .env",
+                             "git log -i --author .env", "git show -G .env",
+                             "git diff -S .env", "git log --since=1.day --grep .env", "git rev-list --grep .env HEAD",
+                             "git ls-files --format .env", "git blame -G .env README.md"])
+
+    def test_a_mask_names_the_output_file_too(self):
+        put(self.project / ".claude/settings.local.json", "{}")
+        self.table("deny", ["sort -o .shopfl*/state.js src/app.py", "git diff --output .shopfl*/state.js",
+                            "sort -o .shopfloor/state.j? src/app.py", "uniq src/app.py .shopfl*/state.js",
+                            "uniq .claude/settings*"])
+        self.table("ask", ["sort -o src/ap? src/app.py", "git diff --output src/*.py"])
+
     def test_an_option_that_prints_a_file_of_keys(self):
         self.table("deny", ["git blame --contents=.env README.md", "git blame --ignore-revs-file=.env README.md",
                             "git log --pathspec-from-file=.env", "git diff --no-index src .", "tree --fromfile .env",

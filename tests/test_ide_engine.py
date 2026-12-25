@@ -310,6 +310,34 @@ class Admission(Case):
         self.assertNotIn("pw-sekret", human.output())
         self.assertFalse(any("Согласен" in q for q in human.asked))
 
+    def test_a_long_file_path_in_a_check_line_is_no_secret(self):
+        long = "tests/auth/token/test_refresh_rotation_flow_handler.py"
+        path = self.run_folder() / "interfaces.md"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("check.py`", "check.py %s`" % long), encoding="utf-8")
+        self.assertEqual(self.run_ide(), 0, self.human.output())
+        self.assertIn(long, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"])
+
+    def allow_rules(self, *rules):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text(json.dumps({"permissions": {"allow": list(rules)}}), encoding="utf-8")
+
+    def test_a_key_header_in_one_rule_hides_none_of_the_next(self):
+        self.allow_rules("Bash(grep -e '-----BEGIN PRIVATE KEY-----' src)", "Bash(git push:*)")
+        human = self.refused("без согласия", Human({"Согласен": "нет"}))
+        self.assertIn("BEGIN PRIVATE KEY-----' src)", human.output())
+        self.assertIn("Bash(git push:*)", human.output())
+
+    def test_a_secret_in_a_rule_is_hidden_and_cannot_be_agreed(self):
+        key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+        self.allow_rules("Bash(echo -----BEGIN PRIVATE KEY-----%s)" % key, "Bash(git push:*)")
+        human = self.refused("секрет")
+        self.assertNotIn(key, human.output())
+        self.assertIn("Bash(git push:*)", human.output())
+        self.assertFalse(any("Согласен" in q for q in human.asked))
+
     def test_no_consent_no_build(self):
         self.refused("без согласия", Human({"Согласен": "нет"}))
         self.refused("разрешени", Human({"Выдать разрешение": "нет"}))

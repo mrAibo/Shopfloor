@@ -451,8 +451,11 @@ class Engine:
         lines = watch.check_lines(self.base, state)
         self.say("При посадке выполнятся (действуют только после «да»):")
         self._say_lines(lines)
-        if rules.allow:
-            self.say("Правила проекта разрешают агенту без вопроса: " + ", ".join(rules.allow))
+        if rules.allow:                                    # по одному: скрытое в правиле не прячет следующие
+            self.say("Правила проекта разрешают агенту без вопроса:")
+            if self._say_lines(rules.allow):
+                raise Stop("в разрешающем правиле .claude/settings.json секрет — на экране он скрыт, и «да» на "
+                           "невидимое не принимается. Убери значение из правила и запусти IDE снова")
         for warning in probe.warnings:
             self.say(warning)
         self.say(LIMITS)

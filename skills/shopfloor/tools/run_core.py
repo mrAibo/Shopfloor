@@ -461,12 +461,35 @@ SECRET_VALUES = {name: re.compile(rx) for name, rx in (
 )}
 
 
+_PATH_CHARS = re.compile(r"[\w./\\-]+")
+
+
+def _readable(part):
+    """Обычное слово имени файла, а не кусок случайного значения: `test`, `RotationFlow`, `oauth2`, `v2`, `0001`."""
+    return bool(re.fullmatch(r"[A-Za-z]?[0-9]{0,8}", part)) or all(
+        len(w) <= 3 if w.isdigit() else len(w) > 1
+        for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+|.", part))
+
+
+def _file_path(m, start):
+    """Находка общей формы — имя файла, а не значение: от ключевого слова идёт один путь с расширением, и всё с
+    `start` в нём сложено из обычных слов."""
+    path = _PATH_CHARS.match(m.string, m.start())
+    return bool(path and path.end() >= m.end() and re.search(r"\.[A-Za-z]{1,5}$", path[0])
+                and all(map(_readable, re.split(r"[/\\._-]+", path[0][start:]))))
+
+
 def mask_secrets(text):
-    """Текст для вопроса человеку: спрятано только значение секрета, хвост команды и причина видны.
-    Вернулось не то, что пришло, — человек видит не всё, и «да» на это принимать нельзя."""
+    """Текст для вопроса человеку: спрятано только значение секрета, хвост команды и причина видны; путь к файлу —
+    не секрет. Вернулось не то, что пришло, — человек видит не всё, и «да» на это принимать нельзя."""
     for name, rx in SECRET_SHAPES:
         mark, value = "[REDACTED:%s]" % name, SECRET_VALUES.get(name)
-        text = rx.sub(lambda m: value.sub(mark, m[0]) if value else mark, text)
+
+        def hide(m):
+            if name == "SECRET" and _file_path(m, value.search(m[0]).start()):
+                return m[0]
+            return value.sub(mark, m[0]) if value else mark
+        text = rx.sub(hide, text)
     return text
 
 
