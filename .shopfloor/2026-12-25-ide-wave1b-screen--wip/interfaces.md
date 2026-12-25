@@ -21,39 +21,48 @@
 - Тест на новый код сначала красный. Windows и Linux: CI гоняет обе, 3.11 и 3.13.
 - Комментарии и тексты — по-русски, коротко, имена — по-английски; стиль соседнего кода. Лишних слоёв, настроек и «на будущее» не добавлять.
 - Страница: HTML, CSS, JavaScript без библиотек и CDN; текст модели и проекта на страницу только через `textContent`, не `innerHTML`. Все подписи — в `ide/page/strings.ru.js`. Страницу проверять в браузере, а не только тестом шаблона.
+- Порядок тасков: 01 → 02 → 03 → 07 → 04 → 05 → 06.
+- **После посадки 01 остановиться** (слова пользователя): `ap.py ask action --note "запусти py -3 ide/probe.py --execute --only и и пришли вывод"`, сказать это в чате и не начинать 02, пока вывода нет. Пробу запускает только пользователь.
 
 ## Границы, решённые в спецификации
 
 ### Защита субагентов (T01)
 
 - `claude_stream.command(...)` добавляет `--forward-subagent-text`.
-- `claude_stream.ModelGuard(opus_main=False, opus_sub=False)`: `check(event) -> str | None` — причина остановки словами. Смотрит `init.model`, `message.model` (по `parent_tool_use_id` — субагент), `tool_use_result.resolvedModel` / `modelsUsed` / `status == "remote_launched"`, ключи `result.modelUsage`; законченный субагент, чью модель ничего не назвало, — тоже причина.
+- `claude_stream.ModelGuard(opus_main=False, opus_sub=False)`: `check(event) -> str | None` — причина остановки словами. Смотрит `init.model`, `message.model` (по `parent_tool_use_id` — субагент), `tool_use_result.resolvedModel` / `modelsUsed` / `status == "remote_launched"`, ключи `result.modelUsage`; отработавший субагент, чью модель ничего не назвало, — тоже причина. Отклонённый или не запустившийся вызов (ошибочный `tool_result`, ни сообщения с его `parent_tool_use_id`, ни события задачи, ни `agentId`) причиной не является.
 - `rights.decide`: `isolation: remote` — deny (рядом с `fork`).
 
 ### Сервер и страница (T02)
 
-- `ide/serve.py`: `main(argv) -> int`; `python ide/serve.py --project ПУТЬ [--port N]`. Модуль называется `serve`, не `server`.
+- `ide/serve.py`: `main(argv, browser=webbrowser.open) -> int`; `python ide/serve.py --project ПУТЬ [--port N] [--url]`. Адрес с токеном в консоль — только с `--url`. Ctrl+C убивает процессы всех открытых сессий модели. Модуль называется `serve`, не `server`.
 - `ide/web.py`: `Hub` — тот же договор, что `console.Console` (`say`, `ask`, `text`), плюс `choose(question: dict) -> str | None`; `emit(kind, data) -> int`, `since(seq) -> [event]`, `answer(card: int, value: str) -> bool`, `close()`. `make_server(hub, app, token, port=0)`; `app` — объект с `state() -> dict` и `action(name, data) -> dict`.
 - Запросы: `GET /`, статика из `ide/page/`, `GET /api/state`, `GET /api/events` (SSE, `Last-Event-ID`), `POST /api/answer`, `POST /api/action`. Всё, кроме статики, — только с `?t=<токен>`; `POST` — ещё `Origin` и `application/json`. Образец — `make_server` в `ap.py`.
 - `Engine(project, human, find=None, clock=time.time, stop=None)` — подпись не меняется.
 
-### Планирование (T03)
+### Ограды сессии (T03)
 
-- `ide/firstrun.py`: `check(project, find=None) -> [(name, ok, todo)]`.
-- `ide/plan.py`: `skill_copy(folder) -> (add_dir, skill_dir)`; `Planning(project, human, …)` — задача, ходы, карточки ожиданий; `digest(project) -> str`; `approved(project) -> bool` (запись в папке IDE). Один ход сессии — один запуск из разрешения `plan`, следующий — `--resume`.
-- `ide/manifest_guard.py`: `rows(base) -> list`, `violations(before, after, words, approved) -> [str]`.
+- `ide/plan.py`: `digest(project) -> str` (исходные таски, `spec.md`, строки проверки), `approve(project)`, `approved(project) -> bool` — запись в папке IDE.
+- `ide/manifest_guard.py`: `rows(base) -> list`, `violations(before, after, words, approved) -> [str]`, `restore(base, before, ids)`; `words` — только набранное пользователем.
+- Ожидание хук читает из `state.js` на каждый запрос; `rights.Scene` несёт ответы пользователя парами (вид ожидания, `since`).
 - `rights.Scene` получает `readable: tuple = ()` и `scratch: str = ""`; роли `planner` и `review` пишут только `.shopfloor/`, `docs/`, `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `.gitignore`, `.env.example` и `scratch`.
 - `executors.Task` получает `add_dir`, `readable`, `scratch`; `Claude.run(..., choose=None)`.
 - `watch`: сверка сессии планировщика и ревью — те же снимки, изменения в разрешённых им путях не считаются.
+
+### Первая проверка и окно планирования (T07)
+
+- `ide/firstrun.py`: `check(project, find=None) -> [(name, ok, todo)]`, в том числе `user.name` и `user.email` у git.
+- `ide/plan.py`: `skill_copy(folder) -> (add_dir, skill_dir)`; `Planning(project, human, …)` — задача, ходы, карточки ожиданий. Один ход сессии — один запуск из разрешения `plan`, следующий — `--resume`.
+- Запись о сессии в папке IDE: роль, id сессии, неотвеченная карточка, набранные ответы; пишется до показа карточки. Ревью (T05) пользуется ею же.
 
 ### Таблица плана (T04)
 
 - `ide/views.py`: `plan_rows(project) -> [dict(id, title, difficulty, model, effort, advised_model, advised_effort, reviewer, reason, status)]`.
 - `run_moves.route_ticket(base, ids, model=, effort=, reason=, planned=True)` — обычный прогон, только `pending`, пишет маршрут без профиля; иначе `RunError`. `ap.py` не меняется.
+- Запись из окна идёт через движок (`Engine`), под снимком — после сверки: запись мимо него движок считает чужой.
 
 ### Ревью и сдача (T05)
 
-- `ide/review.py`: `point(engine, ident)`, `land_run(engine)` — сессии роли `review`, запуски из разрешения `build`; F-таски ведёт цикл движка.
+- `ide/review.py`: `point(engine, ident)`, `land_run(engine)` — сессии роли `review`, запуски из разрешения `build`; F-таски ведёт цикл движка. В `manual` ожидание `accept` закрывает только IDE по кнопке (`run_core.answer`); `answered` по нему и `finish` без него от сессии — deny.
 
 ### Результат и слова (T06)
 

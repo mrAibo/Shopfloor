@@ -20,7 +20,7 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-25T20:18:07+01:00",
+  "updatedAt": "2026-12-25T20:31:40+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -97,9 +97,9 @@ window.STATE =
     }
   ],
   "requirements": {
-    "total": 41,
+    "total": 49,
     "done": 0,
-    "inTicket": 41,
+    "inTicket": 49,
     "inSpec": 0,
     "placeholder": 0,
     "deferred": 0,
@@ -114,7 +114,9 @@ window.STATE =
         "R02",
         "R03",
         "R04",
-        "R05"
+        "R05",
+        "R42",
+        "R49"
       ],
       "blockedBy": [],
       "wave": 1,
@@ -132,7 +134,7 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "aa918a6cf6cfef6069c8338bdb8d5891859ce71b6b64856f4063d57e1438f009",
+      "fingerprint": "dad8cdc0cceeec79ca6fb3281c2a961f51a38e46a534437b2b40bc93ed329ff9",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -155,7 +157,7 @@ window.STATE =
         "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=от проверки зависит, на чьи деньги и какой моделью идёт работа, разбор потока чужой программы, отказ должен быть в сторону остановки",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "aa918a6cf6cfef6069c8338bdb8d5891859ce71b6b64856f4063d57e1438f009",
+        "fingerprint": "dad8cdc0cceeec79ca6fb3281c2a961f51a38e46a534437b2b40bc93ed329ff9",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -176,7 +178,8 @@ window.STATE =
         "R19",
         "R38",
         "R39",
-        "R40"
+        "R40",
+        "R47"
       ],
       "blockedBy": [
         "01"
@@ -196,7 +199,7 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "a78e0181f4d3e2ee2374ab234695c236997630eccec3efdf2d767c7e576005d0",
+      "fingerprint": "21b2b49a84c53768acfbf19e45c9c340e450d4d7a2ab3a89d82fa7323c36ab90",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -219,7 +222,7 @@ window.STATE =
         "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=локальный сервер, через который человек даёт согласие на запуск кода и трату денег, потоки, SSE, догон после обрыва",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "a78e0181f4d3e2ee2374ab234695c236997630eccec3efdf2d767c7e576005d0",
+        "fingerprint": "21b2b49a84c53768acfbf19e45c9c340e450d4d7a2ab3a89d82fa7323c36ab90",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -227,18 +230,13 @@ window.STATE =
     },
     {
       "id": "03",
-      "title": "Планирование в окне",
+      "title": "Ограды сессии: права роли, снимок, сверка манифеста, утверждение плана",
       "requirements": [
-        "R08",
-        "R18",
-        "R20",
-        "R21",
         "R22",
         "R23",
         "R31",
-        "R32",
-        "R33",
-        "R34"
+        "R43",
+        "R46"
       ],
       "blockedBy": [
         "02"
@@ -246,26 +244,20 @@ window.STATE =
       "wave": 3,
       "zone": [
         "ide/plan.py",
-        "ide/firstrun.py",
         "ide/manifest_guard.py",
-        "ide/web.py",
-        "ide/serve.py",
-        "ide/page/",
         "ide/rights.py",
         "ide/hook.py",
-        "ide/permits.py",
         "ide/watch.py",
         "ide/executors/",
-        "docs/ide/protocol.md",
-        "tests/test_ide_plan.py",
+        "tests/test_ide_guard.py",
         "tests/test_ide_rights.py",
-        "tests/test_ide_web.py"
+        "tests/test_ide_executors.py"
       ],
-      "review": "да — права агента и деньги",
+      "review": "да — права агента и согласие на сборку",
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "9cfda115125c9bb26bb0fc462b390392b02a5fdcf8e6a978ff38bfb124d97e91",
+      "fingerprint": "51b3c2a9d73d5c7db8eba0570ee6f2b432291ddf1cb42df4966ad291bcf6767c",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -285,10 +277,10 @@ window.STATE =
           "testing": 10,
           "risk": 10
         },
-        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=первый запуск агента, который ведёт прогон сам: утверждение плана, права роли, сверка манифеста и снимок вокруг чужой сессии",
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=ограды сессии, которая ведёт прогон сама: права роли, снимок, сверка манифеста и запись утверждения, дыра здесь пускает чужую правку в код или сборку без согласия",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "9cfda115125c9bb26bb0fc462b390392b02a5fdcf8e6a978ff38bfb124d97e91",
+        "fingerprint": "51b3c2a9d73d5c7db8eba0570ee6f2b432291ddf1cb42df4966ad291bcf6767c",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -303,9 +295,9 @@ window.STATE =
         "R26"
       ],
       "blockedBy": [
-        "03"
+        "07"
       ],
-      "wave": 4,
+      "wave": 5,
       "zone": [
         "ide/views.py",
         "ide/web.py",
@@ -318,11 +310,11 @@ window.STATE =
         "tests/test_ide_table.py",
         "tests/test_run_core.py"
       ],
-      "review": "нет",
+      "review": "да — меняет ядро run_moves.py",
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "45daa7d3e656ecb8fc2db3175615e221e352e09ad5dd125960873eb7dcad1789",
+      "fingerprint": "b56cd4bae8b9c8890295d99c43d6640c5cae1f5416ef1af01ebb66b210d2f647",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -345,7 +337,7 @@ window.STATE =
         "reason": "score=51; profile=balanced; high-risk=False; class=обычный; risk=обычный; why=таблица и одна новая ветка ядра по готовому образцу (маршрут F-таска), гонка «сменить и начать» решается блокировкой ядра",
         "requiresReview": false,
         "status": "blocked",
-        "fingerprint": "45daa7d3e656ecb8fc2db3175615e221e352e09ad5dd125960873eb7dcad1789",
+        "fingerprint": "b56cd4bae8b9c8890295d99c43d6640c5cae1f5416ef1af01ebb66b210d2f647",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -357,12 +349,13 @@ window.STATE =
       "requirements": [
         "R35",
         "R36",
-        "R37"
+        "R37",
+        "R45"
       ],
       "blockedBy": [
         "04"
       ],
-      "wave": 5,
+      "wave": 6,
       "zone": [
         "ide/review.py",
         "ide/plan.py",
@@ -381,7 +374,7 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "dc7c86cbba805408ca29e7f93c512cad7ae39d524582c29fc9b72dfed489efc6",
+      "fingerprint": "c3182c8ee9826344d6d511176fa9d5d72635e041c8c17bc01c5db8d0f38150f7",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -404,7 +397,7 @@ window.STATE =
         "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=длинная связка движка и сессий с навыком, приёмка запускает код проекта, сдача меняет состояние прогона",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "dc7c86cbba805408ca29e7f93c512cad7ae39d524582c29fc9b72dfed489efc6",
+        "fingerprint": "c3182c8ee9826344d6d511176fa9d5d72635e041c8c17bc01c5db8d0f38150f7",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -426,7 +419,7 @@ window.STATE =
       "blockedBy": [
         "05"
       ],
-      "wave": 6,
+      "wave": 7,
       "zone": [
         "ide/views.py",
         "ide/words.py",
@@ -445,7 +438,7 @@ window.STATE =
       "model": "сильная",
       "repro": false,
       "testsEdit": null,
-      "fingerprint": "10de986c9f02a3fe92e47a4578ceea482bc11c920eeb1856d7af798ed34e125a",
+      "fingerprint": "706a36ae1380d230ce47d7394229ddc25a14a583d71558a87b4bd0951c86f3b7",
       "status": "pending",
       "retries": 0,
       "repairs": 0,
@@ -468,7 +461,71 @@ window.STATE =
         "reason": "score=66; profile=strong; high-risk=True; premium tier; class=обычный; risk=высокий; why=`--by-user` и открытие файла, написанного моделью: ошибка тут даёт поддельное решение или запуск чужого кода",
         "requiresReview": true,
         "status": "blocked",
-        "fingerprint": "10de986c9f02a3fe92e47a4578ceea482bc11c920eeb1856d7af798ed34e125a",
+        "fingerprint": "706a36ae1380d230ce47d7394229ddc25a14a583d71558a87b4bd0951c86f3b7",
+        "hostExecutionVerified": false,
+        "error": "No verified host capabilities",
+        "applied": false
+      }
+    },
+    {
+      "id": "07",
+      "title": "Первая проверка и окно планирования",
+      "requirements": [
+        "R08",
+        "R18",
+        "R20",
+        "R21",
+        "R32",
+        "R33",
+        "R34",
+        "R44",
+        "R48"
+      ],
+      "blockedBy": [
+        "03"
+      ],
+      "wave": 4,
+      "zone": [
+        "ide/plan.py",
+        "ide/firstrun.py",
+        "ide/web.py",
+        "ide/serve.py",
+        "ide/page/",
+        "ide/engine.py",
+        "ide/permits.py",
+        "ide/executors/",
+        "docs/ide/protocol.md",
+        "tests/test_ide_plan.py",
+        "tests/test_ide_web.py"
+      ],
+      "review": "да — деньги и первый запуск планировщика",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "80c9b1f330b72f73e8be1cb874f4a9a49b7b5654abc47b9db0b6f789f9852f8b",
+      "status": "pending",
+      "retries": 0,
+      "repairs": 0,
+      "plannedRouting": {
+        "ticket": "07",
+        "provider": "anthropic",
+        "model": "opus",
+        "effort": "high",
+        "effortEnforced": null,
+        "profile": "critical",
+        "score": 65,
+        "factors": {
+          "algorithm": 20,
+          "coupling": 20,
+          "uncertainty": 0,
+          "context": 5,
+          "testing": 10,
+          "risk": 10
+        },
+        "reason": "score=65; profile=critical; high-risk=True; premium tier; class=сложный; risk=высокий; why=первый запуск агента, который ведёт прогон сам: разрешение на деньги, вопросы, утверждение кнопкой и продолжение сессии после убитой IDE без повторной оплаты",
+        "requiresReview": true,
+        "status": "blocked",
+        "fingerprint": "80c9b1f330b72f73e8be1cb874f4a9a49b7b5654abc47b9db0b6f789f9852f8b",
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
@@ -485,12 +542,10 @@ window.STATE =
   },
   "additions": [],
   "coverage": {
-    "found": 10,
-    "fixed": 9,
+    "found": 19,
+    "fixed": 18,
     "deferred": 1,
-    "items": [
-      "R11 — случай второй модели для проверки: волна 2"
-    ]
+    "items": []
   },
   "concerns": [],
   "blockingFindings": [],
@@ -507,9 +562,15 @@ window.STATE =
     "2026-12-25T20:08:37+01:00",
     "2026-12-25T20:08:49+01:00",
     "2026-12-25T20:18:06+01:00",
-    "2026-12-25T20:18:07+01:00"
+    "2026-12-25T20:18:07+01:00",
+    "2026-12-25T20:27:40+01:00",
+    "2026-12-25T20:27:49+01:00",
+    "2026-12-25T20:27:50+01:00",
+    "2026-12-25T20:31:38+01:00",
+    "2026-12-25T20:31:39+01:00",
+    "2026-12-25T20:31:40+01:00"
   ],
-  "rev": 19,
+  "rev": 27,
   "waiting": null,
   "waits": [
     {
@@ -640,6 +701,118 @@ window.STATE =
       "applied": false,
       "tickets": 6,
       "blocked": 6
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "tickets",
+      "n": 7
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 49
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:27:40+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:27:49+01:00",
+      "k": "opus-approve",
+      "tickets": [
+        "01",
+        "02",
+        "03",
+        "05",
+        "06",
+        "07"
+      ],
+      "quote": "Opus разрешаю для 01, 02, 03, 05, 06 и для нового таска из пункта 7. Таск 04 остаётся на Sonnet."
+    },
+    {
+      "t": "2026-12-25T20:27:50+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 7,
+      "blocked": 7
+    },
+    {
+      "t": "2026-12-25T20:31:38+01:00",
+      "k": "tickets",
+      "n": 7
+    },
+    {
+      "t": "2026-12-25T20:31:39+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-25T20:31:39+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:31:39+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:31:39+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T20:31:39+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": true,
+      "found": 19,
+      "fixed": 18,
+      "deferred": 1
+    },
+    {
+      "t": "2026-12-25T20:31:40+01:00",
+      "k": "plan-models",
+      "provider": "anthropic",
+      "applied": false,
+      "tickets": 7,
+      "blocked": 7
     }
   ],
   "reqList": [
@@ -847,26 +1020,70 @@ window.STATE =
       "id": "R41",
       "text": "(Б-§10) «Закончив, поставить «на проверке», назвать, что и как проверить пользователю, и остановиться»",
       "status": "in-ticket"
+    },
+    {
+      "id": "R42",
+      "text": "«вызов Agent, который отклонили права или который не запустился, сессию не останавливает… Стоп — только для субагента, который отработал, а модель не названа. Добавь критерий и тест»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R43",
+      "text": "«F-таски ревью и записи IDE о построенном не отменяют утверждение плана. Правка исходных тасков, спецификации или строки проверки — отменяет. Утверждение переживает перезапуск IDE. План, сделанный в чате, утверждается той же кнопкой»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R44",
+      "text": "«IDE, убитая во время планирования или ревью, после запуска показывает неотвеченную карточку и предлагает продолжить ту же сессию. Оплаченный ответ второй раз не запускается, новый платный запуск — только по кнопке. Кончились запуски — кар…",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R45",
+      "text": "«в режиме manual навык перед сдачей ждёт accept. Нужна карточка «Принять сдачу» с отчётом, закрывает её только пользователь»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R46",
+      "text": "«после остановки сверкой манифеста пользователь может вернуть строку как было или подтвердить изменение своими словами. Слова, которые он сам ввёл в ответах, считаются его словами»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R47",
+      "text": "«serve.py сам открывает браузер и печатает адрес без токена, адрес с токеном — только по отдельному ключу --url (по образцу ADR 0001). Ctrl+C в консоли завершает и процессы модели»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R48",
+      "text": "«Первая проверка смотрит и git user.name/user.email»",
+      "status": "in-ticket"
+    },
+    {
+      "id": "R49",
+      "text": "«После посадки T01 остановись: я сам запущу пункт «и» пробы и пришлю вывод, до этого следующий таск не начинай»",
+      "status": "in-ticket"
     }
   ],
   "gates": {
     "G1": {
-      "ok": true,
-      "at": "2026-12-25T20:08:28+01:00",
-      "open": 0,
-      "total": 41
+      "ok": false,
+      "at": "2026-12-25T20:31:39+01:00",
+      "reason": "plan-changed"
     },
     "G2": {
       "ok": true,
-      "at": "2026-12-25T20:06:59+01:00",
-      "found": 10,
-      "fixed": 9,
+      "at": "2026-12-25T20:31:39+01:00",
+      "found": 19,
+      "fixed": 18,
       "deferred": 1
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-25T20:08:37+01:00",
+      "at": "2026-12-25T20:31:39+01:00",
       "problems": 0
+    },
+    "G4": {
+      "ok": false,
+      "at": "2026-12-25T20:31:39+01:00",
+      "reason": "plan-changed"
     }
   },
   "result": null,
@@ -1099,22 +1316,27 @@ window.STATE =
     }
   ],
   "logFailures": 0,
-  "planContractDigest": "99a383c30a47bca8adeccc1c5df030ed3963cf1226f2935b7f14ab092e68e65d",
-  "planValidationDigest": "1519b50774e8f97a91b4ddc0a1deee1f7d6b240fcac2dd04fe60ef3d6a1f69cb",
+  "planContractDigest": "1bc2bc86ab8937a9c8234966af36aa221240def99c64f736b5144103a4f4da07",
+  "planValidationDigest": "c139b6a8478c237f799d6d31e7f590304a79616acdede8d85ee34dfca8de9158",
   "opusApproval": {
     "tickets": [
       "01",
       "02",
       "03",
       "05",
-      "06"
+      "06",
+      "07"
     ],
     "roles": [],
-    "sig": "6e5b327de78c2d3aa5d1879828b911b10ad0fd55bb9bd1c140cc86ae3da93925",
+    "sig": "bc8c9dd6f80d8b3247180292bd7926fceaafbcc395076c2cc7a73ee7f387ba4f",
     "quotes": [
       {
         "at": "2026-12-25T20:18:06+01:00",
         "quote": "Утверждаю план; таски 01, 02, 03, 05, 06 отдать Opus"
+      },
+      {
+        "at": "2026-12-25T20:27:49+01:00",
+        "quote": "Opus разрешаю для 01, 02, 03, 05, 06 и для нового таска из пункта 7. Таск 04 остаётся на Sonnet."
       }
     ]
   }
