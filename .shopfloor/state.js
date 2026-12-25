@@ -20,7 +20,7 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-25T20:36:10+01:00",
+  "updatedAt": "2026-12-25T21:29:23+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -106,10 +106,10 @@ window.STATE =
   ],
   "requirements": {
     "total": 49,
-    "done": 0,
-    "inTicket": 49,
+    "done": 6,
+    "inTicket": 42,
     "inSpec": 0,
-    "placeholder": 0,
+    "placeholder": 1,
     "deferred": 0,
     "dropped": 0
   },
@@ -143,9 +143,9 @@ window.STATE =
       "repro": false,
       "testsEdit": null,
       "fingerprint": "dad8cdc0cceeec79ca6fb3281c2a961f51a38e46a534437b2b40bc93ed329ff9",
-      "status": "pending",
+      "status": "done",
       "retries": 0,
-      "repairs": 0,
+      "repairs": 1,
       "plannedRouting": {
         "ticket": "01",
         "provider": "anthropic",
@@ -169,7 +169,21 @@ window.STATE =
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
-      }
+      },
+      "startedAt": "2026-12-25T20:36:26+01:00",
+      "startHead": "5ba4f65d45bb4859271836d33ceccb5da96ac26e",
+      "finishedAt": "2026-12-25T21:29:22+01:00",
+      "placeholders": [
+        "R03"
+      ],
+      "tests": {
+        "passed": 1800,
+        "failed": 0
+      },
+      "commit": "fc75813",
+      "repairFindings": [
+        "пункт «и»: при остановке проверкой в подробностях нет причины, полей отклонённого ответа и ранней модели"
+      ]
     },
     {
       "id": "02",
@@ -540,7 +554,10 @@ window.STATE =
       }
     }
   ],
-  "tests": null,
+  "tests": {
+    "passed": 1800,
+    "failed": 0
+  },
   "usageEvents": [],
   "budgetTokens": null,
   "debt": {
@@ -555,8 +572,27 @@ window.STATE =
     "deferred": 1,
     "items": []
   },
-  "concerns": [],
-  "blockingFindings": [],
+  "concerns": [
+    "ide/probe.py (пункт «и»): <synthetic> после ответа даёт ложное «пришли позже»; сообщение субагента без model дало бы KeyError",
+    "ide/probe.py (пункт «и»): при остановке не на ответе fork поля события стоят в конце строки и могут обрезаться на 700 знаках"
+  ],
+  "blockingFindings": [
+    {
+      "id": "B01",
+      "text": "пункт «и»: при остановке проверкой в подробностях нет причины, полей отклонённого ответа и ранней модели",
+      "ticket": "01",
+      "openedAt": "2026-12-25T21:19:18+01:00",
+      "status": "resolved",
+      "openedCommit": "ce0b812",
+      "resolvedAt": "2026-12-25T21:29:21+01:00",
+      "resolutionCommit": "fc75813",
+      "resolutionTests": {
+        "passed": 1800,
+        "failed": 0
+      },
+      "review": "Независимый ревьюер перепроверил оба условия: закрыты"
+    }
+  ],
   "blind": null,
   "beats": [
     "2026-12-25T20:03:38+01:00",
@@ -580,10 +616,22 @@ window.STATE =
     "2026-12-25T20:35:54+01:00",
     "2026-12-25T20:35:55+01:00",
     "2026-12-25T20:36:01+01:00",
-    "2026-12-25T20:36:10+01:00"
+    "2026-12-25T20:36:10+01:00",
+    "2026-12-25T20:36:26+01:00",
+    "2026-12-25T21:07:52+01:00",
+    "2026-12-25T21:15:47+01:00",
+    "2026-12-25T21:15:55+01:00",
+    "2026-12-25T21:19:18+01:00",
+    "2026-12-25T21:29:21+01:00",
+    "2026-12-25T21:29:22+01:00",
+    "2026-12-25T21:29:23+01:00"
   ],
-  "rev": 33,
-  "waiting": null,
+  "rev": 43,
+  "waiting": {
+    "kind": "action",
+    "since": "2026-12-25T21:29:23+01:00",
+    "note": "запусти py -3 ide/probe.py --execute --only и и пришли вывод"
+  },
   "waits": [
     {
       "kind": "plan",
@@ -873,33 +921,114 @@ window.STATE =
       "k": "stage",
       "id": "build",
       "act": "start"
+    },
+    {
+      "t": "2026-12-25T20:36:26+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-25T21:15:47+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1800,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-25T21:15:55+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "review"
+    },
+    {
+      "t": "2026-12-25T21:19:18+01:00",
+      "k": "blocker",
+      "id": "B01",
+      "act": "open",
+      "ticket": "01"
+    },
+    {
+      "t": "2026-12-25T21:19:18+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "repair",
+      "note": "пункт «и»: при остановке проверкой в подробностях нет причины, полей отклонённого ответа и ранней модели"
+    },
+    {
+      "t": "2026-12-25T21:29:21+01:00",
+      "k": "blocker",
+      "id": "B01",
+      "act": "resolve",
+      "ticket": "01"
+    },
+    {
+      "t": "2026-12-25T21:29:22+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1800,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-25T21:29:22+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-25T21:29:22+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-25T21:29:23+01:00",
+      "k": "ask",
+      "kind": "action",
+      "note": "запусти py -3 ide/probe.py --execute --only и и пришли вывод"
     }
   ],
   "reqList": [
     {
       "id": "R01",
       "text": "«отклоняй Agent и Task с subagent_type \"fork\" (он игнорирует model) и с isolation \"remote\" (IDE его не остановит и не посчитает расход)»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R02",
       "text": "«сверяй фактическую модель субагентов по событиям сессии: Opus без моего подтверждения или Fable — остановить сессию»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R03",
       "text": "«Если события модель субагента не показывают, скажи об этом, не считай пункт сделанным»",
-      "status": "in-ticket"
+      "status": "placeholder"
     },
     {
       "id": "R04",
       "text": "«Пункт 1 сделай до первого запуска планировщика из IDE»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R05",
       "text": "«Когда план будет готов, остановись и жди: я его проверю до утверждения. Код до этого не пиши»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R06",
@@ -1084,7 +1213,7 @@ window.STATE =
     {
       "id": "R42",
       "text": "«вызов Agent, который отклонили права или который не запустился, сессию не останавливает… Стоп — только для субагента, который отработал, а модель не названа. Добавь критерий и тест»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R43",
@@ -1119,7 +1248,7 @@ window.STATE =
     {
       "id": "R49",
       "text": "«После посадки T01 остановись: я сам запущу пункт «и» пробы и пришлю вывод, до этого следующий таск не начинай»",
-      "status": "in-ticket"
+      "status": "done"
     }
   ],
   "gates": {

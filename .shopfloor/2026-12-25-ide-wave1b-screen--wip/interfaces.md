@@ -68,3 +68,13 @@
 
 - `views.ticket_detail(project, ident) -> dict(files, diff, tests, commit)`, `views.report(project) -> dict`, `views.open_file(project, path)`.
 - `ide/words.py`: `apply(app, kind, ident, text)`, `kind` — `drop | reset | finish`; пустой текст — отказ.
+
+## Построено
+
+### T01 — защита субагентов
+
+- `claude_stream.ModelGuard(opus_main=False, opus_sub=False).check(event) -> str | None`; `claude_stream.blocks(event) -> list[dict]`.
+- `executors.claude.session_files(task, folder) -> (Scene, Path)` (прежняя `_settings`).
+- Стоп по модели: `Outcome.ended="crash"`, `reply=None`, причина словами в `text`.
+- `rights.decide`: `Agent` с Opus — deny и при `scene.opus`; незнакомое семейство модели у `ModelGuard` — тоже стоп.
+- `probe.py`: пункт «и», папка `i`, предел $0.50.
