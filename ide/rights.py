@@ -80,7 +80,8 @@ WRAPPERS = frozenset("env command builtin exec nohup time timeout nice stdbuf se
                      "unbuffer ionice flock watch start".split())
 AGENTS = ("claude", "codex", "dsh", "gemini", "aider", "opencode", "cursor-agent")
 PYTHON = re.compile(r"py|python(\d+(\.\d+)*)?w?")
-FREE_RUNNERS = frozenset("pytest unittest jest rspec phpunit tsc eslint flake8 mypy pyright".split())   # без подкоманд
+TEST_RUNNERS = frozenset(("pytest", "unittest"))           # ни подкоманд, ни других режимов: всё после них — их
+FILE_RUNNERS = frozenset("jest rspec phpunit tsc eslint flake8 mypy pyright".split())   # без подкоманд, но ключ меняет дело
 VERB_RUNNERS = frozenset("vitest mocha ruff".split())       # подкоманда — часть запускателя, берётся из проверки
 # что может стоять перед известным запускателем; с другим началом это уже другая команда
 LAUNCHER = re.compile(r"((uv|poetry|pipenv) run |bundle exec |pnpm exec |npx |docker[ -]compose run (--rm |-T )*[\w.-]+ )?"
@@ -991,19 +992,25 @@ def _normal(ctx, words, folder):
     return [name if plain else script(name)] + rest
 
 
-def _argument(ctx, word):
-    """Похоже на аргумент запускателя, а не на подкоманду или цель."""
-    return word.startswith("-") or word.isdigit() or "/" in word or "\\" in word or os.path.exists(_full(word, ctx.cwd)[1])
+def _argument(word, previous):
+    """Аргумент своего скрипта проверки: ключ, число после ключа или путь. Голое слово может быть целью,
+    даже если такая папка есть на диске."""
+    if word.startswith("-"):
+        return not re.match(r"-+(ini|ins)", word, re.I)      # `--init` и `--install…` — уже не прогон тестов
+    if word.isdigit():
+        return previous.startswith("-")
+    return ("/" in word or "\\" in word) and not word.startswith("@")
 
 
-def _same_runner(ctx, mine, check):
+def _same_runner(mine, check):
     """`mine` — проверка `check` с другими аргументами того же запускателя тестов: другой код, подкоманда или цель — нет."""
-    if any(w.startswith(("--ini", "--inst")) for w in mine):   # `--init`, `--install-types` — уже не прогон тестов
-        return False
     kinds = ["python" if PYTHON.fullmatch(_base(w)) else w for w in check]
     for i, word in enumerate(check):
-        if _base(word) in FREE_RUNNERS and LAUNCHER.fullmatch("".join(w + " " for w in kinds[:i])):
-            return mine[:i + 1] == check[:i + 1]
+        name = _base(word)
+        if name in TEST_RUNNERS | FILE_RUNNERS and LAUNCHER.fullmatch("".join(w + " " for w in kinds[:i])):
+            # у остальных новый ключ или `@файл` с ключами меняет дело: `tsc -init`, `mypy --ins`
+            return mine[:i + 1] == check[:i + 1] and (name in TEST_RUNNERS or all(
+                w in check[i + 1:] or not w.startswith(("-", "@")) for w in mine[i + 1:]))
     if kinds[0] in ("npm", "pnpm", "yarn"):                  # аргументы скрипту — только после `--`
         check = check if "--" in check else check + ["--"]
         start = len(check)
@@ -1024,7 +1031,7 @@ def _same_runner(ctx, mine, check):
             return False                                     # make, docker, cargo…: только дословно
         while start < len(check) and re.fullmatch(r"\w[\w:-]*", check[start]):
             start += 1                                       # подкоманды из проверки — часть запускателя
-    return mine[:start] == check[:start] and all(_argument(ctx, w) for w in mine[start:])
+    return mine[:start] == check[:start] and all(_argument(mine[i], mine[i - 1]) for i in range(start, len(mine)))
 
 
 def _matches_check(ctx, words):
@@ -1039,7 +1046,7 @@ def _matches_check(ctx, words):
             if not theirs:
                 continue
             theirs = _normal(ctx, theirs, ctx.root)
-            if mine == theirs or _same_runner(ctx, mine, theirs):
+            if mine == theirs or _same_runner(mine, theirs):
                 return True
     return False
 

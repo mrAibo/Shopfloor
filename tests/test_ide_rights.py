@@ -540,6 +540,15 @@ class Review(Case):
             self.table("allow", same, roles=("executor",), checks=(check,))
             self.table("ask", other, roles=("executor",), checks=(check,))
 
+    def test_only_a_proven_argument_of_the_runner_passes(self):
+        for name in ("deploy/a.txt", "clean/a.txt", "build/a.txt"):
+            put(self.project / name)                          # имя на диске не делает слово аргументом раннера
+        for check, command in (("python ci.py", "python ci.py deploy"),
+                               ("./gradlew test", "./gradlew test clean build deploy"),
+                               ("tsc", "tsc -init"), ("tsc", "tsc --Init"), ("tsc", "tsc @build/a.txt"),
+                               ("mypy src", "mypy --ins --non-interactive src")):
+            self.table("ask", [command], roles=("executor",), checks=(check,))
+
     def test_a_key_under_git_is_seen_from_any_folder(self):
         git(self.project, "add", "-f", "key.pem")
         self.table("ask", ["git show HEAD", "git diff", "git log -p", "git grep --cached x -- ."],
