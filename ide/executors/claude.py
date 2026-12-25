@@ -143,9 +143,11 @@ def _tokens(rows, fields):
     return sum(found) if found else None
 
 
-def _keep(event, events, feed):
-    """Что нужно для итога — в `events`, что сделал агент — в ленту."""
+def _keep(event, events, feed, done):
+    """Что нужно для итога — в `events`, что сделал агент — в ленту. `done` — `Session.done`."""
     kind = event.get("type")
+    if kind == "result" and not done(event):
+        event["interim"] = True                  # субагент ещё тратит: числа этого `result` — не итог
     if kind in ("assistant", "result") or (kind == "system" and event.get("subtype") == "init"):
         events.append(event)
     if kind != "assistant":
@@ -244,7 +246,7 @@ class Claude(Executor):
 
     def _converse(self, task, launch, info, ask, feed, stop):
         began, waited, events = time.monotonic(), [0.0], []
-        ended, problem, ready, session = None, "", False, None
+        ended, problem, ready, session, final = None, "", False, None, False
         limit = min(TIME_LIMIT, launch.seconds)
         approved = task.approved if task.approved is not None else set()
         closing = threading.Event()
@@ -282,12 +284,13 @@ class Claude(Executor):
                             ready = True
                             session.say_later(task.prompt)
                         continue
-                    _keep(event, events, feed)
+                    _keep(event, events, feed, session.done)
                     model = event.get("model") if event.get("subtype") == "init" else None
                     if model and is_premium_model(model) and not task.opus:
                         ended, problem = "crash", "программа взяла модель %s без подтверждения: остановлена" % model
                         session.kill()                       # без вежливостей: каждая секунда стоит денег
                     elif session.done(event):
+                        final = True
                         break
             if ended in ("stopped", "timeout") and ready and not session.writing():
                 closing.set()
@@ -296,8 +299,9 @@ class Claude(Executor):
                 while time.monotonic() < deadline:
                     event = session.read(POLL)
                     if event:
-                        _keep(event, events, feed)
-                        if event.get("type") in ("result", "eof"):
+                        _keep(event, events, feed, session.done)
+                        final = session.done(event)
+                        if final or event.get("type") == "eof":
                             break
         except KeyboardInterrupt:
             ended = "stopped"
@@ -308,20 +312,24 @@ class Claude(Executor):
             if session:
                 session.close(CLOSE_WAIT) if ready else session.kill()
             shutil.rmtree(folder, ignore_errors=True)
-        outcome = self.outcome(events)
+        # разговор оборван (выход, время, стоп): промежуточный `result` не говорит, что работа кончена
+        outcome = self.outcome(events if final else [e for e in events if not e.get("interim")])
         if not ended and outcome.ended == "crash" and stop.is_set():
             ended = "stopped"                                # Ctrl+C дошёл до программы раньше, чем до нас
         if ended:
             outcome = outcome._replace(ended=ended)
-        if problem and outcome.ended != "done":              # закрылась уже после удачного итога — ответ остаётся
+        if problem:
             outcome = outcome._replace(text=redact_secrets(problem)[0])
         seconds = max(time.monotonic() - began - waited[0], 0.001)
         return outcome._replace(session=outcome.session or task.session,
                                 usage=outcome.usage._replace(seconds=seconds))
 
     def usage(self, event):
-        """Расход из события: итог сессии — по всем моделям (`modelUsage`), сообщение — только токены."""
+        """Расход из события: итог сессии — по всем моделям (`modelUsage`), сообщение — только токены, промежуточный
+        `result` (`interim`) — нет данных."""
         if event.get("type") == "result":
+            if event.get("interim"):
+                return Usage()
             models = event.get("modelUsage")
             rows, fields = ((list(models.values()), MODEL_FIELDS) if isinstance(models, dict) and models
                             else ([event.get("usage")], TOKEN_FIELDS))

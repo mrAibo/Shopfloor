@@ -157,6 +157,8 @@ for step in PLAN.get("steps", [{"result": {}}]):
     elif kind == "child":
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         log(child=child.pid)
+    elif kind == "system":
+        emit(type="system", **value)
     elif kind == "sleep":
         time.sleep(value)
     elif kind == "deaf":                                  # не слушает и остановку
@@ -168,7 +170,7 @@ for step in PLAN.get("steps", [{"result": {}}]):
                 break
         log(interrupted=True)
         emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"]})
-        emit(type="result", subtype="error_during_execution", is_error=True, session_id=SESSION, **value)
+        emit(type="result", **dict({"subtype": "error_during_execution", "is_error": True, "session_id": SESSION}, **value))
     elif kind == "result":
         event = {"subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.5,
                  "result": "STATUS: DONE\nFILES: a.py", "usage": {"input_tokens": 3, "output_tokens": 4}}

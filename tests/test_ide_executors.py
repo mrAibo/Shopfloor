@@ -437,6 +437,14 @@ class Results(Case):
             self.assertNotIn(bad, feed)
 
 
+# фоновый субагент и `result` хода, пока он работает: числа в нём — ещё не итог
+STARTED = {"system": {"subtype": "task_started", "task_type": "local_agent", "task_id": "a1"}}
+ENDED = {"system": {"subtype": "task_notification", "task_id": "a1", "status": "completed"}}
+EARLY = {"total_cost_usd": 0.01, "modelUsage": {"claude-haiku-x": {"inputTokens": 9}}}
+INTERIM = {"result": EARLY}
+SAID = {"say": "дальше"}
+
+
 class Timing(Case):
     """Остановки и пределы времени. Пределы короткие, поэтому класс идёт без соседей по загрузке."""
 
@@ -464,6 +472,41 @@ class Timing(Case):
             outcome = self.run_task(ask=Human("да", delay=4), steps=[bash("git push"), {"sleep": 0.3}, {"result": {}}])
         self.assertEqual(outcome.ended, "done", outcome.text)
         self.assertLess(outcome.usage.seconds, 3)
+
+    def test_an_interim_result_is_not_the_total_however_the_run_ends(self):
+        late = {"interrupt": dict(EARLY, subtype="success", is_error=False)}       # пришёл уже после остановки
+        for name, how, steps in (("exit 3", "crash", [STARTED, INTERIM, SAID, {"exit": 3}]),
+                                 ("exit 0", "crash", [STARTED, INTERIM, SAID, {"exit": 0}]),
+                                 ("timeout", "timeout", [STARTED, INTERIM, SAID, {"deaf": True}]),
+                                 ("stop", "stopped", [STARTED, INTERIM, SAID, {"deaf": True}]),
+                                 ("late", "stopped", [STARTED, SAID, late])):
+            with self.subTest(name):
+                self.permits.grant("build", runs=1, minutes=60, tokens=10**9, usd=10, hours=2)
+                self.fake.scenario(steps=steps)
+                self.lines, stop, launch = [], threading.Event(), self.take()
+
+                def feed(line):
+                    self.lines.append(line)
+                    if how == "stopped" and "дальше" in line:
+                        stop.set()
+                with mock.patch.object(claude, "TIME_LIMIT", 3 if how == "timeout" else 60), \
+                        mock.patch.object(claude, "GRACE", 0.5), mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+                    outcome = self.executor().run(self.task(), launch, None, feed, stop)
+                self.assertIn("агент: дальше", self.lines)
+                self.assertEqual((outcome.ended, outcome.reply, outcome.usage.tokens, outcome.usage.usd),
+                                 (how, None, None, None))
+                self.permits.close(launch, outcome.usage)
+                self.assertAlmostEqual(self.permits.left("build")["usd"], 2.0)
+
+    def test_an_interim_result_that_turns_out_the_last_still_gives_no_sum(self):
+        with mock.patch.object(claude.claude_stream.Session, "quiet", 0.3):
+            outcome = self.run_task(steps=[STARTED, INTERIM, ENDED])
+        self.assertEqual((outcome.ended, outcome.reply.status, outcome.usage.tokens, outcome.usage.usd),
+                         ("done", "DONE", None, None))
+
+    def test_the_result_after_the_subagent_is_the_total(self):
+        outcome = self.run_task(steps=[STARTED, INTERIM, ENDED, {"result": {}}])
+        self.assertEqual((outcome.ended, outcome.usage.tokens, outcome.usage.usd), ("done", 7, 0.5))
 
     def test_a_stopped_turn_is_interrupted_first_and_its_cost_is_kept(self):
         with mock.patch.object(claude, "TIME_LIMIT", 3):
