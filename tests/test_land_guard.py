@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 import test_one_command as T
+from test_process_containment import SILENT_BREAKAWAY, packaged_apps
 
 sys.path.insert(0, T.TOOLS)
 import land_guard  # noqa: E402
@@ -350,6 +351,26 @@ class Descendants(Guarded):
         started = time.monotonic()
         run_land.land_ticket(self.a, "01", "T01: каркас")
         self.assertLess(time.monotonic() - started, 30)
+        self.assert_gone()
+
+    @unittest.skipUnless(os.name == "nt", "Job Object — только Windows")
+    def test_the_result_names_what_ran_outside_the_job(self):
+        self.ready(SPAWN)
+        flags = process_containment.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY
+        with mock.patch.object(process_containment, "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", flags):
+            lines = run_land.land_ticket(self.a, "01", "T01: каркас")
+        self.assertTrue([x for x in lines if x.startswith("вне Job") and "python" in x.lower()], lines)
+        self.assert_gone()
+
+    def test_a_check_started_as_python_leaves_nothing_behind_and_says_so(self):
+        apps = packaged_apps()
+        if not apps:
+            self.skipTest("псевдонима python из пакета Windows здесь нет")
+        self.ready(SPAWN, interfaces="Полная проверка: `python .shopfloor/check.py`\n")
+        with mock.patch.dict(os.environ, {"PATH": apps + os.pathsep + os.environ["PATH"]}):
+            code, out = self.land()
+        self.assertEqual(code, 0, out)
+        self.assertIn("вне Job", out)
         self.assert_gone()
 
 

@@ -27,6 +27,9 @@ UNCOUNTED = ("не смог посчитать тесты: вывод не unitt
              "node --test или go test -v (для go флаг -v обязателен)")
 DIFF_HINT = "покажи это пользователю и до его решения не запускай в проекте git; повторяй только с его согласия"
 NOTE_MAX = 6000
+# последняя строка вывода run_shell, когда часть дерева проверки шла вне Job (process_containment)
+OUTSIDE = ("вне Job (так запускаются программы из пакета Windows, их псевдонимы `python`, `py`): %s — завершены по "
+           "дереву процессов; процесс, чей родитель прожил доли секунды, мог уцелеть")
 # строки, которые из текста модели в interfaces.md не переносятся: их читает ядро (проверка, переменные, генераторы)
 NOT_FROM_MODEL = re.compile(r"(?i)^\s*(?:#|\||[=-]{3,}\s*$)|<!--|-->|(?:полная|целевая)\s+проверка|переменные\s+проверки")
 
@@ -83,7 +86,8 @@ def porcelain(base):
 
 
 def run_shell(base, command, timeout, env=None):
-    """→ (код, вывод); код None — таймаут. Оболочка системы; потомки завершаются всегда, и после успеха."""
+    """→ (код, вывод); код None — таймаут. Оболочка системы; потомки завершаются всегда, и после успеха; кого Job не
+    держал — последней строкой вывода (OUTSIDE)."""
     try:
         r = process_containment.run_contained("cmd /c " + command if WIN else ["sh", "-c", command],
                                               timeout=timeout, cwd=os.path.dirname(base), env=env)
@@ -91,7 +95,16 @@ def run_shell(base, command, timeout, env=None):
         return None, ""
     except OSError as exc:
         return 127, str(exc)
-    return r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
+    out = (r.stdout or "") + "\n" + (r.stderr or "")
+    if getattr(r, "escaped", None):
+        out = out.rstrip("\n") + "\n" + OUTSIDE % ", ".join(r.escaped)
+    return r.returncode, out
+
+
+def outside_note(out):
+    """Строка OUTSIDE для итога команды: при зелёной проверке вывод никто не показывает."""
+    last = out.rstrip("\n").rsplit("\n", 1)[-1]
+    return [last] if last.startswith(OUTSIDE.split(":")[0]) else []
 
 
 def _cut_short(guard):
@@ -176,7 +189,9 @@ def _git_run(root, args, env=None, text=None):
 def _git(root, *args, env=None, text=None):
     r = _git_run(root, args, env, text)
     if r.returncode:
-        raise OSError(last_line(r.stderr or r.stdout) or "git вернул код %d" % r.returncode)
+        said = r.stderr or r.stdout      # в «fatal:» — что не так (замок index.lock убитого git назван только там)
+        why = next((x[:300] for x in said.splitlines() if x.startswith("fatal:")), last_line(said))
+        raise OSError(why or "git вернул код %d" % r.returncode)
     return r.stdout.strip()
 
 
@@ -366,6 +381,7 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
         head = "land %s: стоп на шаге «проверка» — красная: код %d%s" % (i, code, ", упало %d" % counts[1] if counts else "")
         raise RunError("\n".join(notes + [red_check_text(head, out, guard.removed)]), "refused", step="проверка")
     tk.pop("lastCheck", None)
+    notes += outside_note(out)
     if counts is None:
         red("проверка", UNCOUNTED, "отдельно: ticket %s done --tests N/0 --commit SHA" % i)
     passed, failed = counts
@@ -545,7 +561,7 @@ def close_landed(base, state, i, commit, run, verify=None, own_state=False):
         save(base, state)
     done = {"commit": sha} if repro else {"tests": "%d/%d" % counts, "commit": sha}
     try:
-        notes = ticket_to(base, state, [i], "done", **done)
+        notes = outside_note(out) + ticket_to(base, state, [i], "done", **done)
     except RunError as exc:
         raise RunError("закрытие %s: коммит %s есть, но `ticket done` отказал: %s" % (i, sha, exc), exc.code or "refused",
                        step="таск", commit=sha) from exc
@@ -627,7 +643,7 @@ def full_check_to(base, state, who, run):
         raise RunError(red_check_text(head, out, guard.removed), "refused", step="проверка")
     state["tests"] = {"passed": counts[0], "failed": 0}
     state["targetedLands"] = []
-    return ["полная проверка после целевых посадок (%s): %d тестов" % (", ".join(lands), counts[0])]
+    return ["полная проверка после целевых посадок (%s): %d тестов" % (", ".join(lands), counts[0])] + outside_note(out)
 
 
 def check_run(base, timeout=10):

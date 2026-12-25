@@ -673,6 +673,93 @@ class CutShort(Case):
         self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
 
 
+# IDE снимают изнутри её же проверки или хука, без `finally`; `KILL_IDE` есть только у первого запуска
+KILL_IDE = ("import os, signal, sys\nif os.environ.get('KILL_IDE'):\n"
+            "    os.kill(int(os.environ['KILL_IDE']), getattr(signal, 'SIGKILL', signal.SIGTERM))\n    sys.exit(1)\n")
+KILLED_FROM_INSIDE = r'''
+import os, sys, time
+ROOT, project, fake = sys.argv[1:4]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide", ROOT + "/skills/shopfloor/tools"]
+import test_ide_engine as t
+import engine
+os.environ["KILL_IDE"] = str(os.getpid())
+engine.Engine(project, t.Human(), find=lambda name: fake, clock=lambda: time.time() + 3600).run()
+'''
+
+
+class StartedAgainAtOnce(Case):
+    """Убитую на проверке или хуках коммита IDE запускают сразу: часы настоящие, записи ядра свежие."""
+
+    def killed(self, where):
+        if where == "проверка":
+            (self.project / "check.py").write_text(KILL_IDE + CHECK, encoding="utf-8")
+            git(self.project, "commit", "-qm", "check", "--", "check.py")
+        else:
+            (self.top / "kill_ide.py").write_text(KILL_IDE, encoding="utf-8")
+            path = self.project / ".git" / "hooks" / "pre-commit"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(('#!/bin/sh\n"%s" "%s"\n' % (sys.executable.replace("\\", "/"),
+                              str(self.top / "kill_ide.py").replace("\\", "/"))).encode("utf-8"))
+            path.chmod(0o755)
+        script = self.top / "inside.py"
+        script.write_text(KILLED_FROM_INSIDE, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path],
+                           capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+        self.assertIn(r.returncode, (15, -9), r.stderr.decode("utf-8", "replace"))     # снята, а не вышла сама
+        self.assertEqual(self.statuses(), ["in-progress", "pending"])
+
+    def again(self, rules):
+        self.human = Human(rules)
+        return self.ide(self.human, later=0).run()
+
+    def landed_without_a_second_launch(self):
+        self.assertNotIn("не эта IDE", self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual([self.commits("01"), self.commits("02")], [1, 1])
+        self.assertEqual(len(self.claude.sessions()), 2)          # по одному запуску на таск
+
+    def test_killed_during_the_check(self):
+        self.killed("проверка")
+        self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
+        self.landed_without_a_second_launch()
+
+    def test_killed_during_a_commit_hook(self):
+        self.killed("хук")
+        lock = self.project / ".git" / "index.lock"     # снятый вместе с IDE git оставляет замок: убирает человек
+        if not WIN:                                     # здесь git переживает IDE и убирает замок сам
+            for _ in range(100):
+                if not lock.exists():
+                    break
+                time.sleep(0.05)
+        if lock.exists():
+            self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 1, self.human.output())
+            self.assertNotIn("не эта IDE", self.human.output())
+            self.assertIn("index.lock", self.human.output())
+            self.assertEqual((self.ticket("01")["status"], len(self.claude.sessions())), ("in-progress", 1))
+            lock.unlink()
+        self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 0, self.human.output())
+        self.landed_without_a_second_launch()
+
+    def test_a_state_js_forged_before_the_kill_is_not_taken_for_own(self):
+        script = self.top / "kill_check.py"
+        script.write_text(KILL_CHECK, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path],
+                           capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+        self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+        self.assertEqual(self.again({}), 1, self.human.output())
+        self.assertIn("не эта IDE", self.human.output())
+        self.assertEqual(len(self.claude.sessions()), 1)
+
+    def test_a_foreign_write_after_the_kill_still_stops(self):
+        self.killed("проверка")
+        with run_core.change(str(self.base)) as state:
+            state["concerns"].append("из чата")
+        self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 1, self.human.output())
+        self.assertIn("не эта IDE", self.human.output())
+        self.assertEqual((self.human.asked, self.statuses()), ([], ["in-progress", "pending"]))
+        self.assertEqual((self.commits("01"), len(self.claude.sessions())), (0, 1))
+
+
 class IdeFolder(Case):
     """Подделку в папке IDE сама IDE не возвращает: прогон стоит, пока человек не разобрался."""
 
@@ -930,6 +1017,8 @@ class Killed:
     def reset(self, clean, scenario):
         shutil.rmtree(self.project, onerror=_writable)
         shutil.copytree(clean, self.project)
+        old = time.time() - LATER                    # план сделан давно: свежим бывает только записанное самой IDE
+        os.utime(self.project / ".shopfloor" / "state.js", (old, old))
         shutil.rmtree(self.top / "shopfloor", onerror=_writable)
         (self.top / "bin" / "scenario.json").write_bytes(scenario)
         (self.top / "bin" / "calls.jsonl").write_text("", encoding="utf-8")
@@ -939,7 +1028,7 @@ class Killed:
         for _ in range(3):
             asked_before = []
             human = Human(RECOVER, on_ask=asked_before.append)
-            built = self.ide(human)
+            built = self.ide(human, later=0)         # сразу после обрыва, с настоящими часами
             real = built.executor.run
 
             def run(*args, **kwargs):

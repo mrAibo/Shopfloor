@@ -58,7 +58,10 @@ LIMITS = ("Пределы: один запуск может превысить �
           "долларах — оценка программы, не потолок и не счёт; субагентов внутри сессии число запусков не видит.\n"
           "Границы защиты: файлы вне проекта и сеть полностью не закрыты; процесс, ушедший из своей группы, на Linux и "
           "macOS может уцелеть; `.env` проекта тесты прочитать могут; правки в файлах из `.gitignore` не видны; запрет "
-          "команды по тексту — от ошибки, а не от умысла.")
+          "команды по тексту — от ошибки, а не от умысла.\n"
+          "Windows: программу из пакета Windows (`python`, `py` из Microsoft Store или PythonManager) Job Object не "
+          "держит, IDE завершает её по дереву процессов; уцелеть может процесс, чей родитель прожил доли секунды, и "
+          "всё, что шло вне Job, когда саму IDE сняли.")
 
 
 class Stop(Exception):
@@ -100,6 +103,7 @@ class Engine:
         self.approved = set()                    # «да, до конца сборки» — на все запуски
         self.pause = 2.0                         # между повторами при занятом state.lock
         self.seen = self.armed = self.consent = self.permits = self.run_id = None
+        self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
         self.concerns, self.spent, self.why = [], [], {}
 
     def say(self, text):
@@ -163,15 +167,16 @@ class Engine:
             raise Stop("с этим проектом уже работает другая IDE — дождись её или закрой") from exc
         self.seen = self._digest()
         try:
-            known = (self.side / "state.sha").read_text(encoding="ascii")
+            known = (self.side / "state.sha").read_text(encoding="ascii").split()
         except FileNotFoundError:
-            known = None
-        if self.seen and self.seen != known:
+            known = []
+        if self.seen and self.seen not in known:
             written = os.stat(os.path.join(self.base, "state.js")).st_mtime
             if self.clock() - written < FRESH:
                 self._show()
                 raise Stop("state.js только что менял кто-то другой, не эта IDE (открытый чат?). Повтори после %s"
                            % time.strftime("%H:%M", time.localtime(written + FRESH + 60)))
+        self.own = [self.seen] if self.seen else []
 
     def _not_myself(self):
         top = self._git("rev-parse", "--show-toplevel") or self.project
@@ -209,13 +214,18 @@ class Engine:
     def _remember(self):
         self.seen = self._digest()
         if self.seen:
-            watch.write_file(str(self.side / "state.sha"), self.seen.encode("ascii"))
+            self._keep(self.seen)
+
+    def _keep(self, *digests):
+        self.own = list(digests)
+        watch.write_file(str(self.side / "state.sha"), "\n".join(digests).encode("ascii"))
 
     def _core(self, call, *args, **kwargs):
         """Команда ядра: чужая запись в state.js — стоп, занято — до трёх повторов."""
         for attempt in range(4):
             self._mine()
             ours = True
+            run_core.on_write = self._wrote
             try:
                 return call(self.base, *args, **kwargs)
             except run_core.RunError as exc:
@@ -223,6 +233,7 @@ class Engine:
                 if ours or attempt == 3:
                     raise
             finally:
+                run_core.on_write = None
                 if ours:
                     self._remember()
             time.sleep(self.pause)
@@ -240,8 +251,15 @@ class Engine:
         watch.write_file(str(self.side / "armed.json"), json.dumps(self.armed).encode("ascii"))
 
     def _wrote(self, path, data):
-        """Ядро сейчас запишет `data` в `path`: сверка не считает чужим только это и только поверх своего же —
-        подменённое прямо перед записью остаётся изменением."""
+        """Ядро сейчас запишет `data` в `path`. Отпечаток state.js запоминается до записи: IDE, убитая посреди команды,
+        узнаёт свою запись. Под снимком сверка не считает чужим только это и только поверх своего же — подменённое
+        прямо перед записью остаётся изменением."""
+        if os.path.basename(path) == "state.js":
+            now = self._digest()
+            if now in self.own:                     # прежнее — если запись не дойдёт
+                self._keep(now, hashlib.sha256(data).hexdigest())
+        if not self.armed:
+            return
         rel = os.path.relpath(path, self.base).replace("\\", "/")
         known = self.armed["wrote"].get(rel) or [watch.content(self.armed["snapshot"]["shopfloor"].get(rel))]
         now = watch.current(path)
@@ -781,7 +799,6 @@ class Engine:
                 return "; ".join((found.fatal + found.ask + found.commits)[:5]) or None
             except Exception as exc:
                 return "сверка IDE не прошла (%s)" % type(exc).__name__
-        run_core.on_write = self._wrote
         try:
             lines = call(verify)
         except run_core.RunError as exc:
@@ -789,8 +806,6 @@ class Engine:
         except BaseException:
             self._quiet()
             raise
-        finally:
-            run_core.on_write = None
         return None, self._judge(), lines           # и после записей ядра: хуки и проверка уже отработали
 
     def _land(self, ident, note):
