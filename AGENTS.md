@@ -14,7 +14,7 @@
 | `python3 .shopfloor/ap.py doctor` | Предполётная проверка проекта: строка на проверку, код 2 — отказ `git-check`, версия ниже минимума или проект не перенесён |
 | `python3 -m unittest discover -s tests` | Все тесты последовательно |
 | `python tools/run-tests.py` | Все тесты параллельно, итог в формате unittest; CI запускает его на Python 3.11 и 3.13, Ubuntu и Windows |
-| `python3 -m compileall -q skills/shopfloor/tools tests` | Проверка синтаксиса |
+| `python3 -m compileall -q skills/shopfloor/tools tests tools ide` | Проверка синтаксиса |
 | `python ide/probe.py [--execute] [--only г,е]` | Проба допущений IDE: без `--execute` только план запусков и замер; `--execute` вызывает платные модели, его запускает только пользователь; итоги — `docs/ide/probe.md` |
 | `python ide/run.py --project ПУТЬ [--return NN \| --restore NN]` | IDE ведёт сборку по плану из чата (по шагам — `docs/ide/engine.md`); вызывает платные модели, запускает только пользователь |
 | `python tools/readme-screenshots.py [en] [ru]` | Переснять скриншоты дашборда для README на демо-данных (нужны Chrome или Edge и Pillow) |
@@ -27,7 +27,7 @@
 
 ## Подводные камни
 
-- Полный прогон тестов идёт около 10 минут (<!-- tests:count -->1765<!-- /tests:count --> тестов, 5 пропущены; число подставляет `skills/shopfloor/tools/test_count.py --write`); один файл: `python -m unittest discover -s tests -p test_x.py`.
+- Полный прогон тестов идёт около 10 минут (<!-- tests:count -->1779<!-- /tests:count --> тестов, 5 пропущены; число подставляет `skills/shopfloor/tools/test_count.py --write`); один файл: `python -m unittest discover -s tests -p test_x.py`.
 - `ticket MM start` пускает таск, чья зависимость в `review` (код закоммичен); `done` и `land` ждут `done` зависимости. `ap.py schedule` тоже пускает такой таск (не в изолированном прогоне); `commit_paths` подхватывает старый путь переименования из индекса, и при каталоге в `paths` тоже; `ensure_key` над целым ключом не падает из-за занятой заявки; ключ `gate.key` при пустом файле занимается жёсткой ссылкой `gate.key.claim` (брошенную заявку удалить руками, `docs/adr/0029`).
 - Параллельный прогон: `python tools/run-tests.py [-j N] [--list]` (итог в формате unittest; классы с `serial = True` или из `SERIAL` в запускателе идут после параллельных); CI запускает именно его. Замер 2026-11-17, Windows, 32 процесса: последовательно 632 с, параллельно 77–90 с (1047 тестов, 5 пропущено, числа те же).
 - Имена папок, переменных и профилей — только из `brand.py` (`FOLDER`, `PREFIX`, `env()`, `home()`): инструменты, лежащие в `.autopilot/`, работают по старым именам, иначе прежний `ap.py`, подтянув новые `.py` из навыка, остался бы без защиты. Защита закрывает `FOLDERS` — оба имени; журналы и пометки `Autopilot-*` читаются. Перенос — `migrate.py`: отказы до первой правки, архивы не переписываются (`docs/adr/0037`).
@@ -41,7 +41,7 @@
 - Файлы тасков искать только через `ticket_files(run, pattern)` в `run_core.py` (там `glob.escape`): прямой glob по пути проекта ломается на `[`.
 - Этап хранит `segments: [{startedAt, finishedAt|null}]`; минуты — сумма отрезков, нет `segments` — старый расчёт (`docs/adr/0006`).
 - Маршрут таска задаёт оценка планировщика в файле таска: `**Класс:** механический|обычный|сложный`, `**Риск:** обычный|высокий`, `**Причина класса:**` (до 200 знаков; `check-plan` требует класс и причину); слов по тексту роутер не ищет (`docs/adr/0007`), зона остаётся нижней границей риска; профиль `cheap` разделён на `cheap_read` (haiku/low) и `cheap_code` (haiku/high); как старое имя `cheap` ведёт себя в сохранённых маршрутах, не проверено (`docs/adr/0002`, `0003`).
-- Тесты, копирующие `ap.py` в харнесс, копируют и `run_core.py`, `run_moves.py`, `run_life.py`, `run_land.py`, `state_io.py`, `brand.py`, `process_containment.py`.
+- Тесты, копирующие `ap.py` в харнесс, копируют и `run_core.py`, `run_moves.py`, `run_life.py`, `run_land.py`, `land_guard.py`, `state_io.py`, `brand.py`, `process_containment.py`.
 - `worktrees.py land` требует `--zone`; в доках и командах `py -3`, не `py -3.13`.
 - Ключ подписи гейтов — `~/.shopfloor/gate.key` (или `$SHOPFLOOR_HOME`), запись «прогон начат подписанным» — `$SHOPFLOOR_HOME/runs/`; в strict-прогоне `.shopfloor/*.py` закрыты от Write/Edit. На Windows `gate.key` хранит блок `dpapi:` (читать и писать только через `gate_sign.py`; старый открытый файл переписывается защищённым); на остальных ОС — файл. `bash_gate` запрещает субагенту запись, удаление, копирование и перенос в `.shopfloor/`, `~/.shopfloor/`, прежние `.autopilot/`, `~/.autopilot/` и `.claude/agents/`; принятые пробелы: `>|`, `case…esac`, `find -exec sh -c`, `perl -pi`, heredoc, подстановки `$(...)`.
 - Допустимые модели субагентов задаёт `model_router.is_allowed_subagent_model(name, premium_ok=…)`; Opus допускается только при подписанном подтверждении пользователя, Fable не проходит никогда.
@@ -78,5 +78,10 @@
 - Цикл IDE (`ide/engine.py`): код модели идёт только под снимком `<папка IDE>.run/armed.json` — пока файл есть, git проекта не идёт раньше сверки; до сверки в папку IDE не писать (служебное — в `.run`); команды ядра — через `Engine._core` (чужая запись в `state.js` и `busy`); тесты подменяют `engine.SELF`, а поддельный `claude` выбирает сценарий по «Таск NN.» в начале задания (`tests/test_ide_engine.py`).
 - Новую опцию `ap.py` внеси в `FLAGS` (без значения) или `VALUED`: неизвестная — отказ с кодом 1 (`tests/test_parse_args.py`).
 - После правки `ap.py` или модуля из `skills/shopfloor/tools/` — `ap.py upgrade-tools` обновляет копии в `.shopfloor/`.
+- Карта модулей ядра и IDE, поток данных и договорённости — `docs/architecture.md`.
+- Сразу после записи плана (любой чужой записи в `state.js`) `ide/run.py` до 5 минут отказывает («state.js только что менял кто-то другой») — намеренно (`engine.FRESH`).
+- `ide/run.py` не берёт этот репозиторий (IDE внутри проекта) и отвечает только из настоящего терминала: при перенаправленном вводе ничего не запустит.
+- Защита посадки (`land_guard.py`, `docs/adr/0039`): `land`, полная проверка, `redproof|baseline` и `chore` идут без ключей в окружении (нужные — строкой «Переменные проверки: `ИМЯ`» в `interfaces.md` прогона); изменённые проверкой настройки git, хуки или код в `.shopfloor/` — отказ. `worktree … land` без этой защиты.
+- Ни тесты, ни исполнитель не запускают настоящие `claude`, `codex`, `dsh`: поддельный `claude` на Python, `HOME`, `USERPROFILE`, `GIT_CONFIG_GLOBAL`, `SHOPFLOOR_HOME` подменяются.
 - Что осталось после этой сборки — `.shopfloor/PROGRESS.md`.
 <!-- shopfloor:end -->

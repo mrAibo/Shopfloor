@@ -78,3 +78,44 @@
 - Конец хода, пока живы фоновые субагенты, промежуточный; разбор уже есть в `Session`.
 
 ## Построено
+
+### T01, построено
+- `process_containment.run_contained(cmd, *, timeout, env=None, cwd=None, text=None, on_line=None, stop=None)`; `Stopped(ContainmentError)`.
+- `land_guard.clean_env(allowed=()) -> (env, removed)`; `check_env(base, state)`; `allowed_names(text) -> [str]`; `snapshot(project) -> dict`; `changes(project, before) -> [str]`; `nested(project) -> {path: fingerprint}` (вложенные репозитории); `Guard(base, state, own_state=False, verify=None)` с `.env`, `.removed`, `.take()`, `.refusal() -> (step, words) | None`.
+- `run_core.RunError(message, code=None, step=None, commit=None)`.
+- `run_land.land_ticket(base, ident, message, timeout=10, verify=None, own_state=False, **fields) -> [str]`; `finish_landed(base, ident, commit, timeout=10, verify=None, own_state=False) -> [str]`; `note_built(base, ident, text, timeout=10) -> None`.
+- `verify() -> str | None`, без аргументов; при втором вызове HEAD уже сдвинут коммитом ядра.
+- Граница (ADR 0039): Python из Microsoft Store, запущенный из cmd/sh, выходит из Job Object; изолированные таски без защиты.
+- После ремонта: `land_guard.LATE` грузится до проверки; `nested()` сверяет настройки и хуки; `Guard.refusal()` отказывает шагом «сверка», если код в `.shopfloor/` (`CODE_SUFFIXES`) новый, изменён или убран, и удаляет `.shopfloor/__pycache__`; `run_core.NOCWD` на Windows ставит `NoDefaultCurrentDirectoryInExePath` процессу ядра.
+
+### T02, построено
+- `shell.scan(command) -> (links, substitutions)` (кидает `shell.Unclear`); `shell.split(command) -> [Link(words, targets, op)] | None`; `shell.native(word)`; `shell.Word(str).mask`.
+- `rights.Scene(root, cwd, role, checks=(), waiting=False, words=(), opus=False)`; `rights.decide(scene, tool, data) -> Decision(verdict, reason)`; `rights.session_settings(role, hook_command) -> dict`; `rights.project_rules(project) -> Rules(allow, hooks_off)`; оба последних кидают `ValueError`.
+- `python ide/hook.py SCENE.json`: SCENE — поля `Scene`, файл вне проекта; на вход `{tool_name, tool_input, cwd}`; «можно» — пустой вывод.
+- `words`: для `--by-user` — элемент дословно; для `set mode=X` — "X" или "mode=X"; для `answered` — любой непустой.
+- Согласие на команду проверки из `interfaces.md` перед `stage review` и `finish` — дело IDE.
+
+### T03, построено
+- `claude_stream`: `child_env(keep=())`; `Child(cmd, cwd, env).stop()`; `run_cli(cmd, cwd, env, text="", timeout=60)`; `command(path, model, budget, effort=None, add_dir=None, settings=None, resume=None)`; `Session(cmd, cwd, env, permit, log=None)`; `StreamError`, `LIVE`, `STOP`.
+- `permits.Permits(home, run, clock=time.time)`: `.grant(kind, runs, minutes, tokens, usd, hours)`, `.take(kind) -> Launch`, `.close(launch, usage | None)`, `.left(kind) -> {runs, minutes, tokens, usd, hours, no_data}`; отказ — `PermitError`. `Launch(ident, kind, usd, seconds)`: `.used`, `.use()`; `Usage(tokens=None, usd=None, seconds=0.0)`; `KINDS`.
+- `home.folder(project) -> Path`; `home.closed_file()` — один на все проекты: `<brand.home()>/ide/closed.txt`; `home.closed(project) -> [str]` (`ValueError`).
+- `executors`: `REGISTRY`, `get(name, find=None)`, `ExecutorError`, `YES`, `ALWAYS`, `NO`, `parse_reply(text) -> Reply | None`. `Task(prompt, root, model, effort, role="executor", checks=(), session=None, approved=None, waiting=False, words=(), opus=False)`; `Outcome(ended: done|timeout|stopped|limit|crash, session, usage, reply, text)`; `Reply(status, files, tests, interfaces, requirements, concerns, blockers)`; `Probe(path, version, auth, models, efforts, warnings, problem)`.
+- `Claude(find=None)`: `probe(root=None)`; `command(task, launch=None, settings=None, path=None)`; `run(task, launch, ask=None, feed=None, stop=None) -> Outcome`; `usage(event)`; `outcome(events)`. `ask(вопрос, варианты) -> str | None` — это `human.ask`; `feed(строка)`; `stop` — `threading.Event`; Ctrl+C внутри `run` даёт `Outcome("stopped")`.
+- **Обязанности T05:** `grant` — только после ответа человека в консоли (`permits` терминал не проверяет); `close` после каждого `take`, в том числе после `ExecutorError`; `close` пишет в папку IDE — звать после сверки `watch.compare`; `approved` — один `set` на всю сборку; слова R04, R05, R07 и R58 (что может превысить, сумма не потолок, субагентов не видно, кому уйдёт код) говорит консоль.
+- После ремонта: `Permits.close(launch, usage)` — начатый запуск без суммы держит `launch.usd`, не начатый — 0; сумма берётся только из итогового `result` (промежуточный помечен `interim`); разговор без итога — не `done`, `reply=None`; `child_env` ставит `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`; `advisorModel` в настройках проекта — отказ до старта.
+
+### T04, построено
+- `journal.Journal(home)`: `.add(event, **fields)`; `.read() -> [dict]`; `.unfinished() -> dict | None` — пара событий `start`/`end`.
+- `watch.take(project, home) -> dict`; `watch.compare(project, home, before, checking=False) -> Changes(ask, fatal, commits)` (`checking` — без `state.js`); `watch.restore(project, home, before, checking=False) -> [путь]` (копии убранного — `home/replaced/<n>`); `watch.check_lines(base, state) -> [str]`, `watch.approval(lines) -> str` (`base` = `<проект>/.shopfloor`; показывать и согласовывать одни и те же строки); `watch.WatchError` — у `take`, `restore`.
+- `aside.changed(project) -> [(новый|изменён|удалён|конфликт, путь)]`; `aside.put_aside(project, home, ident) -> Path` (прежнее того же ident → `<ident>.<n>`); `aside.restore(project, home, ident) -> [путь]`; `aside.AsideError` (ссылки, вложенные репозитории, игнорируемое в папке на месте файла; индекс не восстанавливается). `home` — `home.folder(project)`.
+- **Обязанности T05:** исполнителю `PYTHONDONTWRITEBYTECODE=1`, иначе `check-bypass` создаст `.shopfloor/__pycache__` → `fatal`; перед посадкой новый `watch.take`, `verify` = `compare(checking=True)`; при втором вызове `verify` `commits` непуст из-за коммита ядра.
+- После ремонта: `aside` не копирует, не убирает и не затирает игнорируемое по правилам HEAD (и `info/exclude`); файл из `add -f` снимается только из индекса; `changed()` такие файлы называет, не читая.
+
+### T05, построено
+- `python ide/run.py --project ПУТЬ [--return NN | --restore NN]`; выход 0, 1 (отказ или стоп), 130 (Ctrl+C).
+- `engine.Engine(project, human, find=None, clock=time.time, stop=None).run(return_ticket=None, restore=None) -> int`; `engine.SELF`. human: `say(text)`, `ask(question, options) -> str | None`, `text(question) -> str | None`; `console.Console(inp=None, out=None)`.
+- `home.side(project) -> Path` (`<папка IDE>.run`: `state.lock`, `state.sha`, `armed.json`); `watch.compare(..., checking=False, expected=())`, `watch.restore(..., checking=False, expected=())`, `watch.ide_tree(home)`.
+
+### F1, построено
+- `run_core.RunError(message, code=None, step=None, commit=None, files=())`; `run_core.mask_secrets(text) -> str` (только значение секрета); `run_core.on_write: callable(path, data: bytes) | None` — перед записью ядра в `state.js`, `manifest.md`, `dashboard.html`.
+- `watch.content(mark)`, `watch.current(path) -> str | None`; `watch.compare(project, home, before, expected={})`, `watch.restore(..., expected={})`, `expected`: {путь в `.shopfloor`: [sha256]}; параметра `checking` больше нет.
