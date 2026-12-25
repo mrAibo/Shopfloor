@@ -87,3 +87,13 @@
 - Поля событий, запросов и `state()` — `docs/ide/protocol.md`: новое поле, событие или кнопку вносить и туда (тест сверяет).
 - `Engine(..., stop=None)`: `stop` (threading.Event) прерывает вопросы, запуск, проверку и переход к следующему таску, код 130; `Engine.left`, `engine.WAITS`, `human.feed` — ход агента. Вопрос агента человеку идёт через `Engine._agent_asks`; `choose` к сессии ещё не подключён (T03/T07), ему нужна такая же обёртка.
 - Подписи страницы — `window.STRINGS` в `ide/page/strings.ru.js`; кириллица в `app.js`, `index.html`, `style.css` вне комментариев роняет тест.
+
+### T03 — ограды сессии
+
+- `plan.digest(project)`, `plan.approve(project)`, `plan.approved(project) -> bool`, `PlanError`. Запись — `<папка IDE>/approval.json`; `approve` отказывает, пока есть `armed.json`.
+- `manifest_guard`: `rows(base)`, `violations(before, after, words, approved)` (`Violation` — str с `ident`), `restore(base, before, ids)`; ход: `begin(project)` до запуска, `check(project)` после хода и первым после перезапуска; `heard(project, text, question=None)`, `put_back(project, shown)`, `confirm(project, shown, text)`, `GuardError`. Хранилище — `<папка IDE>.run/manifest.json`. Новая строка сразу `dropped` требует слов в «Основании».
+- `rights.Scene(root, cwd, role, checks=(), words=(), opus=False, answers=(), readable=(), scratch="")` — поля `waiting` нет; `rights.waiting(root) -> (вид, since) | None`; `IDE_WAITS`, `ROLE_PATHS`. Пока ожидание открыто без ответа, из ap.py проходят только `AP_READ`.
+- `executors.Task(..., answers=(), add_dir=None, readable=(), scratch="")`; `scratch` не в `~/.shopfloor`. `Claude.run(task, launch, ask=None, feed=None, stop=None, choose=None)`. Ответ на `AskUserQuestion` при `briefing` сам разрешает `answered`; для `action` и `stop` пару передаёт IDE через `Task.answers`.
+- `watch.take(project, home, role="executor")`; `compare`/`restore` прежние. Правки кода проекта ролью planner/review — `Changes.ask`, код в `.shopfloor/` — `Changes.fatal`.
+- Для T07: разницу длиннее 400 строк или со скрытым секретом кнопкой «принять» не принимать.
+- После ремонта: `rights.decide` отказывает в `ap.py ask <вид>` при открытом и отвеченном ожидании того же вида (сначала `answered`); снимок planner/review хранит `prefix`, `skipped` — пути от проекта.
