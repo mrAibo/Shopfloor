@@ -94,25 +94,35 @@ def _answer(ask, question, options):
         return None
 
 
-def _questions(data, ask):
+def _shown(text):
+    return visible(mask_secrets(str(text)))
+
+
+def _questions(data, ask, choose):
+    """Вопросы агента человеку. `choose(вопрос)` — карточка целиком (несколько вариантов, свой ответ); без неё — `ask`."""
     answers = {}
     for question in data.get("questions") or []:
         text = question.get("question", "")
-        answer = _answer(ask, visible(text), [visible(o.get("label", "")) for o in question.get("options") or []])
+        if choose:
+            answer = _answer(lambda asked, _: choose(asked), question, None)
+        else:
+            labels = {_shown(o.get("label", "")): o.get("label", "") for o in question.get("options") or []}
+            answer = _answer(ask, _shown(text), list(labels))
+            answer = labels.get(answer, answer)
         if not answer:
             return "deny", "спросить некого: обойдись без ответа"
         answers[text] = answer
     return "allow", {"questions": data.get("questions"), "answers": answers}
 
 
-def _decide(scene, tool, data, ask, feed, approved):
+def _decide(scene, tool, data, ask, feed, approved, choose=None):
     """Запрос разрешения: «нельзя» — без вопроса, «спросить» — человеку, «да, до конца сборки» — в `approved`."""
     decision = rights.decide(scene, tool, data)
     if decision.verdict == "deny":
         feed(brief("отклонено: %s — %s" % (tool, decision.reason)))
         return "deny", decision.reason
     if tool == "AskUserQuestion":
-        return _questions(data, ask)
+        return _questions(data, ask, choose)
     if decision.verdict == "allow":
         return "allow", data
     key = (tool, json.dumps({k: v for k, v in data.items() if k not in ("description", "timeout")}, sort_keys=True))
@@ -132,11 +142,16 @@ def _decide(scene, tool, data, ask, feed, approved):
     return "allow", data
 
 
+def _write_scene(scene, folder):
+    (folder / "scene.json").write_text(json.dumps(scene._asdict()), encoding="utf-8")
+
+
 def session_files(task, folder):
     """Обстановка для хука и настройки сессии — вне проекта, на время запуска."""
     root = os.path.realpath(task.root)
-    scene = rights.Scene(root, root, task.role, tuple(task.checks), task.waiting, tuple(task.words), task.opus)
-    (folder / "scene.json").write_text(json.dumps(scene._asdict()), encoding="utf-8")
+    scene = rights.Scene(root, root, task.role, tuple(task.checks), tuple(task.words), task.opus, tuple(task.answers),
+                         (*task.readable, *([task.add_dir] if task.add_dir else [])), task.scratch)
+    _write_scene(scene, folder)
     settings = rights.session_settings(task.role, sys.executable)
     settings["hooks"]["PreToolUse"][0]["hooks"][0].update(       # без оболочки: пробелы в путях и Windows
         args=["-I", str(IDE / "hook.py"), str(folder / "scene.json")], onFailure="block")
@@ -162,7 +177,7 @@ def _keep(event, events, feed, done):
         if not isinstance(block, dict):
             continue
         if block.get("type") == "text" and str(block.get("text") or "").strip():
-            feed("агент: " + brief(str(block["text"]).strip().splitlines()[0]))
+            feed("агент: " + brief(redact_secrets(str(block["text"]))[0].strip().splitlines()[0]))
         elif block.get("type") == "tool_use":
             feed(brief("%s: %s" % (block.get("name"), _detail(block.get("input") or {}))))
 
@@ -223,12 +238,13 @@ class Claude(Executor):
         if task.session and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task.session):
             raise ExecutorError("странный номер сессии — начни заново")
         return claude_stream.command(path or self.find("claude") or "claude", task.model,
-                                     launch and "%.2f" % launch.usd, effort=task.effort, settings=settings,
-                                     resume=task.session)
+                                     launch and "%.2f" % launch.usd, effort=task.effort, add_dir=task.add_dir,
+                                     settings=settings, resume=task.session)
 
-    def run(self, task, launch, ask=None, feed=None, stop=None):
+    def run(self, task, launch, ask=None, feed=None, stop=None, choose=None):
         """Один запуск → Outcome. `ask(вопрос, варианты)` — человек, None — спросить некого; `feed(строка)` — ход
-        работы; `stop` — threading.Event. PermitError и ExecutorError — отказ до старта, модель не запускалась."""
+        работы; `stop` — threading.Event; `choose(вопрос)` — карточка вопроса агента в форме `AskUserQuestion`.
+        PermitError и ExecutorError — отказ до старта, модель не запускалась."""
         feed = feed or (lambda line: None)
         stop = stop or threading.Event()
         if not isinstance(launch, permits.Launch) or launch.used:
@@ -248,9 +264,9 @@ class Claude(Executor):
         for line in (*info.warnings, "Claude Code %s, модель %s (%s); %s"
                      % (info.version or "?", task.model, task.effort, info.auth)):
             feed(brief(line))
-        return self._converse(task, launch, info, ask, feed, stop)
+        return self._converse(task, launch, info, ask, feed, stop, choose)
 
-    def _converse(self, task, launch, info, ask, feed, stop):
+    def _converse(self, task, launch, info, ask, feed, stop, choose):
         began, waited, events = time.monotonic(), [0.0], []
         ended, problem, ready, session, final = None, "", False, None, False
         guard = claude_stream.ModelGuard(opus_main=task.opus)
@@ -262,16 +278,23 @@ class Claude(Executor):
             scene, settings = session_files(task, folder)
 
             def permit(tool, data):
+                nonlocal scene
                 if closing.is_set() or stop.is_set():
                     return "deny", "запуск остановлен"
                 asked = time.monotonic()
+                wait = rights.waiting(scene.root) if tool == "AskUserQuestion" else None      # до вопроса: ответ — на него
                 try:
-                    return _decide(scene, tool, data, ask, feed, approved)
+                    verdict = _decide(scene, tool, data, ask, feed, approved, choose)
+                    if wait and wait[0] == "briefing" and verdict[0] == "allow" and verdict[1]["answers"]:
+                        scene = scene._replace(answers=(*scene.answers, wait))
+                        _write_scene(scene, folder)          # хук — отдельный процесс, он читает файл
+                    return verdict
                 finally:
                     waited[0] += time.monotonic() - asked    # ожидание человека в предел времени не входит
 
             env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
             env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"             # байт-код рядом с ap.py сверка сочла бы подменой
             session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)
             session.initialize()
             while not ended:

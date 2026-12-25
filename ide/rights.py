@@ -22,6 +22,7 @@ for _folder in (str(HERE), str(TOOLS)):
         sys.path.insert(0, _folder)
 
 import brand  # noqa: E402
+import run_core  # noqa: E402
 import shell  # noqa: E402
 from land_guard import CODE_SUFFIXES, HOOK_NAMES  # noqa: E402
 from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
@@ -34,9 +35,11 @@ class Scene(NamedTuple):
     cwd: str
     role: str
     checks: tuple = ()          # согласованные человеком команды проверки
-    waiting: bool = False       # сборка ждёт ответа пользователя
     words: tuple = ()           # что решил человек, дословно
     opus: bool = False          # пользователь подтвердил Opus
+    answers: tuple = ()         # на какие ожидания он ответил: пары (вид, since)
+    readable: tuple = ()        # папки вне проекта, которые можно читать (копия навыка)
+    scratch: str = ""           # своя временная папка сессии вне проекта: читать и писать
 
 
 class Decision(NamedTuple):
@@ -53,6 +56,8 @@ class _Ctx(NamedTuple):
     scene: Scene
     root: str
     cwd: str
+    wait: tuple = None          # открытое ожидание: (вид, since)
+    waiting: bool = False       # на него пользователь ещё не ответил
 
 
 # ── файлы ключей: одно место (spec §4.12) ───────────────────────────────────
@@ -94,6 +99,7 @@ GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "
             "rev-list")
 GIT_TREE = ("checkout", "restore", "rm", "mv", "clean", "apply", "switch", "reset", "stash", "merge", "rebase", "pull",
             "cherry-pick", "revert")                     # меняют рабочие файлы
+GIT_PATHS = ("checkout", "restore", "rm", "mv", "clean")   # из них: слова после команды — сами эти файлы
 GIT_TEXT = ("-m", "--message", "--grep", "--author", "--committer", "-S", "-G", "--format", "--pretty", "--trailer")
 # какая команда какой из них берёт значением отдельным словом (проверено git 2.51); иначе слово за ключом судится
 _SEARCH = ("--grep", "--author", "--committer", "-S", "-G")
@@ -149,6 +155,9 @@ AP_LISTS = {
 STAGES = {"planner": ("manifest", "briefing", "spec", "plan", "build"), "review": ("review", "final")}
 TICKET_VERBS = {"planner": ("accept-edit", "route", "bundle"),
                 "review": ("review", "done", "repair", "route", "bundle")}
+IDE_WAITS = ("spec", "plan", "accept")                   # эти ожидания закрывает только IDE по кнопке пользователя
+# куда пишут планировщик и ревью; остальное в проекте для них — чужой код
+ROLE_PATHS = (brand.FOLDER, "docs", "AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".gitignore", ".env.example")
 SET_KEYS = ("tier", "baseCommit", "briefFile", "memoryFile", "memoryOwner", "depth", "kind", "mode")   # без skillDir
 AP_PATHS = ("file", "brief-file", "input", "capabilities", "policy", "transcript", "memory-file", "include", "allow",
             "zone", "source")
@@ -202,11 +211,26 @@ KEY_REFUSED = "файлы ключей (.env, *.pem, *.key, ~/.ssh, ~/.shopfloor
 OUTSIDE = "действие вне проекта"
 UNKNOWN_AREA = "не понять, какие файлы попадут в поиск"
 WAITING = "сборка ждёт ответа пользователя: без вопроса проходят только чтение и await"
+NOT_YOURS = ("планировщик и ревью код проекта не меняют: пиши в .shopfloor/, docs/, памятку проекта, CONTEXT.md, .gitignore, "
+             ".env.example или свою временную папку")
+ASK_ALONE = "`ap.py ask` — только отдельной простой командой: после неё сборка ждёт пользователя"
 
 
 def _act(ctx):
     """Ответ действию, которое можно: пока сборка ждёт человека, без вопроса проходит только чтение."""
-    return _ask(WAITING) if ctx.scene.waiting and ctx.scene.role != "executor" else ALLOW
+    return _ask(WAITING) if ctx.waiting else ALLOW
+
+
+def waiting(root):
+    """Открытое ожидание — (вид, since) из state.js на эту минуту: агент открывает его сам посреди хода. Нет — None;
+    state.js не читается — ожидание неизвестного вида, на которое никто не отвечал."""
+    try:
+        wait = (run_core.read(os.path.join(root, brand.FOLDER)) or {}).get("waiting")
+    except run_core.RunError:
+        return "?", ""
+    if not wait:
+        return None
+    return (str(wait.get("kind")), str(wait.get("since"))) if isinstance(wait, dict) else ("?", "")
 
 
 # ── пути ────────────────────────────────────────────────────────────────────
@@ -322,7 +346,7 @@ def _read(ctx, word, names=False):
     lexical, real = _full(word, ctx.cwd)
     if (_in_key_dir if names else _is_key)(lexical, real):
         return _deny(KEY_REFUSED)
-    if _network(real) or not (_under(real, ctx.root) or _under(real, SKILL)):
+    if _network(real) or not any(_under(real, p) for p in (ctx.root, SKILL, ctx.scene.scratch, *ctx.scene.readable) if p):
         return _ask(OUTSIDE)
     return ALLOW
 
@@ -344,7 +368,16 @@ def _write(ctx, word, whole=False):
         return _deny("исполнитель в папку прогона не пишет")
     if whole and _under(ctx.root, real):
         return _deny("так удаляется или переносится весь проект вместе с .git/ и файлами прогона")
-    return _act(ctx) if _inside(ctx, real) else _ask(OUTSIDE)
+    if _inside(ctx, real):
+        return _act(ctx) if ctx.scene.role == "executor" or _role_path(ctx, lexical, real) else _deny(NOT_YOURS)
+    ours = ctx.scene.scratch and not _network(real) and _under(real, ctx.scene.scratch)
+    return _act(ctx) if ours else _ask(OUTSIDE)
+
+
+def _role_path(ctx, lexical, real):
+    """Можно ли сюда писать планировщику и ревью; у ссылки внутри проекта судится и она сама, и её цель."""
+    return all(any(_under(path, os.path.join(ctx.root, p)) for p in ROLE_PATHS)
+               for path in (lexical, real) if _under(path, ctx.root))
 
 
 # ── маски и поиск ───────────────────────────────────────────────────────────
@@ -546,8 +579,10 @@ def _opaque(ctx, text):
         found.append(_deny("исполнителю из ap.py доступна только check-bypass простой командой; папку прогона, ядро и "
                            "другие программы-агенты он не трогает"))
     elif re.search(r"(?<![\w-])(ap|controller)\.py\b", text, re.I):
-        if ctx.scene.waiting:
+        if ctx.waiting:
             found.append(_deny(WAITING))
+        elif re.search(r"\bask\b", text):
+            found.append(_deny(ASK_ALONE))
         elif re.search(r"--by-user|\banswered\b|\bopus\b.*\bapprove\b|\bmode=(?!manual\b)", text, re.S):
             found.append(_deny("слова человека проверяются только в простой команде ap.py"))
     folders = []
@@ -749,6 +784,10 @@ def _git(ctx, args):
             why = _protected(ctx, *_full(path, ctx.cwd))
             if why and path != ".":
                 found.append(_deny(why))
+            if verb in GIT_PATHS and ctx.scene.role != "executor":
+                found.append(_write(ctx, path))
+    if verb in GIT_TREE and not (verb in GIT_PATHS and paths) and ctx.scene.role != "executor":
+        found.append(_write(ctx, ctx.root if _inside(ctx, ctx.cwd) else "."))      # всё дерево, из какой папки ни зови
     # вне репозитория (и с --no-index) diff сравнивает папки целиком, со всеми файлами
     if verb == "diff" and ("--no-index" in rest
                            or not any(os.path.exists(os.path.join(p, ".git")) for p in (ctx.root, *Path(ctx.root).parents))):
@@ -891,8 +930,9 @@ def _find(ctx, args):
     found = [_operand(ctx, s, True) for s in starts]
     if "-delete" in expression:
         found.append(_ask("find удаляет файлы"))
-        if not {"-name", "-iname", "-path"} & set(expression):
-            found += [_write(ctx, s, True) for s in starts]
+        narrowed = bool({"-name", "-iname", "-path"} & set(expression))
+        if not narrowed or ctx.scene.role != "executor":
+            found += [_write(ctx, s, not narrowed) for s in starts]
     for j, arg in enumerate(expression):
         if arg in ("-fprint", "-fprint0", "-fls", "-fprintf") and j + 1 < len(expression):
             found.append(_write(ctx, expression[j + 1]))
@@ -1196,8 +1236,9 @@ def _ap(ctx, script, args, depth):
     modes = [p[5:] for p in pos[1:] if p.startswith("mode=")] if cmd == "set" else []
     if any(m != "manual" and not _chose(scene, m) for m in modes):
         return _deny("режим меняет только решение человека")
-    if cmd == "answered" and not any(str(w).strip() for w in scene.words):
-        return _deny("`answered` — только после ответа человека")
+    if cmd == "answered" and (ctx.waiting or not ctx.wait):
+        return _deny("это ожидание закрывает только пользователь кнопкой в окне" if ctx.wait and ctx.wait[0] in IDE_WAITS
+                     else "`answered` — только после ответа пользователя на это самое ожидание")
     approve = cmd == "opus" and pos[1:2] == ["approve"]
     if approve and "by-user" not in opt:
         return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")
@@ -1206,7 +1247,7 @@ def _ap(ctx, script, args, depth):
                    or (cmd == "agents" and pos[1:2] == ["install-user"]))
     decided = (cmd == "answered" or ("by-user" in opt and takes_words)
                or (bool(modes) and len(modes) == len(pos) - 1 and any(m != "manual" for m in modes)))
-    if scene.waiting and not decided and cmd not in AP_READ:
+    if ctx.waiting and cmd not in AP_READ:                # и со словами: они сказаны не об этом ожидании
         return _deny("сборка ждёт ответа пользователя: из ap.py проходят только status и await")
     found = []
     for key in AP_PATHS:
@@ -1343,6 +1384,8 @@ def _shell(ctx, command, depth=0):
             found.append(_write(here, target))
         found.append(_link(here, list(link.words), piped, depth))
         words = link.words
+        if len(links) > 1 and "ask" in words and any(_is_tool(here, w) for w in words):
+            found.append(_deny(ASK_ALONE))
         if words[0] in ("cd", "pushd") and len(words) > 1:
             here = here._replace(cwd=_full(words[-1], here.cwd)[1])
         fed = fed or (piped and len(words) == 1 and (_base(words[0]) in SHELLS
@@ -1381,12 +1424,20 @@ def _decide(scene, tool, data):
     if scene.role not in ROLES or not isinstance(data, dict):
         return _ask("неизвестная роль или запрос")
     root = os.path.realpath(scene.root)
-    ctx = _Ctx(scene, root, os.path.realpath(os.path.join(root, shell.native(scene.cwd))))
+    scene = scene._replace(scratch=scene.scratch and os.path.realpath(scene.scratch),
+                           readable=tuple(os.path.realpath(p) for p in scene.readable if p))
     executor = scene.role == "executor"
+    wait = None if executor else waiting(root)
+    answered = wait and wait[0] not in IDE_WAITS and wait in [tuple(a) for a in scene.answers]
+    ctx = _Ctx(scene, root, os.path.realpath(os.path.join(root, shell.native(scene.cwd))), wait,
+               bool(wait and not answered))
     if tool in SHELL_TOOLS:
         command = data.get("command")
         if not isinstance(command, str) or not command.strip():
             return _ask("пустая команда")
+        if not executor and (tool == "Monitor" or data.get("run_in_background")) and re.search(
+                r"(?<![\w-])ap\.py\b.*\bask\b", command, re.S):      # следующая команда обогнала бы запись ожидания
+            return _deny(ASK_ALONE)
         return _shell(ctx, command)
     if tool == "PowerShell":                              # другой синтаксис: без вопроса не проходит
         return _opaque(ctx, str(data.get("command") or ""))

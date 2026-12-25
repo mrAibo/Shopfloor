@@ -3,9 +3,11 @@
 `take` — до исполнителя, `compare` — сразу после, до любой команды git, кроме `config --list` и `rev-parse`.
 Настройки git и хуки сверяет ядро (`land_guard`), здесь — `HEAD` и ветки, `.git/info`, `.claude/`, `.shopfloor/`
 и папка IDE. Копии файлов `.shopfloor/` лежат в `<папка IDE>/before` под своим отпечатком: `restore` берёт только
-сошедшиеся со снимком.
+сошедшиеся со снимком. Для планировщика и ревью (`take(…, role)`) в снимке ещё код проекта, а файлы прогона они меняют
+законно. shortcut: state.js при них не сверяется — подмену из запущенных ими тестов от записи ap.py не отличить.
 """
 import contextlib
+import difflib
 import hashlib
 import json
 import os
@@ -15,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -25,6 +28,7 @@ for _folder in (str(IDE), str(IDE.parent / "skills" / "shopfloor" / "tools")):
 
 import brand  # noqa: E402
 import land_guard  # noqa: E402
+import rights  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import state_io  # noqa: E402
@@ -32,6 +36,8 @@ from home import closed_file  # noqa: E402
 
 # что в `.shopfloor/` меняется само; только верхний уровень, и код под таким именем всё равно сверяется
 MOVING = re.compile(r"state\.lock|history-cache\.json|run-log(\.\d+)?\.jsonl|run-log\.fail|serve\.[^/]*")
+CODE_COPIES = "code.zip"                    # в `before`: код проекта для показа разницы
+DIFF_MAX, DIFF_LINES = 200_000, 400         # байт в файле и строк разницы на файл; больше — без показа
 
 
 class WatchError(Exception):
@@ -39,7 +45,7 @@ class WatchError(Exception):
 
 
 class Changes(NamedTuple):
-    ask: list               # настройки git, хуки, `.claude/`: принять или отклонить
+    ask: list               # настройки git, хуки, `.claude/`, код проекта (роль без кода): принять или отклонить
     fatal: list             # `.shopfloor/` и папка IDE: принять нельзя
     commits: list           # `HEAD`, ветки, stash: продолжить или остановить
 
@@ -115,7 +121,7 @@ def _moving(rel, path):
 
 def _tree(root, skip=lambda rel, path: False, keep=None, through=False):
     """{путь от `root`: отметка}, «.» — сам корень. Ссылки и junction не обходятся; ссылка-корень — только с
-    `through`. `keep` — папка, куда ложится содержимое каждого файла под своим sha256."""
+    `through`. `keep(путь, sha256, содержимое)` — сохранить копию файла."""
     found = {}
 
     def visit(path, rel):
@@ -130,7 +136,7 @@ def _tree(root, skip=lambda rel, path: False, keep=None, through=False):
             if os.path.lexists(path):
                 found[rel], data = _mark(path)
                 if keep and data is not None:
-                    (keep / found[rel].rsplit(":", 1)[1]).write_bytes(data)
+                    keep(rel, content(found[rel]), data)
             return
         try:
             names = sorted(os.listdir(path))
@@ -186,8 +192,107 @@ def _ide(home):
     return found
 
 
-def take(project, home):
-    """Снимок до исполнителя (пригоден для JSON); копии `.shopfloor/` — в `home/before`. Не вышло — WatchError."""
+# ── код проекта: для ролей, которые его не пишут ────────────────────────────
+
+def _ls_files(project, *args):
+    """Имена из `git ls-files`; `fsmonitor` выключен, чужих программ не запускает. Сбой git — OSError."""
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", project, "ls-files", "-z", *args],
+                       capture_output=True, timeout=600)
+    if r.returncode:
+        raise OSError("git ls-files не отвечает")
+    return [os.fsdecode(p).rstrip("/") for p in r.stdout.split(b"\0") if p]
+
+
+def _code(project, skipped, keep=None):
+    """Отметки файлов проекта, кроме разрешённого этим ролям, `.git/`, папок со своей сверкой и `skipped`."""
+    own = {os.path.normcase(n) for n in (".git", ".claude", *rights.ROLE_PATHS)}
+
+    def skip(rel, path):
+        return os.path.normcase(rel) in own or rel in skipped or rel.rsplit("/", 1)[-1] in (".git", *land_guard.SKIPPED)
+    return {rel: mark for rel, mark in _tree(project, skip, keep).items() if mark != "d"}
+
+
+def _take_code(project, copies, info):
+    """Часть снимка о коде. Игнорируемое сейчас не сверяется; правила игнорирования запоминаются: `.gitignore` роль
+    менять вправе, но спрятать за ним новый код — нет."""
+    skipped, rules, saved = _ls_files(project, "--others", "--ignored", "--exclude-standard", "--directory"), {}, set()
+    with zipfile.ZipFile(copies / CODE_COPIES, "w") as box:
+        def keep(rel, sha, data):
+            rule = rel.rsplit("/", 1)[-1] == ".gitignore" or rel == ".git/info/exclude"
+            if rule:
+                rules[rel] = sha
+            if sha not in saved and (rule or len(data) <= DIFF_MAX and not rights._key_name(rel.rsplit("/", 1)[-1].casefold())):
+                saved.add(sha)
+                box.writestr(sha, data)
+        code = _code(project, set(skipped), keep)
+        for rel, path in ((".gitignore", os.path.join(project, ".gitignore")), (".git/info/exclude", info)):
+            mark, data = _mark(path)
+            if data is not None:
+                keep(rel, content(mark), data)
+    return {"code": code, "skipped": skipped, "rules": rules}
+
+
+def _was_ignored(box, rules, paths):
+    """Какие из `paths` игнорировались бы по правилам из снимка: они выкладываются в пустой репозиторий."""
+    if not paths:
+        return set()
+    with tempfile.TemporaryDirectory() as folder:
+        def git(*args, codes=(0,), data=None):
+            r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, *args], input=data, capture_output=True,
+                               timeout=600)
+            if r.returncode not in codes:
+                raise OSError("git %s не отвечает" % args[0])
+            return r.stdout
+        git("init", "-q", "--template=")
+        for rel, sha in rules.items():
+            write_file(os.path.join(folder, *rel.split("/")), box.read(sha))
+        out = git("check-ignore", "--no-index", "-z", "--stdin", codes=(0, 1),        # `./`: имя с `:` — не шаблон
+                  data=b"".join(b"./" + os.fsencode(p) + b"\0" for p in paths))
+    return {os.fsdecode(p[2:]) for p in out.split(b"\0") if p}
+
+
+def _diff(old, new):
+    """Разница двух содержимых строками; секреты скрыты до разбивки и обрезки."""
+    if old is None or new is None or max(len(old), len(new)) > DIFF_MAX or b"\0" in old + new:
+        return "содержимое не показано: файл большой, не текстовый или не обычный"
+    old, new = (run_core.mask_secrets(x.decode("utf-8", "replace")).splitlines() for x in (old, new))
+    rows = list(difflib.unified_diff(old, new, "было", "стало", lineterm=""))
+    if len(rows) > DIFF_LINES:
+        rows[DIFF_LINES:] = ["… и ещё строк: %d" % (len(rows) - DIFF_LINES)]
+    return "\n".join(rows or ["разница только в скрытом значении секрета или в концах строк"])
+
+
+def _code_changes(project, home, before):
+    old, new = before["code"], _code(project, set(before["skipped"]))
+    moved = sorted(k for k in {*old, *new} if old.get(k) != new.get(k))
+    if not moved:
+        return []
+    out = []
+    with zipfile.ZipFile(home / "before" / CODE_COPIES) as box:
+        hidden = _was_ignored(box, before["rules"], [k for k in moved if k not in old])
+        for rel in moved:
+            if rel in hidden:
+                continue
+            line = _delta("код проекта", {k: v for k, v in old.items() if k == rel},
+                          {k: v for k, v in new.items() if k == rel})[0]
+            if rel not in new:
+                out.append(line)
+                continue
+            sha, now = content(old.get(rel)), content(new[rel])
+            if sha and sha == now:
+                shown = "содержимое то же: сменились права файла"
+            elif rights._key_name(rel.rsplit("/", 1)[-1].casefold()):
+                shown = "содержимое не показано: файл ключей"
+            else:                                           # у ссылки содержимое — чужого файла: его не читаем
+                was = b"" if rel not in old else box.read(sha) if sha in box.namelist() else None
+                shown = _diff(was, _mark(os.path.join(project, rel))[1] if now else None)
+            out.append(line + "\n" + shown)
+    return out
+
+
+def take(project, home, role="executor"):
+    """Снимок до агента (пригоден для JSON); копии `.shopfloor/` — в `home/before`. Не вышло — WatchError. Роль,
+    которая код проекта не пишет, запоминается в снимке: `compare` и `restore` судят по ней сами."""
     project, home = os.path.realpath(project), Path(home)
     base = os.path.join(project, brand.FOLDER)
     if link_target(base) is not None:
@@ -202,9 +307,14 @@ def take(project, home):
         copies = home / "before"
         _drop(copies)
         copies.mkdir(parents=True)
-        return {"git": git, "nested": nested, "refs": _refs(project), "info": _info(project),
-                "claude": _claude(project), "shopfloor": _tree(base, _moving, keep=copies),
-                "ide": _ide(home)}                          # последним: копии уже лежат
+        found = {"git": git, "nested": nested, "refs": _refs(project), "info": _info(project),
+                 "claude": _claude(project),
+                 "shopfloor": _tree(base, _moving, keep=lambda rel, sha, data: (copies / sha).write_bytes(data))}
+        if role != "executor":
+            found.update(_take_code(project, copies, os.path.join(
+                project, "".join(_rev(project, "--git-common-dir")), "info", "exclude")))
+        found["ide"] = _ide(home)                           # последним: копии уже лежат
+        return found
     except (OSError, subprocess.SubprocessError) as exc:
         raise WatchError("снимок не снят: %s" % exc) from exc
 
@@ -251,6 +361,15 @@ def _runs(before, project, expected):
             new.pop(key, None)
     for key in [k for k in old if k not in new and "__pycache__" in k.split("/")]:
         del old[key]                                        # убранный кэш байт-кода ничего не выполнит
+    if "code" in before:                                    # планировщик и ревью: файлы прогона — их работа, код — нет
+        def strange(key):
+            sha = content(new.get(key))
+            if sha and "/" not in key and sha == current(IDE.parent / "skills" / "shopfloor" / "tools" / key):
+                return False                                # `ap.py` обновил инструмент из навыка этой же IDE
+            return (key == "." or key.lower().endswith(land_guard.CODE_SUFFIXES + (".pth",))
+                    or any(str(x.get(key)).startswith("l:") for x in (old, new)))
+        keys = {k for k in {*old, *new} if old.get(k) != new.get(k) and strange(k)}
+        old, new = ({k: v for k, v in x.items() if k in keys} for x in (old, new))
     return old, new
 
 
@@ -266,6 +385,11 @@ def compare(project, home, before, expected={}):
     except (OSError, subprocess.SubprocessError):
         fatal.append("git не отвечает: HEAD и .git/info не сверены")
     ask += _delta(".claude", before["claude"], _claude(project))
+    if "code" in before:
+        try:
+            ask += _code_changes(project, Path(home), before)
+        except (OSError, subprocess.SubprocessError, KeyError, zipfile.BadZipFile) as exc:
+            fatal.append("код проекта не сверен (%s)" % type(exc).__name__)
     fatal += _delta(brand.FOLDER, *_runs(before, project, expected))
     fatal += _delta("папка IDE", before["ide"], _ide(Path(home)))
     try:                        # последним: `ls-files` с выключенным fsmonitor чужих программ не запускает

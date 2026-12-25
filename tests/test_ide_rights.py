@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ide"))
 import rights  # noqa: E402
+import run_life  # noqa: E402
 import shell  # noqa: E402
 
 ROLES = ("planner", "review", "executor")
@@ -49,9 +50,15 @@ class Case(unittest.TestCase):
                          "src/util.py", "tools/run-tests.py", "tests/test_app.py", "README.md", ".env.example",
                          ".claude/settings.json"):
                 put(folder / name, "{}" if name.endswith(".json") else "x\n")
+            self.wait(None, folder=folder)
             git(folder, "init", "-q")
         put(self.project / ".env", "A=1\n")
         put(self.project / "key.pem")
+
+    def wait(self, kind, since="t1", folder=None):
+        """Ожидание сборки в state.js, как его пишет `ap.py ask`."""
+        put((folder or self.project) / ".shopfloor/state.js", "window.STATE =\n" + json.dumps(
+            {"dir": "2026-01-01-x", "waiting": kind and {"kind": kind, "since": since, "note": None}}))
 
     def scene(self, role="executor", root=None, cwd=None, checks=CHECKS, **kw):
         root = root or self.project
@@ -82,16 +89,18 @@ def edit(path):
     return "Write", {"file_path": str(path), "content": "x"}
 
 
+PLANNERS = ("planner", "review")
+
+
 class Groups(Case):
     def test_reading_and_edits_inside_the_project(self):
         p = self.project
         self.table("allow", [read(p / "src/app.py"), read(p / ".shopfloor/state.js"), read(p / ".claude/settings.json"),
-                             read(p / ".env.example"), edit(p / "src/app.py"), edit(p / "new/file.py"),
-                             ("Edit", {"file_path": str(p / "README.md")}),
-                             ("MultiEdit", {"file_path": str(p / "src/app.py")}),
-                             ("NotebookEdit", {"notebook_path": str(p / "n.ipynb")}),
-                             ("Glob", {"pattern": "**/*.py"}), ("Grep", {"pattern": "x", "path": str(p / "src")}),
+                             read(p / ".env.example"), ("Glob", {"pattern": "**/*.py"}), ("Grep", {"pattern": "x", "path": str(p / "src")}),
                              ("LS", {"path": str(p)}), ("TodoWrite", {"todos": []})])
+        self.table("allow", [edit(p / "src/app.py"), edit(p / "new/file.py"), ("Edit", {"file_path": str(p / "README.md")}),
+                             ("MultiEdit", {"file_path": str(p / "src/app.py")}),
+                             ("NotebookEdit", {"notebook_path": str(p / "n.ipynb")})], roles=("executor",))
 
     def test_read_commands(self):
         self.table("allow", ["ls", "ls -la src", "cat src/app.py README.md", "head -n 5 src/app.py", "wc -l src/app.py",
@@ -106,7 +115,7 @@ class Groups(Case):
 
     def test_agreed_checks_and_the_same_runner(self):
         self.table("allow", ["python tools/run-tests.py", "py -3 tools/run-tests.py -j 4", "python3 tools/run-tests.py",
-                             "python -X utf8 tools/run-tests.py --list", "python tools/run-tests.py > log.txt 2>&1",
+                             "python -X utf8 tools/run-tests.py --list", "python tools/run-tests.py > docs/log.txt 2>&1",
                              "python -m unittest tests.test_app", "python -m unittest discover -s tests -p test_app.py"])
         self.table("allow", ["npm test", "npm test -- --watch=false"], checks=("npm test",))
         self.table("allow", ["npm run check", "pytest tests/test_app.py -q"], checks=("npm run check", "pytest -q"))
@@ -123,17 +132,20 @@ class Groups(Case):
         outside = str(self.top / "outside.txt").replace("\\", "/")
         self.table("ask", [
             "git commit -m 'T01: fix .env handling'", "git commit --only src/app.py -m x", "git add -A", "git push",
-            "git checkout -- src/app.py", "git reset --hard HEAD~1", "git stash", "git branch new", "git fetch",
-            "git -c core.pager=less log", "git config --get user.name", "git config --list", "rm src/util.py",
-            "rm -rf build", "mv src/util.py src/u.py", "cp src/app.py src/copy.py", "pip install requests",
+            "git branch new", "git fetch",
+            "git -c core.pager=less log", "git config --get user.name", "git config --list", "rm docs/old.md",
+            "cp src/app.py docs/copy.py", "pip install requests",
             "npm install", "curl http://example.invalid", "gh pr create", "python src/app.py", "python -c 'print(1)'",
             "python", "bash tools/build.sh", "frobnicate --all", "env", "printenv", "cat '%s'" % outside,
-            "echo x > '%s'" % outside, "cat ../../outside.txt", "ls /", "find . -name '*.pyc' -delete",
-            "timeout 10 python tools/run-tests.py", "sed -i s/a/b/ src/app.py", "date -s 2020-01-01", "",
+            "echo x > '%s'" % outside, "cat ../../outside.txt", "ls /",
+            "timeout 10 python tools/run-tests.py", "date -s 2020-01-01", "",
             "./src/app.py", "./cat src/app.py", read(outside), edit(outside),
             ("WebFetch", {"url": "http://example.invalid"}), ("WebSearch", {"query": "x"}),
             ("mcp__server__tool", {}), ("Unknown", {}), ("PowerShell", {"command": "Get-ChildItem"}),
             ("Bash", {}), ("Read", {})])
+        self.table("ask", ["git checkout -- src/app.py", "git reset --hard HEAD~1", "git stash", "rm src/util.py",
+                           "rm -rf build", "mv src/util.py src/u.py", "cp src/app.py src/copy.py",
+                           "find . -name '*.pyc' -delete", "sed -i s/a/b/ src/app.py"], roles=("executor",))
 
     def test_forbidden_writes(self):
         p = self.project
@@ -158,7 +170,7 @@ class Groups(Case):
     def test_hooks_folder_of_the_project(self):
         git(self.project, "config", "core.hooksPath", ".myhooks/_")
         self.table("deny", [edit(self.project / ".myhooks/_/pre-commit"), edit(self.project / ".myhooks/common.sh")])
-        self.table("allow", [edit(self.project / "src/app.py")])
+        self.table("allow", [edit(self.project / "src/app.py")], roles=("executor",))
 
     def test_keys(self):
         p = self.project
@@ -241,7 +253,8 @@ class Executor(Case):
                             "mkdir .shopfloor/new"], roles=("executor",))
         self.table("allow", [edit(p / ".shopfloor/2026-01-01-x/spec.md"), "mkdir -p .shopfloor/2026-01-01-x/tickets"],
                    roles=("planner", "review"))
-        self.table("allow", ["mkdir -p src/new", "touch src/new.py", read(p / ".shopfloor/2026-01-01-x/spec.md"),
+        self.table("allow", ["mkdir -p src/new", "touch src/new.py"], roles=("executor",))
+        self.table("allow", [read(p / ".shopfloor/2026-01-01-x/spec.md"),
                              "cat .shopfloor/2026-01-01-x/interfaces.md"])
 
     def test_no_workflow_even_with_opus_approved(self):
@@ -344,34 +357,66 @@ class Lists(Case):
                    roles=("planner", "review"))
 
     def test_while_waiting_only_reading_and_await(self):
-        for role in ("planner", "review"):
+        self.wait("briefing")
+        for role in PLANNERS:
             self.table("deny", [AP + "stage build", AP + "ticket 01 start", AP + "set mode=full", AP + "stage review",
                                 AP + "tickets", AP + "answered", AP + "finish --result x", AP + "add report x",
-                                "py -3 .shopfloor/ap.py stage build"], roles=(role,), waiting=True)
+                                "py -3 .shopfloor/ap.py stage build"], roles=(role,))
             self.table("allow", [AP + "status", AP + "await", "git status", "cat src/app.py",
                                  read(self.project / "src/app.py"), ("Grep", {"pattern": "x", "path": "src"})],
-                       roles=(role,), waiting=True)
-            self.table("ask", [edit(self.project / "src/app.py"), "mkdir d", "echo x > a.txt",
+                       roles=(role,))
+            self.table("ask", [edit(self.project / "docs/a.md"), "mkdir docs/d", "echo x > docs/a.txt",
                                "python tools/run-tests.py", ("Agent", {"prompt": "x", "model": "sonnet"}), ("Skill", {"skill": "x"})],
-                       roles=(role,), waiting=True)
+                       roles=(role,))
 
     def test_the_words_of_the_human(self):
         roles = ("planner", "review")
         by_user = [AP + "finish --result x --by-user 'сдай так'", AP + "ticket 01 reset --by-user 'сдай так'",
                    AP + "opus approve --tickets 03 --by-user 'сдай так'",
                    AP + "blocker confirm --id B01 --verdict not-confirmed --quote q --by-user 'сдай так'"]
-        for waiting in (False, True):
-            self.table("allow", by_user + [AP + "answered"], roles=roles, words=("сдай так",), waiting=waiting)
-            self.table("allow", [AP + "set mode=full"], roles=roles, words=("full",), waiting=waiting)
+        self.table("allow", by_user, roles=roles, words=("сдай так",))
+        self.table("allow", [AP + "set mode=full"], roles=roles, words=("full",))
         for words in ((), ("",), ("   ",), ("другое",)):
             self.table("deny", by_user + [AP + "set mode=full"], roles=roles, words=words)
-        for words in ((), ("",), ("  ",)):
-            self.table("deny", [AP + "answered"], roles=roles, words=words)
         self.table("deny", [AP + "finish --by-user ''", AP + "finish --by-user", AP + "set mode=",
                             AP + "finish --by-user 'сдай'", AP + "finish --by-user 'сдай так' --by-user other",
                             AP + "opus approve --tickets 03", AP + "finish --by-user x # y",
                             "bash -c \"" + AP + "answered\""], roles=roles, words=("сдай так", ""))
         self.table("deny", [AP + "answered", by_user[0]], roles=("executor",), words=("сдай так",))
+        self.wait("stop")                                  # слова сказаны раньше и не об этом ожидании
+        self.table("deny", by_user + [AP + "set mode=full"], roles=roles, words=("сдай так", "full"))
+        self.table("allow", by_user, roles=roles, words=("сдай так",), answers=(("stop", "t1"),))
+
+    def test_answered_closes_only_the_wait_the_user_answered(self):
+        call = [AP + "answered"]
+        self.table("deny", call, roles=PLANNERS, words=("да",), answers=(("briefing", "t1"),))      # ждать нечего
+        for kind in ("briefing", "action", "stop"):
+            self.wait(kind, "t2")
+            for answers in ((), ((kind, "t1"),), (("spec", "t2"),), (("plan", "t2"), (kind, "t1"))):
+                self.table("deny", call, roles=PLANNERS, words=("да",), answers=answers)
+            self.table("allow", call + [AP + "stage spec"], roles=("planner",), answers=(("spec", "t1"), (kind, "t2")))
+        for kind in ("spec", "plan", "accept"):
+            self.wait(kind, "t2")
+            for answers in ((("briefing", "t1"),), ((kind, "t2"),)):       # и с ответом: закрывает только кнопка IDE
+                self.table("deny", call, roles=PLANNERS, words=("да",), answers=answers)
+        self.assertIn("кнопкой", self.verdict("Bash", {"command": AP + "answered"}, "planner").reason)
+
+    def test_an_open_plan_is_not_approved_by_any_command(self):
+        started = [AP + "stage build", AP + "ticket 01 start", AP + "set mode=full", AP + "check-plan", AP + "tickets"]
+        kw = dict(roles=PLANNERS, words=("full",), answers=(("briefing", "t1"), ("plan", "t2")))
+        self.table("allow", [AP + "stage build", AP + "ask plan --note 'план готов'"], roles=("planner",))
+        self.wait("plan", "t2")                            # агент открыл его сам, обстановка сессии прежняя
+        self.table("deny", started, **kw)
+        put(self.project / ".shopfloor/state.js", "мусор")                 # не прочитать — не «никто не ждёт»
+        self.table("deny", started, **kw)
+
+    def test_ask_goes_alone(self):
+        ask = AP + "ask plan --note x"
+        self.table("deny", [ask + " && " + AP + "stage build", ask + "\n" + AP + "stage build", ask + "; ls",
+                            "bash -c \"%s; %s\"" % (ask, AP + "stage build"), "(%s; %s)" % (ask, AP + "stage build"),
+                            ("Bash", {"command": ask, "run_in_background": True}), ("Monitor", {"command": ask})],
+                   roles=PLANNERS)
+        self.table("allow", [ask, AP + "add report 'что ask не сделал'"], roles=PLANNERS)
 
     def test_a_refusal_repeats_neither_words_nor_the_command(self):
         got = self.verdict("Bash", {"command": AP + "finish --by-user sk-SECRET-VALUE-123"}, "review",
@@ -384,6 +429,55 @@ class Lists(Case):
 SEARCHES = ["grep -r x .", "grep -r x", "grep -R x .", "grep -rn x ./", "grep --recursive x .", "rg x", "rg x .",
             "rg -n -i x", "git grep x", "git grep -n x", "cat *", "cat .e*", "head .e*", "grep x *", "grep -r x *",
             "rtk grep x", "rtk rg x", "grep -d recurse x .", "rgrep x .", "rg -l x", "rg --files-with-matches x"]
+
+
+class RolePaths(Case):
+    "Планировщик и ревью: что им писать можно, а что — чужой код."
+
+    def test_the_code_of_the_project_is_denied_to_tools_and_the_shell(self):
+        p = self.project
+        put(p / "docs/a.md")
+        self.table("deny", [
+            edit(p / "src/app.py"), edit(p / "new/file.py"), edit(p / "README.md"), edit("src/app.py"),
+            edit(p / "docs/../src/app.py"), edit(p / "docs2/a.md"), edit(p / "src/AGENTS.md"), edit(p / "src/docs/a.md"),
+            ("Edit", {"file_path": str(p / "src/app.py")}), ("MultiEdit", {"file_path": str(p / "src/app.py")}),
+            ("NotebookEdit", {"notebook_path": str(p / "n.ipynb")}),
+            "echo x > src/app.py", "echo x >> new.txt", "ls | tee src/x", "cp docs/a.md src/a.md", "mv src/util.py docs/u.py",
+            "mv docs/a.md src/a.md", "rm src/util.py", "rm -rf src", "mkdir lib", "touch src/x", "sed -i s/a/b/ src/app.py",
+            "find src -name '*.py' -delete", "git checkout -- src/app.py", "git restore src/app.py", "git rm src/app.py",
+            "git reset --hard", "git stash", "git apply docs/a.patch", "git clean -fd", "git -C docs reset --hard",
+            "git diff --output=src/x", "python tools/run-tests.py > log.txt", "cd src && echo x > app.py",
+            "bash -c 'echo x > src/app.py'", "curl -o src/x http://example.invalid"], roles=PLANNERS)
+        self.assertIn("код проекта", self.verdict(*edit(p / "src/app.py"), "planner").reason)
+
+    def test_its_own_paths_are_allowed_and_protected_ones_stay_denied(self):
+        p = self.project
+        self.table("allow", [edit(p / x) for x in (
+            ".shopfloor/2026-01-01-x/spec.md", ".shopfloor/2026-01-01-x/tickets/01-a.md", ".shopfloor/lessons.md",
+            "docs/adr/0001-a.md", "AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".gitignore", ".env.example")]
+            + ["mkdir docs/adr", "echo x > docs/a.md"], roles=PLANNERS)
+        self.table("deny", [edit(p / x) for x in (
+            ".shopfloor/state.js", ".shopfloor/ap.py", ".shopfloor/2026-01-01-x/run.py", ".git/config", ".claude/settings.json",
+            "docs/.env", "docs/key.pem", ".shopfloor/serve.answer.json")] + ["rm -rf .shopfloor"], roles=PLANNERS)
+
+    def test_a_link_from_an_allowed_folder_into_the_code(self):
+        put(self.project / "docs/a.md")
+        Bypass.link(self, self.project / "src", self.project / "docs/code")
+        self.table("deny", [edit(self.project / "docs/code/app.py"), "echo x > docs/code/app.py"], roles=PLANNERS)
+
+    def test_scratch_is_for_writing_and_readable_only_for_reading(self):
+        scratch, skill, other = self.top / "sf-scratch", self.top / "skill copy", self.top / "sf-scratch-2"
+        for folder in (scratch, skill, other):
+            put(folder / "a.md")
+        kw = dict(roles=PLANNERS, scratch=str(scratch), readable=(str(skill),))
+        slash = lambda path: str(path).replace("\\", "/")
+        self.table("allow", [edit(scratch / "clone/src/app.py"), read(scratch / "a.md"), read(skill / "a.md"),
+                             "echo x > '%s'" % slash(scratch / "x"), "cat '%s'" % slash(skill / "a.md"),
+                             ("Grep", {"pattern": "x", "path": str(skill)})], **kw)
+        self.table("ask", [edit(skill / "a.md"), edit(other / "a.md"), read(other / "a.md")], **kw)
+        self.table("deny", [edit(scratch / ".git/config"), edit(scratch / ".env"), read(scratch / ".env"),
+                            edit(self.home / ".shopfloor/ide/x/approval.json"), edit(scratch / "../project/src/app.py")], **kw)
+        self.table("ask", [read(self.top / "outside.txt"), edit(self.top / "outside.txt")], roles=PLANNERS)      # без них
 
 
 class Search(Case):
@@ -570,7 +664,8 @@ class Options(Case):
             # здесь `-m` — не сообщение
             "git checkout -m %s" % state, "git restore -m %s" % state, "git log -m --output=.git/config"])
         self.table("ask", ["git log -m --output=../x", "git log --pretty --output ../x", "git commit -m .env",
-                           "git commit -am 'rotate server.key'", "git stash push -m .env", "git log -m --ext-diff"])
+                           "git commit -am 'rotate server.key'", "git log -m --ext-diff"])
+        self.table("ask", ["git stash push -m .env"], roles=("executor",))
         self.table("allow", ["git log -m", "git log -m -p", "git log --pretty", "git log --grep .env",
                              "git log --all --grep .env", "git log -5 --grep .env",
                              "git log -i --author .env", "git show -G .env",
@@ -597,15 +692,15 @@ class Options(Case):
         self.table("deny", [f % p for f in forms for p in ("'.claude'/agents/evil[1].md", ".claude/agents/evil[1].md",
                                                            ".git/hooks/h[1]")])
         self.table("deny", [f % ".shopfloor/new*" for f in forms], roles=("executor",))
-        self.table("ask", ["touch src/new[1].py ../x*", "echo x > src/new[1].py", "cp src/app.py ../out*"])
-        self.table("allow", ["touch src/new[1].py", "mkdir build/x*"])
+        self.table("ask", ["touch docs/new[1].py ../x*", "echo x > docs/new[1].py", "cp src/app.py ../out*"])
+        self.table("allow", ["touch docs/new[1].py", "mkdir docs/x*"])
 
     def test_a_mask_names_the_output_file_too(self):
         put(self.project / ".claude/settings.local.json", "{}")
         self.table("deny", ["sort -o .shopfl*/state.js src/app.py", "git diff --output .shopfl*/state.js",
                             "sort -o .shopfloor/state.j? src/app.py", "uniq src/app.py .shopfl*/state.js",
                             "uniq .claude/settings*"])
-        self.table("ask", ["sort -o src/ap? src/app.py", "git diff --output src/*.py"])
+        self.table("ask", ["sort -o src/ap? src/app.py", "git diff --output src/*.py"], roles=("executor",))
 
     def test_an_option_that_prints_a_file_of_keys(self):
         self.table("deny", ["git blame --contents=.env README.md", "git blame --ignore-revs-file=.env README.md",
@@ -722,8 +817,24 @@ class Hook(Case):
         self.assertEqual(self.hook(self.event("cat .env")), "deny")
         self.assertEqual(self.hook(self.event("git push")), "ask")
         self.assertIsNone(self.hook(self.event("git status")))
-        self.assertIsNone(self.hook(self.event(AP + "answered"), role="review", words=["да"], waiting=True))
+        self.assertEqual(self.hook(self.event(AP + "answered"), role="review", words=["да"]), "deny")
+        self.wait("briefing")
+        self.assertIsNone(self.hook(self.event(AP + "answered"), role="review", answers=[["briefing", "t1"]]))
         self.assertEqual(self.hook(self.event(AP + "ticket 01 done")), "deny")
+
+    def test_the_wait_is_read_from_the_disk_on_every_request(self):
+        """Настоящий `ask plan` той же сессии: файл обстановки не менялся, а сборку начать уже нельзя."""
+        for path in (ROOT / "skills/shopfloor/tools").glob("*.py"):
+            shutil.copy(path, self.project / ".shopfloor" / path.name)
+        scene = dict(role="planner", answers=[["briefing", "t1"]])
+        self.assertIsNone(self.hook(self.event(AP + "stage build"), **scene))
+        (self.project / ".shopfloor/state.js").unlink()
+        run_life.start_run(str(self.project / ".shopfloor"), "demo", title="x", skill_dir=str(ROOT / "skills/shopfloor"))
+        subprocess.run([sys.executable, ".shopfloor/ap.py", "ask", "plan", "--note", "план готов"], check=True,
+                       cwd=self.project, capture_output=True)
+        for command in ("stage build", "ticket 01 start", "set mode=full", "answered"):
+            self.assertEqual(self.hook(self.event(AP + command), **scene), "deny", command)
+        self.assertIsNone(self.hook(self.event(AP + "status"), **scene))
 
     def test_the_folder_of_the_request_counts(self):
         self.assertEqual(self.hook(self.event("cat config", cwd=str(self.project / ".ssh"))), "deny")

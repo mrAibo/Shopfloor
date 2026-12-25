@@ -645,6 +645,82 @@ class Permission(Case):
         self.assertFalse(Path(session["folder"]).exists())
 
 
+class Rooms(Case):
+    """Сессия планировщика и ревью: папка навыка, временная папка, вопросы карточкой, ожидания сборки."""
+
+    ASK = ask("AskUserQuestion", questions=[
+        {"question": "Где хранить?", "header": "Хранение", "multiSelect": True,
+         "options": [{"label": "JSON", "description": "файл"}, {"label": "SQLite", "description": "база"}]}])
+
+    def wait(self, kind, since="t1"):
+        path = self.project / ".shopfloor" / "state.js"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("window.STATE =\n" + json.dumps({"waiting": {"kind": kind, "since": since}}), encoding="utf-8")
+
+    def planner(self, choose=None, **more):
+        self.permits.grant("plan", runs=9, minutes=60, tokens=10**9, usd=10, hours=2)
+        return self.executor().run(self.task(role="planner", **more), self.permits.take("plan"), None, self.lines.append,
+                                   choose=choose)
+
+    def test_the_folders_of_the_session_reach_the_program_and_the_hook(self):
+        skill, scratch, extra = (self.top / name for name in ("skill copy", "scratch", "extra"))
+        for folder in (skill, scratch, extra):
+            folder.mkdir()
+            (folder / "a.md").write_text("x", encoding="utf-8")
+        self.fake.scenario(steps=[
+            {"hook": ["Read", {"file_path": str(skill / "a.md")}]}, {"hook": ["Read", {"file_path": str(extra / "a.md")}]},
+            {"hook": ["Write", {"file_path": str(scratch / "b.md")}]}, {"hook": ["Write", {"file_path": str(skill / "a.md")}]},
+            {"hook": ["Write", {"file_path": str(self.project / "a.py")}]},
+            ask("Write", file_path=str(self.project / "a.py")), {"result": {}}])
+        self.planner(add_dir=str(skill), readable=(str(extra),), scratch=str(scratch))
+        session = self.fake.sessions()[0]
+        self.assertEqual(session["args"][session["args"].index("--add-dir") + 1], str(skill))
+        self.assertEqual(session["bytecode"], "1")
+        self.assertEqual([r["verdict"] for r in self.fake.calls("hook")], [None, None, None, "ask", "deny"])
+        self.assertEqual(self.replies()[0][1], "deny")
+
+    def test_choose_gets_the_whole_question_and_its_answer_goes_back(self):
+        seen = []
+        self.fake.scenario(steps=[self.ASK, {"result": {}}])
+        self.planner(choose=lambda question: seen.append(question) or "JSON, своё")
+        self.assertEqual(seen, self.ASK["ask"][1]["questions"])
+        self.assertEqual(self.fake.calls("asked")[0]["reply"]["updatedInput"]["answers"], {"Где хранить?": "JSON, своё"})
+        self.fake.scenario(steps=[self.ASK, {"result": {}}])
+        self.planner(choose=lambda question: None)
+        self.assertEqual(self.replies()[0][1], "deny")
+
+    def test_an_answer_to_the_briefing_closes_that_wait_only(self):
+        answered = {"hook": ["Bash", {"command": "python .shopfloor/ap.py answered"}]}
+        state = str(self.project / ".shopfloor" / "state.js")
+        after = {"write": [state, "window.STATE =\n" + json.dumps({"waiting": {"kind": "briefing", "since": "t2"}})]}
+        for kind, verdicts in (("briefing", ["deny", None, "deny"]), ("plan", ["deny"] * 3), ("spec", ["deny"] * 3),
+                               ("accept", ["deny"] * 3), ("stop", ["deny"] * 3)):
+            self.wait(kind)
+            self.fake.scenario(steps=[answered, self.ASK, answered, after, answered, {"result": {}}])
+            self.planner(choose=lambda question: "JSON")
+            self.assertEqual([r["verdict"] for r in self.fake.calls("hook")], verdicts, kind)
+        self.wait("briefing")                                # без ответа человека ожидание не закрыть
+        for choose, question in ((lambda q: None, self.ASK), (lambda q: "x", ask("AskUserQuestion", questions=[]))):
+            self.fake.scenario(steps=[question, answered, {"result": {}}])
+            self.planner(choose=choose)
+            self.assertEqual([r["verdict"] for r in self.fake.calls("hook")], ["deny"])
+
+    def test_an_answer_given_between_the_turns(self):
+        self.wait("action")
+        self.fake.scenario(steps=[bash("python .shopfloor/ap.py answered"), {"result": {}}])
+        self.planner(answers=(("action", "t1"),))
+        self.assertEqual(self.replies()[0][1], "allow")
+
+    def test_a_secret_in_a_question_and_in_the_feed_is_hidden_before_anything_is_cut(self):
+        human = Human("второй")
+        question = ask("AskUserQuestion", questions=[{"question": "Взять %s?" % TOKEN,
+                                                      "options": [{"label": "ключ " + TOKEN}, {"label": "второй"}]}])
+        self.run_task(self.task(role="review"), ask=human, steps=[
+            {"say": "x" * 180 + " " + TOKEN}, question, {"result": {}}])
+        self.assertNotIn(TOKEN[:12], json.dumps(human.asked) + "\n".join(self.lines))
+        self.assertEqual(self.replies()[0][1], "allow")
+
+
 class Results(Case):
     def test_usage_is_summed_over_the_models_of_the_session(self):
         models = {"claude-sonnet-x": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 300,

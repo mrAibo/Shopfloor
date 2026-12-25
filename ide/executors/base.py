@@ -26,9 +26,12 @@ class Task(NamedTuple):
     checks: tuple = ()         # согласованные команды проверки
     session: str = None        # продолжить эту сессию
     approved: set = None       # «да, до конца сборки»: один набор на все запуски сборки
-    waiting: bool = False
     words: tuple = ()
     opus: bool = False         # пользователь подтвердил Opus для этого таска
+    answers: tuple = ()        # на какие ожидания сборки он ответил: пары (вид, since)
+    add_dir: str = None        # папка с навыком для сессии (`--add-dir`); читать её можно
+    readable: tuple = ()       # ещё папки вне проекта, которые можно читать
+    scratch: str = ""          # временная папка роли: писать можно; не внутри `~/.shopfloor` — там всё закрыто
 
 
 class Reply(NamedTuple):
@@ -60,7 +63,7 @@ class Probe(NamedTuple):
 
 
 class Executor:
-    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop)`, `usage(event)`,
+    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop, choose)`, `usage(event)`,
     `outcome(events)`. `find(имя)` — поиск программы."""
 
     name = ""
