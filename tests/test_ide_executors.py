@@ -680,6 +680,16 @@ class Results(Case):
             self.permits.close(launch, outcome.usage)
             self.assertAlmostEqual(self.permits.left("build")["usd"], 10 - spent)
 
+    def test_a_secret_on_the_cut_of_the_last_words_is_hidden_whole(self):
+        key = "ghp_" + "Zz9Yy8Xx7W" * 4
+        pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC"          # оборван: конца ключа нет
+        for words, piece in (("x" * 185 + " " + key, "ghp_Zz"), (pem, "MIIEvQ")):
+            with self.subTest(piece):
+                outcome = self.run_task(steps=[{"exit": words}])              # строка в sys.exit уходит в stderr
+                self.assertEqual(outcome.ended, "crash")
+                self.assertIn("[REDACTED", outcome.text)
+                self.assertNotIn(piece, outcome.text)
+
     def test_a_program_that_vanished_after_the_probe_is_a_crash_not_a_traceback(self):
         launch = self.take()
         with mock.patch.object(claude.claude_stream, "Session", side_effect=OSError("нет файла")):

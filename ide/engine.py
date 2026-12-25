@@ -4,7 +4,7 @@
 файл есть, git проекта не идёт раньше сверки — и после обрыва тоже. Пока снимок не сверён, в папку IDE не пишется.
 """
 import contextlib
-import ctypes
+import glob
 import hashlib
 import json
 import math
@@ -12,7 +12,6 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -31,6 +30,7 @@ import kinds  # noqa: E402
 import land_guard  # noqa: E402
 import model_router  # noqa: E402
 import permits  # noqa: E402
+import process_containment  # noqa: E402
 import rights  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
@@ -119,27 +119,55 @@ class Engine:
         if self.stop and self.stop.is_set():
             raise KeyboardInterrupt
 
-    def _breakable(self, call):
-        """`call()`, которую `stop` прерывает на любом месте: проверка и коммит внутри ядра о нём не знают. В чужом
-        потоке Ctrl+C не бывает, поэтому KeyboardInterrupt приходит ему через интерпретатор — один раз."""
-        if not self.stop:
-            return call()
-        mine, lock, over = threading.get_ident(), threading.Lock(), threading.Event()
+    @contextlib.contextmanager
+    def _landing_programs(self, paths):
+        """Программы, которые ядро запускает при посадке. `stop` прерывает проверку и коммит, остальной git короткий;
+        от прерванного git не остаётся замков; вывод упавшей скрыт до того, как ядро его обрежет."""
+        real = process_containment.run_contained
 
-        def watch_stop():
-            while not over.wait(0.1):
-                if self.stop.is_set():
-                    with lock:
-                        if not over.is_set():
-                            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(mine),
-                                                                       ctypes.py_object(KeyboardInterrupt))
-                    return
-        threading.Thread(target=watch_stop, daemon=True).start()
+        def run(cmd, **kwargs):
+            is_git = isinstance(cmd, list) and cmd[0] == "git"
+            before = self._locks(paths) if is_git else set()
+            stop = self.stop if not is_git or cmd[4] in ("add", "commit") else None      # cmd[:4] — git … -C папка
+            try:
+                done = real(cmd, stop=stop, **kwargs)
+            except BaseException as exc:                       # дерево процессов уже завершено: замки держать некому
+                if is_git:
+                    self._drop_locks(self._locks(paths) - before)
+                if isinstance(exc, process_containment.Stopped):
+                    raise KeyboardInterrupt from None
+                raise
+            if done.returncode:
+                done.stdout, done.stderr = (run_core.redact_secrets(x or "")[0] for x in (done.stdout, done.stderr))
+            return done
+        process_containment.run_contained = run
         try:
-            return call()
+            yield
         finally:
-            with lock:                           # взведённое под замком придёт здесь же, а не позже
-                over.set()
+            process_containment.run_contained = real
+
+    def _lock_paths(self):
+        """Шаблоны замков, которые ставит `git add` и `git commit`. Читает git: звать до снимка."""
+        own = self._git("rev-parse", "--absolute-git-dir")
+        common = os.path.join(self.project, self._git("rev-parse", "--git-common-dir"))
+        branch = self._git("symbolic-ref", "-q", "HEAD")
+        return ([(own, "index.lock"), (own, "next-index-*.lock*"), (own, "HEAD.lock")] if own else []) + (
+            [(common, glob.escape(branch) + ".lock")] if own and branch else [])
+
+    @staticmethod
+    def _locks(paths):
+        return {name for folder, pattern in paths for name in glob.glob(os.path.join(glob.escape(folder), pattern))}
+
+    @staticmethod
+    def _drop_locks(names):
+        """Замок, стоявший до нашего git, сюда не попадает; чужой, взятый при нём, наш git бы не пустил."""
+        for name in names:
+            for _ in range(20):                                # Windows отпускает файл завершённого не сразу
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+                if not os.path.lexists(name):
+                    break
+                time.sleep(0.05)
 
     def say(self, text):
         self.human.say(run_core.redact_secrets(str(text))[0])
@@ -873,7 +901,8 @@ class Engine:
                 raise KeyboardInterrupt
             reply = outcome.reply
             if outcome.ended != "done":
-                self.say("таск %s: запуск не дошёл до конца (%s): %s" % (ident, outcome.ended, outcome.text[:500]))
+                self.say("таск %s: запуск не дошёл до конца (%s): %s"
+                         % (ident, outcome.ended, run_core.redact_secrets(outcome.text)[0][:500]))
                 if self.human.ask("Повторить запуск таска %s?" % ident, ["повторить", "остановить"]) != "повторить":
                     self.why[ident] = "запуск не дошёл до конца: " + outcome.ended
                     return "held"
@@ -888,7 +917,7 @@ class Engine:
                     return "held"
                 prompt = again("Ответ человека: %s\n\nВерни отчёт по договору." % words)
             elif reply.status not in DONE:
-                why = reply.blockers or reply.concerns or outcome.text
+                why = run_core.redact_secrets(reply.blockers or reply.concerns or outcome.text)[0]   # до обрезки
                 self.say("таск %s: агент остановился (%s): %s" % (ident, reply.status, why))
                 words = self._words(ASK_BLOCKED % ident)
                 if not words:
@@ -916,7 +945,9 @@ class Engine:
     def _guarded(self, ident, note, call):
         """Посадка или закрытие под снимком: проверка и хуки выполняют код модели. `call(verify)` → строки ядра.
         → (отказ ядра, сверка, строки)."""
+        self._halted()
         self.journal.add("land", run=self.run_id, ticket=ident, note=note)
+        locks = self._lock_paths()                     # git проекта — до снимка
         self._arm(ident, "land")
         first = [True]
 
@@ -928,7 +959,8 @@ class Engine:
             except Exception as exc:
                 return "сверка IDE не прошла (%s)" % type(exc).__name__
         try:
-            lines = self._breakable(lambda: call(verify))
+            with self._landing_programs(locks):
+                lines = call(verify)
         except run_core.RunError as exc:
             return exc, self._judge(), []
         except BaseException:

@@ -8,8 +8,10 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -466,6 +468,37 @@ class Window(t.Case):
         self.assertEqual(self.finished()["code"], 0, self.output())
         self.assertEqual((self.project / "src" / "t1" / "a.txt").read_text(encoding="utf-8"), "моё\n")
 
+    def test_no_piece_of_a_secret_survives_a_cut(self):
+        """Текст, который режут по длине, сначала маскируется: обрезанный секрет маска уже не узнаёт."""
+        pem = "-----BEGIN PRIVATE KEY-----\\n" + "\\n".join("MIIEv%dQIBADANBgkqhkiG9w0BAQEFAASC" % n for n in range(40))
+        check = t.CHECK.replace("print(", "if bad: print('%s')\nprint(" % pem, 1)
+        cases = {
+            "причина на таске": ({1: [[t.answer("BLOCKED\nBLOCKERS: " + "x" * 190 + " " + BAIT)]]}, None),
+            "ошибка программы": ({1: [[t.answer(text="y" * 490 + " " + BAIT, is_error=True)]]}, None),
+            "отказ git": ({1: [t.work(1)]}, "echo 'fatal: %s %s' >&2; exit 1" % ("z" * 280, BAIT)),
+            "красная проверка": ({1: [t.work(1, {"write": ["src/t1/b.txt", "broken"]})]}, None)}
+        for number, (name, (plan, hook)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.project = self.make("проект %d" % number)
+                self.base = self.project / ".shopfloor"
+                (self.project / "check.py").write_text(check, encoding="utf-8")
+                t.git(self.project, "commit", "-qm", "check", "--", "check.py")
+                if hook:
+                    path = self.project / ".git" / "hooks" / "pre-commit"
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(("#!/bin/sh\n" + hook + "\n").encode("utf-8"))
+                    path.chmod(0o755)
+                self.plan(plan)
+                self.open_window()
+                self.person({"не может продолжать": "", "Повторить запуск": "остановить", "Брать следующий": "нет",
+                             "не прошла. Что делать": "остановить"})
+                self.build()
+                self.finished()
+                everything = self.client.call("GET", "/api/state")[1] + json.dumps(self.hub.since(0))
+                self.assertIn("REDACTED", everything)
+                self.assertNotIn(BAIT[:6], everything)
+                self.assertNotIn("BgkqhkiG9w0B", everything)
+
     def test_a_folder_without_a_run_is_told_in_words(self):
         self.app = serve.App(str(self.top), self.hub, find=self.claude.find)
         state = self.app.state()
@@ -614,6 +647,104 @@ class Command(t.Case):
             code = serve.main(["--project", str(self.project), "--port", str(taken.server_port)], browser=self.fail)
         self.assertEqual(code, 1)
         self.assertIn("порт", out.getvalue())
+
+
+# app.js в node: DOM — ровно те методы, которыми пользуется страница; сервер и поток событий — заглушки
+NODE = shutil.which("node")
+DOM = r"""
+const fs = require("node:fs"), page = process.argv[2];
+class Node {
+  constructor(tag) { Object.assign(this, {tag, kids: [], on: {}, dataset: {}, className: "", own: "", hidden: false, value: ""}); }
+  set textContent(v) { this.kids = []; this.own = String(v); }
+  get textContent() { return this.own + this.kids.map((k) => k.textContent).join(""); }
+  append(...n) { n.forEach((k) => { k.up = this; this.kids.push(k); }); }
+  replaceChildren(...n) { this.kids = []; this.own = ""; this.append(...n); }
+  replaceWith(n) { n.up = this.up; this.up.kids[this.up.kids.indexOf(this)] = n; }
+  remove() { this.up.kids.splice(this.up.kids.indexOf(this), 1); }
+  all() { return this.kids.flatMap((k) => [k, ...k.all()]); }
+  querySelectorAll(q) { return this.all().filter((k) => q.split(", ").includes(k.tag)); }
+  querySelector(q) { return this.querySelectorAll(q)[0] || null; }
+  addEventListener(n, f) { this.on[n] = f; }
+  requestSubmit() { return this.on.submit({preventDefault() {}}); }
+  setAttribute() {} focus() {}
+  get classList() { return {toggle() {}}; }
+  get childElementCount() { return this.kids.length; }
+  get firstElementChild() { return this.kids[0]; }
+}
+const store = {}, wait = () => new Promise((r) => setTimeout(r, 20));
+const storage = new Proxy({}, {
+  get: (_, k) => ({getItem: (x) => store[x] ?? null, setItem: (x, v) => { store[x] = String(v); },
+                   removeItem: (x) => { delete store[x]; }})[k],
+  ownKeys: () => Object.keys(store), getOwnPropertyDescriptor: () => ({enumerable: true, configurable: true})});
+let online = true;
+async function open(events) {
+  const ids = {}, sources = [];
+  const document = {createElement: (t) => new Node(t), getElementById: (id) => (ids[id] ??= new Node(id)),
+                    querySelectorAll: () => [], body: {}, activeElement: null};
+  const state = {boot: "b1", project: "p", title: "t", problem: null, running: true, stopping: false, last: null, tickets: [],
+                 waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0}};
+  class EventSource { constructor() { sources.push(this); } }
+  const fetch = async (url, o) => {
+    if (o && !online) throw new Error("offline");
+    return {ok: true, json: async () => (o ? {ok: true} : state)};
+  };
+  const window = {};
+  for (const name of ["strings.ru.js", "app.js"]) {
+    new Function("window", "document", "location", "localStorage", "fetch", "EventSource", fs.readFileSync(page + "/" + name, "utf8"))(
+      window, document, {search: "?t=x"}, storage, fetch, EventSource);
+  }
+  await wait();
+  const send = (e) => sources[0].onmessage({data: JSON.stringify(e)});
+  events.forEach(send);
+  const words = () => document.getElementById("cards").querySelector("textarea");
+  return {send, words, type(v) { words().value = v; words().on.input({}); },
+          submit() { return document.getElementById("cards").querySelector("form").requestSubmit(); }};
+}
+let seq = 0;
+const card = (n, question) => ({seq: ++seq, kind: "card", at: 1, data: {card: n, type: "text", question, header: "",
+                                options: [], multi: false, context: []}});
+const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card: n, value}});
+(async () => {
+  const out = {}, past = [card(1, "Что передать?")];
+  let tab = await open(past);
+  tab.type("мой черновик");
+  past.push(closed(1, null), card(2, "Другой вопрос"));
+  past.slice(1).forEach(tab.send);
+  out.other = tab.words().value;
+  past.push(closed(2, null), card(3, "Что передать?"));
+  past.slice(3).forEach(tab.send);
+  out.afterStop = tab.words().value;
+  tab = await open(past);
+  out.afterReload = tab.words().value;
+  online = false;
+  await tab.submit(); await wait();
+  out.notSent = tab.words().value;
+  tab = await open(past);
+  out.notSentReload = tab.words().value;
+  online = true;
+  await tab.submit(); await wait();
+  past.push(closed(3, "мой черновик"), card(4, "Что передать?"));
+  past.slice(5).forEach(tab.send);
+  out.afterAnswer = tab.words().value;
+  tab.type("новый");
+  tab = await open(past);
+  out.sameQuestionReload = tab.words().value;
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class Drafts(unittest.TestCase):
+    def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "page.js"
+            script.write_text(DOM, encoding="utf-8")
+            r = subprocess.run([NODE, str(script), str(PAGE)], capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertEqual(json.loads(r.stdout), {
+            "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
+            "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
 
 
 class PageFiles(unittest.TestCase):

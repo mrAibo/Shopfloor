@@ -37,15 +37,16 @@
     }
   }
 
-  // ── черновики: переживают перезагрузку вкладки ──
+  // ── черновики: переживают перезагрузку вкладки и остановку ──
+  // Ключ — сам вопрос: после «Продолжить» он приходит карточкой с новым номером. Стирает черновик только отправка.
 
-  const draftKey = (card) => "sf-ide:" + boot + ":" + card;
+  const draftKey = (data) => "sf-ide:" + boot + ":" + JSON.stringify([data.type, data.question, data.options]);
 
-  function draft(card, value) {
+  function draft(data, value) {
     try {
-      if (value === undefined) return JSON.parse(localStorage.getItem(draftKey(card))) || {};
-      if (value === null) localStorage.removeItem(draftKey(card));
-      else localStorage.setItem(draftKey(card), JSON.stringify(value));
+      if (value === undefined) return JSON.parse(localStorage.getItem(draftKey(data))) || {};
+      if (value === null) localStorage.removeItem(draftKey(data));
+      else localStorage.setItem(draftKey(data), JSON.stringify(value));
     } catch { /* хранилище выключено: ответить можно и без черновика */ }
     return {};
   }
@@ -76,9 +77,14 @@
     error.setAttribute("role", "alert");
     const send = async (value) => {
       const controls = node.querySelectorAll("button, input, textarea");
+      const kept = draft(data);
+      // до отправки: тот же вопрос может прийти снова раньше ответа сервера
+      draft(data, null);
       controls.forEach((c) => { c.disabled = true; });
       error.textContent = await post("/api/answer", { card: data.card, value });
-      if (error.textContent) controls.forEach((c) => { c.disabled = false; });
+      if (!error.textContent) return;
+      draft(data, kept);
+      controls.forEach((c) => { c.disabled = false; });
     };
     node.append(data.type === "ask" ? drawChoices(data, send) : drawForm(data, send), error);
     return node;
@@ -97,7 +103,7 @@
 
   function drawForm(data, send) {
     const form = el("form");
-    const saved = draft(data.card);
+    const saved = draft(data);
     const picks = [];
     if (data.options.length) {
       const group = el("fieldset");
@@ -132,7 +138,7 @@
       return (own && !data.multi ? [own] : own ? [...chosen, own] : chosen).join(", ");
     };
     const changed = () => {
-      draft(data.card, { text: words.value, picked: picks.flatMap((p, i) => (p.checked ? [i] : [])) });
+      draft(data, { text: words.value, picked: picks.flatMap((p, i) => (p.checked ? [i] : [])) });
       button.disabled = data.type === "choose" && !value();
     };
     words.addEventListener("input", () => {
@@ -169,7 +175,6 @@
 
   // → вопрос снятой карточки строкой для ленты
   function dropCard(data) {
-    draft(data.card, null);
     const node = cards.get(data.card);
     if (!node) return "";
     node.remove();

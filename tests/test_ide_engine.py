@@ -1011,6 +1011,112 @@ if os.path.exists(%r):
         self.assertEqual({p: (self.project / p).read_bytes() for p in kept}, kept)
 
 
+class StoppedWhileLanding(Case):
+    """«Остановить» посреди посадки: замков git не остаётся, «Продолжить» садит таск без нового запуска модели."""
+    COUNT = 1
+    RULES = {"Таск 01 в работе": "продолжить", "уже есть коммит": "закрыть по этому коммиту"}
+
+    def setUp(self):
+        super().setUp()
+        self.slow, self.here = self.top / "slow", self.top / "here"
+
+    def slow_hook(self, name):
+        path = self.project / ".git" / "hooks" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(("#!/bin/sh\nif [ -f '%s' ]; then echo 1 > '%s'; sleep 60; fi\n"
+                          % (self.slow.as_posix(), self.here.as_posix())).encode("utf-8"))
+        path.chmod(0o755)
+
+    def locks(self, project=None):
+        return sorted(p.name for p in (Path(project or self.project) / ".git").rglob("*.lock*"))
+
+    def stop_in_the_hook(self):
+        self.slow.write_text("", encoding="utf-8")
+        self.here.unlink(missing_ok=True)
+        self.assertEqual(Interrupted.stopped_from_outside(self, self.here.exists), 130, self.human.output())
+        self.assertTrue(self.here.exists(), self.human.output())
+        self.slow.unlink()
+
+    def test_in_every_hook_of_the_commit(self):
+        for number, name in enumerate(("pre-commit", "commit-msg", "post-commit")):
+            with self.subTest(name):
+                self.project = self.make("проект %d" % number)
+                self.base = self.project / ".shopfloor"
+                self.plan({1: [work(1)]})
+                self.slow_hook(name)
+                self.stop_in_the_hook()
+                self.assertEqual(self.locks(), [])
+                self.assertEqual(self.ticket("01")["status"], "in-progress")
+                self.assertEqual(self.run_ide(self.RULES), 0, self.human.output())
+                self.assertEqual((self.statuses(), self.commits("01"), len(self.prompts("01"))), (["done"], 1, 1),
+                                 self.human.output())
+
+    def test_at_every_program_the_landing_starts(self):
+        real, point = run_land.process_containment.run_contained, 0
+        while True:
+            point += 1
+            with self.subTest(point):
+                self.project = self.make("шаг %d" % point)
+                self.base = self.project / ".shopfloor"
+                self.plan({1: [work(1)]})
+                stop, seen = threading.Event(), [0]
+
+                def counted(*args, **kwargs):
+                    seen[0] += 1
+                    if seen[0] == point:
+                        stop.set()
+                    return real(*args, **kwargs)
+                self.human = Human()
+                with mock.patch.object(run_land.process_containment, "run_contained", counted):
+                    code = self.ide(self.human, stop=stop).run()
+                self.assertEqual(self.locks(), [])
+                if not stop.is_set():
+                    break
+                if self.statuses() != ["done"]:
+                    self.assertEqual(code, 130, self.human.output())
+                    self.assertEqual(self.run_ide(self.RULES), 0, self.human.output())
+                self.assertEqual((self.statuses(), self.commits("01"), len(self.prompts("01"))), (["done"], 1, 1),
+                                 self.human.output())
+        self.assertGreater(point, 5)
+
+    def test_a_lock_that_was_there_before_is_not_ours(self):
+        self.slow_hook("pre-commit")
+        foreign = self.project / ".git" / "HEAD.lock"
+        foreign.write_text("чужой", encoding="utf-8")
+        self.stop_in_the_hook()
+        self.assertEqual(self.locks(), ["HEAD.lock"])
+        self.assertEqual(foreign.read_text(encoding="utf-8"), "чужой")
+
+    def test_ctrl_c_in_the_console_leaves_no_lock_either(self):
+        real = run_land.process_containment.run_contained
+
+        def cut(cmd, **kwargs):
+            if "commit" in cmd:
+                (self.project / ".git" / "index.lock").write_bytes(b"")          # git завершён вместе с нами
+                raise KeyboardInterrupt
+            return real(cmd, **kwargs)
+        with mock.patch.object(run_land.process_containment, "run_contained", cut):
+            self.assertEqual(self.run_ide(), 130, self.human.output())
+        self.assertEqual(self.locks(), [])
+        self.assertEqual(self.run_ide(self.RULES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done"])
+
+    def test_a_landing_does_not_begin_once_stopped(self):
+        stop, real = threading.Event(), engine.Engine._judge
+
+        def judged(built):
+            verdict = real(built)
+            stop.set()                                     # нажали, когда ответ уже сверен
+            return verdict
+        self.human = Human()
+        with mock.patch.object(engine.Engine, "_judge", judged), \
+                mock.patch.object(run_land, "land_ticket", side_effect=AssertionError("посадка началась")):
+            self.assertEqual(self.ide(self.human, stop=stop).run(), 130, self.human.output())
+        self.assertEqual((self.rows("land"), self.rows("end")[-1]["status"]), ([], "DONE"))
+        self.assertEqual(self.run_ide(self.RULES), 0, self.human.output())
+        self.assertEqual((self.statuses(), len(self.prompts("01"))), (["done"], 1))
+
+
 # ── IDE, убитая на каждом шаге ──────────────────────────────────────────────
 
 KILLER = r'''

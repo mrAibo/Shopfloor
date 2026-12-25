@@ -429,6 +429,12 @@ class Asided(Case):
 
 
 class Aside(Asided):
+    def test_a_secret_on_the_cut_of_a_git_error_is_hidden_whole(self):
+        with self.assertRaises(aside.AsideError) as got:
+            aside._git(str(self.project), "show", "x" * 260 + " ghp_" + "Zz9Yy8Xx7W" * 4)
+        self.assertIn("[REDACTED", str(got.exception))
+        self.assertNotIn("ghp_Zz", str(got.exception))
+
     def test_changed_lists_a_rename_as_removed_and_new(self):
         self.git("mv", "docs/старое имя.txt", "docs/новое имя.txt")
         self.put(".shopfloor/state.js", "x")

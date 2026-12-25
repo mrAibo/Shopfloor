@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "shopflo
 import land_guard  # noqa: E402
 import process_containment  # noqa: E402
 from model_router import is_opus_model, is_premium_model  # noqa: E402
+from run_core import redact_secrets  # noqa: E402
 
 LIVE = set()                      # запущенные деревья процессов: по Ctrl+C проба гасит все
 STOP = threading.Event()          # взводит только проба
@@ -91,7 +92,8 @@ def run_cli(cmd, cwd, env, text="", timeout=60):
 
 
 def last_line(text):
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    # маска — до разбивки и среза: обрезок секрета она уже не узнаёт
+    lines = [x.strip() for x in redact_secrets(text)[0].splitlines() if x.strip()]
     return lines[-1][:200] if lines else ""
 
 
