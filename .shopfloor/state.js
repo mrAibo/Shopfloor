@@ -20,7 +20,7 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-25T21:29:23+01:00",
+  "updatedAt": "2026-12-25T21:35:27+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -106,10 +106,10 @@ window.STATE =
   ],
   "requirements": {
     "total": 49,
-    "done": 6,
+    "done": 7,
     "inTicket": 42,
     "inSpec": 0,
-    "placeholder": 1,
+    "placeholder": 0,
     "deferred": 0,
     "dropped": 0
   },
@@ -144,8 +144,21 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "dad8cdc0cceeec79ca6fb3281c2a961f51a38e46a534437b2b40bc93ed329ff9",
       "status": "done",
+      "startedAt": "2026-12-25T20:36:26+01:00",
+      "finishedAt": "2026-12-25T21:29:22+01:00",
       "retries": 0,
       "repairs": 1,
+      "repairFindings": [
+        "пункт «и»: при остановке проверкой в подробностях нет причины, полей отклонённого ответа и ранней модели"
+      ],
+      "tests": {
+        "passed": 1800,
+        "failed": 0
+      },
+      "commit": "fc75813",
+      "placeholders": [
+        "R03"
+      ],
       "plannedRouting": {
         "ticket": "01",
         "provider": "anthropic",
@@ -170,20 +183,7 @@ window.STATE =
         "error": "No verified host capabilities",
         "applied": false
       },
-      "startedAt": "2026-12-25T20:36:26+01:00",
-      "startHead": "5ba4f65d45bb4859271836d33ceccb5da96ac26e",
-      "finishedAt": "2026-12-25T21:29:22+01:00",
-      "placeholders": [
-        "R03"
-      ],
-      "tests": {
-        "passed": 1800,
-        "failed": 0
-      },
-      "commit": "fc75813",
-      "repairFindings": [
-        "пункт «и»: при остановке проверкой в подробностях нет причины, полей отклонённого ответа и ранней модели"
-      ]
+      "startHead": "5ba4f65d45bb4859271836d33ceccb5da96ac26e"
     },
     {
       "id": "02",
@@ -624,19 +624,21 @@ window.STATE =
     "2026-12-25T21:19:18+01:00",
     "2026-12-25T21:29:21+01:00",
     "2026-12-25T21:29:22+01:00",
-    "2026-12-25T21:29:23+01:00"
+    "2026-12-25T21:29:23+01:00",
+    "2026-12-25T21:35:27+01:00"
   ],
-  "rev": 43,
-  "waiting": {
-    "kind": "action",
-    "since": "2026-12-25T21:29:23+01:00",
-    "note": "запусти py -3 ide/probe.py --execute --only и и пришли вывод"
-  },
+  "rev": 45,
+  "waiting": null,
   "waits": [
     {
       "kind": "plan",
       "from": "2026-12-25T20:08:49+01:00",
       "to": "2026-12-25T20:18:06+01:00"
+    },
+    {
+      "kind": "action",
+      "from": "2026-12-25T21:29:23+01:00",
+      "to": "2026-12-25T21:35:27+01:00"
     }
   ],
   "log": [
@@ -1002,6 +1004,39 @@ window.STATE =
       "k": "ask",
       "kind": "action",
       "note": "запусти py -3 ide/probe.py --execute --only и и пришли вывод"
+    },
+    {
+      "t": "2026-12-25T21:35:27+01:00",
+      "k": "answered",
+      "kind": "action"
+    },
+    {
+      "t": "2026-12-25T21:35:27+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-25T21:35:27+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T21:35:27+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": false,
+      "reason": "plan-changed"
+    },
+    {
+      "t": "2026-12-25T21:35:27+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "reason": "plan-changed"
     }
   ],
   "reqList": [
@@ -1018,7 +1053,7 @@ window.STATE =
     {
       "id": "R03",
       "text": "«Если события модель субагента не показывают, скажи об этом, не считай пункт сделанным»",
-      "status": "placeholder"
+      "status": "done"
     },
     {
       "id": "R04",
@@ -1253,26 +1288,23 @@ window.STATE =
   ],
   "gates": {
     "G1": {
-      "ok": true,
-      "at": "2026-12-25T20:35:54+01:00",
-      "open": 0,
-      "total": 49
+      "ok": false,
+      "at": "2026-12-25T21:35:27+01:00",
+      "reason": "plan-changed"
     },
     "G2": {
-      "ok": true,
-      "at": "2026-12-25T20:31:39+01:00",
-      "found": 19,
-      "fixed": 18,
-      "deferred": 1
+      "ok": false,
+      "at": "2026-12-25T21:35:27+01:00",
+      "reason": "plan-changed"
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-25T20:36:01+01:00",
+      "at": "2026-12-25T21:35:27+01:00",
       "problems": 0
     },
     "G4": {
       "ok": false,
-      "at": "2026-12-25T20:31:39+01:00",
+      "at": "2026-12-25T21:35:27+01:00",
       "reason": "plan-changed"
     }
   },
@@ -1506,8 +1538,8 @@ window.STATE =
     }
   ],
   "logFailures": 0,
-  "planContractDigest": "1bc2bc86ab8937a9c8234966af36aa221240def99c64f736b5144103a4f4da07",
-  "planValidationDigest": "c139b6a8478c237f799d6d31e7f590304a79616acdede8d85ee34dfca8de9158",
+  "planContractDigest": "1258c66fabdf845af8d9f5fbd2bfcdfb515213d7a640b33983d079b3781e6dda",
+  "planValidationDigest": "046106e5ebd48638859ddec535568e33ec8ebec5ae037340a5d443d58b1f6368",
   "opusApproval": {
     "tickets": [
       "01",
