@@ -1,0 +1,343 @@
+"""Снимки и сверка IDE (spec §3): исполнитель не должен менять то, чем его проверяют.
+
+`take` — до исполнителя, `compare` — сразу после, до любой команды git, кроме `config --list` и `rev-parse`.
+Настройки git и хуки сверяет ядро (`land_guard`), здесь — `HEAD` и ветки, `.git/info`, `.claude/`, `.shopfloor/`
+и папка IDE. Копии файлов `.shopfloor/` лежат в `<папка IDE>/before` под своим отпечатком: `restore` берёт только
+сошедшиеся со снимком.
+"""
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import NamedTuple
+
+IDE = Path(__file__).resolve().parent
+for _folder in (str(IDE), str(IDE.parent / "skills" / "shopfloor" / "tools")):
+    if _folder not in sys.path:
+        sys.path.insert(0, _folder)
+
+import brand  # noqa: E402
+import land_guard  # noqa: E402
+import run_core  # noqa: E402
+import run_land  # noqa: E402
+import state_io  # noqa: E402
+from home import closed_file  # noqa: E402
+
+# что в `.shopfloor/` меняется само; только верхний уровень, и код под таким именем всё равно сверяется
+MOVING = re.compile(r"state\.lock|history-cache\.json|run-log(\.\d+)?\.jsonl|run-log\.fail|serve\.[^/]*")
+
+
+class WatchError(Exception):
+    pass
+
+
+class Changes(NamedTuple):
+    ask: list               # настройки git, хуки, `.claude/`: принять или отклонить
+    fatal: list             # `.shopfloor/` и папка IDE: принять нельзя
+    commits: list           # `HEAD`, ветки, stash: продолжить или остановить
+
+
+# ── файлы ───────────────────────────────────────────────────────────────────
+
+def link_target(path):
+    """Цель символической ссылки или junction; не ссылка — None."""
+    try:
+        return os.readlink(path)
+    except (OSError, ValueError):
+        return None
+
+
+def write_file(path, data, mode=None):
+    """Записать целиком и на диск: временный файл рядом и замена, поверх ссылки — сама ссылка."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=folder, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(temp, mode)
+        if os.name == "nt" and os.path.isfile(path):
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)     # поверх «только чтение» Windows не заменяет
+        state_io.replace_with_retry(temp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+
+
+def remove_path(path):
+    """Убрать файл, ссылку (не то, на что она ведёт) или пустую папку."""
+    act = os.rmdir if os.path.isdir(path) and link_target(path) is None else os.unlink
+    try:
+        act(path)
+    except PermissionError:
+        if os.name != "nt" or link_target(path) is not None:
+            raise
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+        act(path)
+
+
+def _mark(path):
+    """→ (отметка файла «f:права:sha256», содержимое); нечитаемый и не обычный файл — («?», None)."""
+    try:
+        info = os.stat(path)
+        if stat.S_ISREG(info.st_mode):                       # FIFO: открытие зависло бы
+            with open(path, "rb") as f:
+                data = f.read()
+            return "f:%o:%s" % (info.st_mode & 0o777, hashlib.sha256(data).hexdigest()), data
+    except OSError:
+        pass
+    return "?", None
+
+
+def _moving(rel, path):
+    return bool(MOVING.fullmatch(rel)) and not rel.lower().endswith(land_guard.CODE_SUFFIXES) and not os.path.isdir(path)
+
+
+def _tree(root, skip=lambda rel, path: False, keep=None, through=False):
+    """{путь от `root`: отметка}, «.» — сам корень. Ссылки и junction не обходятся; ссылка-корень — только с
+    `through`. `keep` — папка, куда ложится содержимое каждого файла под своим sha256."""
+    found = {}
+
+    def visit(path, rel):
+        target = link_target(path)
+        if target is not None:
+            found[rel] = "l:%s:%s" % (target, _mark(path)[0] if os.path.isfile(path) else "")
+            if not (through and rel == "."):
+                return
+        elif os.path.isdir(path):
+            found[rel] = "d"
+        else:
+            if os.path.lexists(path):
+                found[rel], data = _mark(path)
+                if keep and data is not None:
+                    (keep / found[rel].rsplit(":", 1)[1]).write_bytes(data)
+            return
+        try:
+            names = sorted(os.listdir(path))
+        except OSError:
+            found[rel] = "?"
+            return
+        for name in names:
+            child = name if rel == "." else rel + "/" + name
+            if not skip(child, os.path.join(path, name)):
+                visit(os.path.join(path, name), child)
+    visit(str(root), ".")
+    return found
+
+
+def _drop(path):
+    """Убрать свою старую папку копий; подложенная на её место ссылка убирается сама, без цели."""
+    if link_target(path) is not None or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+# ── снимок ──────────────────────────────────────────────────────────────────
+
+def _rev(project, *args):
+    """`git rev-parse` — чужих программ не запускает. → строки; отказ git — пусто."""
+    r = subprocess.run(["git", "-C", project, "rev-parse", *args], capture_output=True, timeout=60)
+    return r.stdout.decode("utf-8", "surrogateescape").splitlines() if r.returncode == 0 else []
+
+
+def _refs(project):
+    return {"head": "".join(_rev(project, "-q", "--verify", "HEAD")),
+            "branch": "".join(_rev(project, "-q", "--verify", "--symbolic-full-name", "HEAD")),
+            "branches": dict(zip(_rev(project, "--symbolic-full-name", "--branches"), _rev(project, "--branches"))),
+            "stash": "".join(_rev(project, "-q", "--verify", "refs/stash"))}
+
+
+def _info(project):
+    """`.git/info`: прячет файлы и меняет то, что git с ними делает, а ядро это не сверяет."""
+    folder = os.path.join(project, "".join(_rev(project, "--git-common-dir")), "info")
+    return {name: _mark(os.path.join(folder, name))[0] for name in ("exclude", "attributes")
+            if os.path.lexists(os.path.join(folder, name))}
+
+
+def _claude(project):
+    return _tree(os.path.join(project, ".claude"), through=True)
+
+
+def _ide(home):
+    found = _tree(home, lambda rel, path: rel == "state.lock", through=True)
+    if os.path.lexists(closed_file()):                      # общий список закрытых папок лежит рядом
+        found["../closed.txt"] = _mark(closed_file())[0]
+    return found
+
+
+def take(project, home):
+    """Снимок до исполнителя (пригоден для JSON); копии `.shopfloor/` — в `home/before`. Не вышло — WatchError."""
+    project, home = os.path.realpath(project), Path(home)
+    base = os.path.join(project, brand.FOLDER)
+    if link_target(base) is not None:
+        raise WatchError("%s — ссылка: с такой папкой IDE не работает" % brand.FOLDER)
+    if Path(os.path.realpath(home)).is_relative_to(base):
+        raise WatchError("папка IDE лежит внутри %s проекта: задай %s_HOME вне проекта"
+                         % (brand.FOLDER, brand.NAME.upper()))
+    try:
+        if not _rev(project, "--git-common-dir"):
+            raise WatchError("снимок не снят: %s — не репозиторий git" % project)
+        git, nested = land_guard.snapshot(project), land_guard.nested(project)
+        copies = home / "before"
+        _drop(copies)
+        copies.mkdir(parents=True)
+        return {"git": git, "nested": nested, "refs": _refs(project), "info": _info(project),
+                "claude": _claude(project), "shopfloor": _tree(base, _moving, keep=copies),
+                "ide": _ide(home)}                          # последним: копии уже лежат
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise WatchError("снимок не снят: %s" % exc) from exc
+
+
+# ── сверка ──────────────────────────────────────────────────────────────────
+
+def _delta(title, old, new):
+    out, moved = [], sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+    for key in moved:
+        if {old.get(key), new.get(key)} == {None, "d"} and any(k.startswith(key + "/") for k in moved):
+            continue                                        # за появившуюся или пропавшую папку говорят файлы в ней
+        word = "добавлен" if key not in old else "убран" if key not in new else "изменён"
+        out.append(run_core.redact_secrets("%s, %s: %s" % (title, word, "сама папка" if key == "." else key))[0])
+    return out
+
+
+def _moved(old, new):
+    """Что случилось с историей словами; коммиты ядра сюда тоже попадают — их отличает вызывающий."""
+    out = []
+    if old["head"] != new["head"]:
+        out.append("коммит не от ядра: HEAD был %s, стал %s" % (old["head"][:12] or "пуст", new["head"][:12] or "пуст"))
+    if old["branch"] != new["branch"]:
+        out.append("HEAD переключён: был %s, стал %s" % (old["branch"], new["branch"]))
+    rest = [{k: v for k, v in x["branches"].items() if not (k == old["branch"] == new["branch"])} for x in (old, new)]
+    out += _delta("ветка", *rest)
+    if old["stash"] != new["stash"]:
+        out.append("git stash изменился: часть правок могла уйти в него")
+    return out
+
+
+def _runs(before, project, checking):
+    """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться."""
+    old, new = dict(before["shopfloor"]), _tree(os.path.join(project, brand.FOLDER), _moving)
+    if checking:                                            # state.js во время проверки сверяет ядро (§3.1)
+        old.pop("state.js", None)
+        new.pop("state.js", None)
+    for key in [k for k in old if k not in new and "__pycache__" in k.split("/")]:
+        del old[key]                                        # убранный кэш байт-кода ничего не выполнит
+    return old, new
+
+
+def compare(project, home, before, checking=False):
+    """Что изменилось после `take` → Changes, строки словами без значений секретов. `checking` — идёт проверка или
+    коммит ядра."""
+    project = os.path.realpath(project)
+    ask = land_guard.changes(project, before["git"])        # первым: из git здесь только config --list и rev-parse
+    fatal, commits = [], []
+    try:
+        commits = _moved(before["refs"], _refs(project))
+        ask += _delta("настройки git, .git/info", before["info"], _info(project))
+    except (OSError, subprocess.SubprocessError):
+        fatal.append("git не отвечает: HEAD и .git/info не сверены")
+    ask += _delta(".claude", before["claude"], _claude(project))
+    fatal += _delta(brand.FOLDER, *_runs(before, project, checking))
+    fatal += _delta("папка IDE", before["ide"], _ide(Path(home)))
+    try:                        # последним: `ls-files` с выключенным fsmonitor чужих программ не запускает
+        ask += _delta("настройки вложенного репозитория", before["nested"], land_guard.nested(project))
+    except OSError:
+        ask.append("вложенные репозитории не читаются")
+    return Changes(ask, fatal, commits)
+
+
+# ── вернуть `.shopfloor/` ───────────────────────────────────────────────────
+
+def _spare(source, copy):
+    """Копия того, что сейчас уберут или затрут; не сошлась — OSError."""
+    target = link_target(source)
+    if target is not None:
+        write_file(copy, ("ссылка на " + target).encode("utf-8", "surrogatepass"))
+    elif os.path.isdir(source):
+        os.makedirs(copy, exist_ok=True)
+    elif os.path.isfile(source):
+        with open(source, "rb") as f:
+            data = f.read()
+        write_file(copy, data)
+        with open(copy, "rb") as f:
+            if f.read() != data:
+                raise OSError("копия не сошлась: %s" % source)
+
+
+def restore(project, home, before, checking=False):
+    """Вернуть `.shopfloor/` как было в `take` → пути. Всё, что убирается или затирается, сначала копируется в
+    `home/replaced/<n>`. Копии из `take` не сошлись — WatchError и ничего не тронуто."""
+    project, home = os.path.realpath(project), Path(home)
+    base = os.path.join(project, brand.FOLDER)
+    old, now = _runs(before, project, checking)
+    full = lambda key: os.path.normpath(os.path.join(base, key))
+    gone = [k for k in now if k not in old or old[k][0] != now[k][0]]        # новое или другого рода
+    back = sorted(k for k in old if old[k] != now.get(k))                    # папки раньше того, что в них
+    data, lost = {}, []
+    for key in back:
+        if old[key] == "d":
+            continue
+        sha = old[key].rsplit(":", 1)[1] if old[key].startswith("f:") else None      # ссылку не воссоздаём
+        try:
+            data[key] = (home / "before" / sha).read_bytes() if sha else None
+        except OSError:
+            data[key] = None
+        if data[key] is None or hashlib.sha256(data[key]).hexdigest() != sha:
+            lost.append(key)
+    if lost:
+        raise WatchError("вернуть нечем, ничего не тронуто — верни руками (git): " + ", ".join(lost[:10]))
+    number = 1
+    while os.path.lexists(home / "replaced" / str(number)):
+        number += 1
+    spare = home / "replaced" / str(number)
+    try:
+        for key in sorted(set(gone) | {k for k in back if k in now}):
+            _spare(full(key), str(spare / ("_root" if key == "." else key)))
+    except OSError as exc:
+        raise WatchError("копия не снята (%s) — в %s ничего не тронуто" % (exc, brand.FOLDER)) from exc
+    try:
+        # сначала убрать: запись по старому имени на Windows задела бы новое, отличающееся только регистром
+        for key in sorted(gone, key=lambda k: 0 if k == "." else k.count("/") + 1, reverse=True):
+            remove_path(full(key))
+        for key in back:
+            if old[key] == "d":
+                os.makedirs(full(key), exist_ok=True)
+            else:
+                write_file(full(key), data[key], int(old[key].split(":")[1], 8))
+    except OSError as exc:
+        raise WatchError("вернулось не всё (%s); копии убранного — в %s" % (exc, spare)) from exc
+    return sorted({brand.FOLDER if k == "." else brand.FOLDER + "/" + k for k in gone + back})
+
+
+# ── согласие на команды проверки (§3.6) ─────────────────────────────────────
+
+def check_lines(base, state):
+    """Что действует при проверке этого прогона — это показывают человеку и это он согласует."""
+    lines = []
+    full = run_land.full_check_command(base, state)
+    if full:
+        lines.append("Полная проверка: `%s`" % full)
+    for ticket in state.get("tickets") or []:
+        command = run_land.targeted_check_command(base, state, ticket["id"])
+        if command:
+            lines.append("Целевая проверка таска %s: `%s`" % (ticket["id"], command))
+    names = land_guard.allowed_names(land_guard.interfaces_text(base, state))
+    if names:
+        lines.append("Переменные проверки: " + ", ".join("`%s`" % n for n in names))
+    return lines
+
+
+def approval(lines):
+    """Отпечаток согласованных строк: запись о построенном его не меняет, любая строка проверки — меняет."""
+    return hashlib.sha256(json.dumps(list(lines)).encode("ascii")).hexdigest()
