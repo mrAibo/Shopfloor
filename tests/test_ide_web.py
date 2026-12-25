@@ -499,6 +499,39 @@ class Window(t.Case):
                 self.assertNotIn(BAIT[:6], everything)
                 self.assertNotIn("BgkqhkiG9w0B", everything)
 
+    def checked_with_a_key(self, tail):
+        """Проверка после правки хуком печатает ключ из 40 строк и `tail`, код выхода 0 → сказанное и /api/state."""
+        lines = ["-----BEGIN PRIVATE KEY-----"] + ["MIIEv%02dQIBADANBgkqhkiG9w0BAQEFAASC" % n for n in range(40)] + tail
+        (self.project / "check.py").write_text(
+            "import pathlib, sys\nif any('hooked' in p.read_text() for p in pathlib.Path('src').rglob('*.txt')):\n"
+            "    print(%r)\n    sys.exit(0)\n" % "\n".join(lines) + t.CHECK, encoding="utf-8")
+        t.git(self.project, "commit", "-qm", "check", "--", "check.py")
+        path = self.project / ".git" / "hooks" / "pre-commit"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b'#!/bin/sh\nfor f in src/t1/a.txt; do echo hooked >> "$f"; git add "$f"; done\n')
+        path.chmod(0o755)
+        self.person({"уже есть коммит": "закрыть по этому коммиту", "Таск 02": "остановить"})
+        self.build()
+        self.finished()
+        everything = self.client.call("GET", "/api/state")[1] + json.dumps(self.hub.since(0), ensure_ascii=False)
+        self.assertNotIn("BgkqhkiG9w0B", everything)
+        return everything
+
+    def test_a_red_check_with_exit_code_zero_hides_the_key_too(self):
+        for number, tail in enumerate((["-----END PRIVATE KEY-----", "Ran 0 tests in 0.1s", "", "OK"], [])):
+            with self.subTest(tail):
+                self.project = self.make("проект %d" % number)
+                self.base = self.project / ".shopfloor"
+                self.open_window()
+                everything = self.checked_with_a_key(tail)
+                self.assertIn("на том, что вошло в коммит, проверка не зелёная", everything)     # повтор после хука
+                self.assertIn("закрыть по коммиту не вышло", everything)                          # и закрытие по коммиту
+                self.assertIn("REDACTED", everything)
+
+    def test_a_key_in_the_output_does_not_eat_the_count_of_a_green_check(self):
+        everything = self.checked_with_a_key(["Ran 3 tests in 0.1s", "", "OK"])
+        self.assertEqual(self.ticket("01")["status"], "done", everything)
+
     def test_a_folder_without_a_run_is_told_in_words(self):
         self.app = serve.App(str(self.top), self.hub, find=self.claude.find)
         state = self.app.state()

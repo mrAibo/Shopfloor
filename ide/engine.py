@@ -122,7 +122,7 @@ class Engine:
     @contextlib.contextmanager
     def _landing_programs(self, paths):
         """Программы, которые ядро запускает при посадке. `stop` прерывает проверку и коммит, остальной git короткий;
-        от прерванного git не остаётся замков; вывод упавшей скрыт до того, как ядро его обрежет."""
+        от прерванного git не остаётся замков; секреты в выводе скрыты до того, как ядро его обрежет."""
         real = process_containment.run_contained
 
         def run(cmd, **kwargs):
@@ -137,14 +137,24 @@ class Engine:
                 if isinstance(exc, process_containment.Stopped):
                     raise KeyboardInterrupt from None
                 raise
-            if done.returncode:
-                done.stdout, done.stderr = (run_core.redact_secrets(x or "")[0] for x in (done.stdout, done.stderr))
+            if done.returncode or not is_git:                  # удачный вывод git ядро разбирает: там пути
+                self._hide_output(done)
             return done
         process_containment.run_contained = run
         try:
             yield
         finally:
             process_containment.run_contained = real
+
+    @staticmethod
+    def _hide_output(done):
+        """Красной бывает и проверка с кодом 0, поэтому код не смотрим. Ключ без строки END скрыл бы всё до конца, в том
+        числе число тестов, — тогда прячутся только значения."""
+        said = done.stdout or "", done.stderr or ""
+        hidden = [run_core.redact_secrets(x)[0] for x in said]
+        if run_land.count_tests("\n".join(hidden)) != run_land.count_tests("\n".join(said)):
+            hidden = [run_core.mask_secrets(x) for x in said]
+        done.stdout, done.stderr = hidden
 
     def _lock_paths(self):
         """Шаблоны замков, которые ставит `git add` и `git commit`. Читает git: звать до снимка."""

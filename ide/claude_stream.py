@@ -23,6 +23,7 @@ from run_core import redact_secrets  # noqa: E402
 
 LIVE = set()                      # запущенные деревья процессов: по Ctrl+C проба гасит все
 STOP = threading.Event()          # взводит только проба
+KEY_EDGE = re.compile(r"-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----")
 
 
 class StreamError(Exception):
@@ -241,12 +242,18 @@ class Session:
         self.lines.put(None)
 
     def _read_err(self):
+        in_key = False
         try:
             with self._log(".err") as log:
                 for line in self.child.proc.stderr:
                     if log:
                         log.write(line)
-                    self.errors = (self.errors + [line.decode("utf-8", "replace")])[-20:]
+                    text = line.decode("utf-8", "replace")
+                    edges = KEY_EDGE.findall(text)
+                    if in_key and not edges:
+                        continue                              # тело ключа не хранится: без строки BEGIN маска его не узнала бы
+                    in_key = bool(edges) and edges[-1] == "BEGIN"
+                    self.errors = (self.errors + [text])[-20:]
         except (OSError, ValueError):
             pass
 

@@ -690,6 +690,18 @@ class Results(Case):
                 self.assertIn("[REDACTED", outcome.text)
                 self.assertNotIn(piece, outcome.text)
 
+    def test_a_long_key_in_the_last_words_is_hidden_though_only_the_tail_is_kept(self):
+        body = ["MIIEv%02dQIBADANBgkqhkiG9w0BAQEFAASC" % n for n in range(40)]
+        begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+        for name, lines, shown in (("оборван", [begin, *body], "[REDACTED"), ("целый", [begin, *body, end], "[REDACTED"),
+                                   ("после ключа", [begin, *body, end, *["step"] * 30, "no network"], "no network"),
+                                   ("два ключа", [begin, *body, end, "x", begin, *body], "[REDACTED")):
+            with self.subTest(name):
+                outcome = self.run_task(steps=[{"exit": "\n".join(lines)}])
+                self.assertEqual(outcome.ended, "crash")
+                self.assertIn(shown, outcome.text)
+                self.assertNotIn("MIIEv", outcome.text)
+
     def test_a_program_that_vanished_after_the_probe_is_a_crash_not_a_traceback(self):
         launch = self.take()
         with mock.patch.object(claude.claude_stream, "Session", side_effect=OSError("нет файла")):
