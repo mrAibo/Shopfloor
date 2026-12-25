@@ -257,12 +257,28 @@ class Executor(Case):
         self.table("deny", [("Agent", {"prompt": "x"}), ("Task", {"prompt": "x"}), ("Workflow", {}),
                             ("SendMessage", {"to": "x"}), "claude -p hi", "codex exec x", "rtk claude -p hi",
                             "claude -p 'x' # y", ("AskUserQuestion", {"questions": []})], roles=("executor",))
-        self.table("allow", [("Agent", {"prompt": "x"}), ("Task", {"prompt": "x", "model": "sonnet"}),
+        self.table("allow", [("Task", {"prompt": "x", "model": "sonnet"}),
                              ("Agent", {"prompt": "x", "model": "haiku"})], roles=("planner", "review"))
         self.table("deny", [("Agent", {"model": "opus"}), ("Agent", {"model": "claude-fable-5"})],
                    roles=("planner", "review"))
         self.table("allow", [("Agent", {"model": "opus"})], roles=("review",), opus=True)
         self.table("deny", [("Agent", {"model": "claude-fable-5"})], roles=("review",), opus=True)
+
+    def test_a_subagent_needs_an_explicit_model(self):
+        # без model субагент наследует модель сессии: планировщик на Opus запустил бы Opus без подтверждения
+        for opus in (False, True):
+            for tool in ("Agent", "Task"):
+                for data in ({"prompt": "x"}, {"prompt": "x", "model": ""}, {"prompt": "x", "model": None}):
+                    for role in ("planner", "review"):
+                        got = self.verdict(tool, data, role, opus=opus)
+                        self.assertEqual(got.verdict, "deny", (role, tool, data, opus))
+                        self.assertIn("укажи model явно: haiku или sonnet", got.reason)
+                    self.table("deny", [(tool, data)], roles=("executor",), opus=opus)
+            sonnet, opus_call, fable = (("Agent", {"model": m}) for m in ("sonnet", "opus", "claude-fable-5"))
+            self.table("allow", [sonnet], roles=("planner", "review"), opus=opus)
+            self.table("allow" if opus else "deny", [opus_call], roles=("planner", "review"), opus=opus)
+            self.table("deny", [fable], roles=ROLES, opus=opus)
+            self.table("deny", [sonnet, opus_call], roles=("executor",), opus=opus)
 
 
 class Lists(Case):
@@ -313,7 +329,7 @@ class Lists(Case):
                                  read(self.project / "src/app.py"), ("Grep", {"pattern": "x", "path": "src"})],
                        roles=(role,), waiting=True)
             self.table("ask", [edit(self.project / "src/app.py"), "mkdir d", "echo x > a.txt",
-                               "python tools/run-tests.py", ("Agent", {"prompt": "x"}), ("Skill", {"skill": "x"})],
+                               "python tools/run-tests.py", ("Agent", {"prompt": "x", "model": "sonnet"}), ("Skill", {"skill": "x"})],
                        roles=(role,), waiting=True)
 
     def test_the_words_of_the_human(self):

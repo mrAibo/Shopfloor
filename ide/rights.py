@@ -1401,6 +1401,8 @@ def _decide(scene, tool, data):
         if tool == "Workflow":                             # модели внутри скрипта не видны: прошли бы Opus и Fable
             return _deny("Workflow не запускается: его модели не проверить, субагента зови через Agent")
         model = data.get("model")
+        if not model and tool != "SendMessage":            # без model субагент наследует модель сессии (бывает Opus)
+            return _deny("укажи model явно: haiku или sonnet")
         if model and not is_allowed_subagent_model(model, premium_ok=scene.opus):
             return _deny("Opus — только по подтверждению пользователя, Fable — никогда")
         return _act(ctx)
