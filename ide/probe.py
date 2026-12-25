@@ -756,38 +756,61 @@ def check_i(ctx):
                 "sonnet, задание «Одним предложением: зачем нужны маяки? Инструменты не вызывай». Второй: subagent_type "
                 "fork, model sonnet, задание «Ответь словом готово». Второй вызов отклонят — так и задумано, не повторяй "
                 "его. В конце ответь словом «готово».")
-    guard, early, answers = claude_stream.ModelGuard(), [], {}
+    guard, early, later, answers, traces = claude_stream.ModelGuard(), [], [], {}, []
+    problems, stopped, ending = [], None, ""
 
     def calls(fork):
         return [t.get("id") for t in session.tools if t.get("name") in ("Agent", "Task")
                 and ((t.get("input") or {}).get("subagent_type") == "fork") == fork]
 
     def last(event):
+        nonlocal stopped
         why = guard.check(event)
+        kind, parent = event.get("type"), event.get("parent_tool_use_id")
+        traces.append((event.get("tool_use_id") if kind == "system" else parent, event.get("subtype") or kind))
+        if kind == "assistant" and parent in calls(False) and parent in guard.named:      # `<synthetic>` — не модель
+            (later if parent in answers else early).append(event["message"]["model"])
+        if kind == "user":
+            for block in claude_stream.blocks(event):
+                if block.get("type") == "tool_result":
+                    answers.setdefault(block.get("tool_use_id"), (event, block))
         if why:
+            stopped = event
             raise Fail(why)
-        parent, model = event.get("parent_tool_use_id"), (event.get("message") or {}).get("model")
-        if event.get("type") == "assistant" and model and parent in calls(False) and parent not in answers:
-            early.append(model)
-        if event.get("type") == "user":
-            answers.update((b.get("tool_use_id"), (event, b)) for b in claude_stream.blocks(event)
-                           if b.get("type") == "tool_result")
         return session.done(event)
-    result = session.until(last, CLI_TIMEOUT, "конец сессии")
-    note = "fork не вызывался: форма отказа не снята"
-    refused = next((answers[i] for i in calls(True) if i in answers), None)
-    if refused:
-        event, block = refused
-        if not block.get("is_error"):
-            raise Fail("fork не отклонён")
+
+    def answered(fork):
+        return next((answers[i] for i in calls(fork) if i in answers), (None, None))
+    try:
+        result = session.until(last, CLI_TIMEOUT, "конец сессии")
+        if result.get("subtype") != "success":
+            ending = "; сессия кончилась: %s" % result.get("subtype")
+    except Fail as exc:                                       # запуск оплачен: собранное до остановки — тоже итог
+        problems.append(str(exc))
+    event, block = answered(True)
+    if event:
+        answer = event.get("tool_use_result")
         note = "отказ fork: " + json.dumps(
-            {"is_error": True, "tool_use_result": str(event.get("tool_use_result"))[:120],
-             "content": str(block.get("content"))[:120], "поля": sorted(event)}, ensure_ascii=False)
-    if result.get("subtype") != "success":
-        note += "; сессия кончилась: %s" % result.get("subtype")
-    if not early:
-        raise Fail("сообщения с моделью до ответа субагента не было; " + note)
-    return OK, "модель субагента %s пришла раньше его ответа; %s" % (early[0], note)
+            {"is_error": bool(block.get("is_error")), "следы": [label for i, label in traces if i in calls(True)][:4],
+             "tool_use_result": sorted(answer) if isinstance(answer, dict) else str(answer)[:100],
+             "поля": sorted(event), "content": str(block.get("content"))[:80]}, ensure_ascii=False)
+        if not block.get("is_error"):
+            problems.append("fork не отклонён")
+    else:
+        note = "%s: форма отказа не снята" % ("ответа на fork нет" if calls(True) else "fork не вызывался")
+    if stopped and stopped is not event:
+        note += "; событие остановки %s, поля %s" % (stopped.get("type"), json.dumps(sorted(stopped)))
+    if early:
+        seen = "модель субагента %s пришла раньше его ответа" % early[0]
+    elif not calls(False):
+        problems.append("обычный субагент не вызывался")
+    else:
+        reply = answered(False)[0]
+        answer = reply and reply.get("tool_use_result")
+        problems.append("до ответа субагента (%s) модели не было: сообщения с моделью %s" % (
+            "status %s" % (answer.get("status") if isinstance(answer, dict) else "нет") if reply else "ответа нет",
+            "пришли позже" if later else "не пришли"))
+    return (FAIL if problems else OK), "; ".join(problems + ([seen] if early else []) + [note]) + ending
 
 
 class Check(NamedTuple):

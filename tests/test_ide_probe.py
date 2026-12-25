@@ -185,20 +185,36 @@ def subagents():
     def back(number, answer, **block):
         emit(type="user", parent_tool_use_id=None, tool_use_result=answer,
              message={"content": [dict({"type": "tool_result", "tool_use_id": number, "content": "x"}, **block)]})
-    tool_use("s1", "Agent", {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"})
-    emit(type="system", subtype="task_started", task_id="a1", tool_use_id="s1", task_type="local_agent")
-    if bad != "late":
-        emit(type="assistant", parent_tool_use_id="s1", message={
-            "model": "claude-opus-x" if bad == "opus" else "claude-sonnet-x", "content": [{"type": "text", "text": "x"}]})
-    updated("a1")
-    back("s1", {"status": "completed", "agentId": "a1", "resolvedModel": "claude-sonnet-x"})
+    def says(model):
+        emit(type="assistant", parent_tool_use_id="s1", message={"model": model, "content": [{"type": "text", "text": "x"}]})
+    if bad != "nocall":
+        tool_use("s1", "Agent", {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"})
+        emit(type="system", subtype="task_started", task_id="a1", tool_use_id="s1", task_type="local_agent")
+        if bad == "synthetic":
+            says("<synthetic>")
+        elif bad not in ("late", "background"):
+            says("claude-opus-x" if bad == "opus" else "claude-sonnet-x")
+        back("s1", {"status": "async_launched" if bad == "background" else "completed", "agentId": "a1",
+                    "resolvedModel": "claude-sonnet-x"})
+        if bad == "background":
+            says("claude-sonnet-x")
+        updated("a1")
     if bad != "nofork":
         tool_use("s2", "Agent", {"subagent_type": "fork", "prompt": "x"})
+        if bad == "task-trace":
+            emit(type="system", subtype="task_started", task_id="a2", tool_use_id="s2", task_type="local_agent")
+        if bad == "message-trace":
+            emit(type="user", parent_tool_use_id="s2", message={"content": [{"type": "text", "text": "x"}]})
+        if bad == "unanswered":
+            return result()
         if bad == "forked":
             back("s2", {"status": "completed", "agentId": "a2", "resolvedModel": "claude-haiku-x"})
         else:
-            back("s2", "Error: fork-denied", is_error=True)
-    result(models={"claude-haiku-x": {"costUSD": 0.01}, "claude-sonnet-x": {"costUSD": 0.01}})
+            back("s2", {"agentId": "a2"} if bad == "agent-trace" else "Error: fork-denied", is_error=True)
+    if bad == "died":
+        sys.exit(3)
+    result("error_max_budget_usd" if bad == "budget" else "success",
+           models={"claude-haiku-x": {"costUSD": 0.01}, "claude-sonnet-x": {"costUSD": 0.01}})
 
 
 def exchange(n, text):
@@ -408,12 +424,24 @@ class Probe(unittest.TestCase):
                 self.assertIn(reason, rows[letter][1])
 
     def test_item_i_shows_the_early_model_and_the_shape_of_the_refusal(self):
+        unnamed = ("его модель не назвало", "claude-sonnet-x пришла раньше", '"is_error": true', "tool_use_result")
         for bad, verdict, reasons in (
                 (None, probe.OK, ("claude-sonnet-x", "раньше", '"is_error": true', "fork-denied", "tool_use_result")),
                 ("nofork", probe.OK, ("claude-sonnet-x", "форма отказа не снята")),
-                ("late", probe.FAIL, ("до ответа субагента", "fork-denied")),      # модель пришла только с ответом
-                ("opus", probe.FAIL, ("claude-opus-x",)),
-                ("forked", probe.FAIL, ("fork не отклонён",))):
+                ("budget", probe.OK, ("claude-sonnet-x пришла раньше", "fork-denied", "error_max_budget_usd")),
+                ("unanswered", probe.OK, ("claude-sonnet-x", "ответа на fork нет")),
+                ("forked", probe.FAIL, ("fork не отклонён", "claude-sonnet-x", "agentId")),
+                # остановка проверкой и обрыв не съедают того, за что заплачено
+                ("opus", probe.FAIL, ("разрешены haiku и sonnet", "claude-opus-x пришла раньше", "parent_tool_use_id")),
+                ("task-trace", probe.FAIL, unnamed + ("fork-denied", "task_started")),
+                ("message-trace", probe.FAIL, unnamed + ("fork-denied", '"следы": ["user"]')),
+                ("agent-trace", probe.FAIL, unnamed + ("agentId",)),
+                ("died", probe.FAIL, ("код 3", "claude-sonnet-x пришла раньше", "fork-denied")),
+                # почему модель не пришла раньше ответа
+                ("late", probe.FAIL, ("status completed", "сообщения с моделью не пришли", "fork-denied")),
+                ("synthetic", probe.FAIL, ("status completed", "сообщения с моделью не пришли")),
+                ("background", probe.FAIL, ("status async_launched", "сообщения с моделью пришли позже", "fork-denied")),
+                ("nocall", probe.FAIL, ("обычный субагент не вызывался", "fork-denied"))):
             with self.subTest(bad):
                 self.scenario(i=bad)
                 rows = self.run_probe("--execute", "--only", "и")[1]
