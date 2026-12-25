@@ -78,3 +78,12 @@
 - Стоп по модели: `Outcome.ended="crash"`, `reply=None`, причина словами в `text`.
 - `rights.decide`: `Agent` с Opus — deny и при `scene.opus`; незнакомое семейство модели у `ModelGuard` — тоже стоп.
 - `probe.py`: пункт «и», папка `i`, предел $0.50.
+
+### T02 — сервер и страница
+
+- `serve.main(argv=None, browser=webbrowser.open) -> int`; `serve.App(project, hub, find=None, clock=time.time)`: `state()`, `action(name, data) -> {"ok", "error"?}`, `shutdown(wait=20)`; `serve.ACTIONS = ("build", "stop", "return", "restore")`.
+- `web.Hub()`: `say`, `feed`, `ask(question, options) -> str`, `text(question) -> str`, `choose(question) -> str`, `emit`, `since`, `wait`, `answer`, `open`, `close`, `stop: threading.Event`, `last`. После `close()` ждущие `ask`/`text`/`choose` бросают KeyboardInterrupt до `open()`.
+- `web.make_server(hub, app, token, port=0)`; `web.ROUTES`, `STATIC`, `KINDS = ("say","feed","card","answered","run")`, `BODY_MAX`, `clean(value)`.
+- Поля событий, запросов и `state()` — `docs/ide/protocol.md`: новое поле, событие или кнопку вносить и туда (тест сверяет).
+- `Engine(..., stop=None)`: `stop` (threading.Event) прерывает вопросы, запуск, проверку и переход к следующему таску, код 130; `Engine.left`, `engine.WAITS`, `human.feed` — ход агента. Вопрос агента человеку идёт через `Engine._agent_asks`; `choose` к сессии ещё не подключён (T03/T07), ему нужна такая же обёртка.
+- Подписи страницы — `window.STRINGS` в `ide/page/strings.ru.js`; кириллица в `app.js`, `index.html`, `style.css` вне комментариев роняет тест.
