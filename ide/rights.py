@@ -95,6 +95,13 @@ GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "
 GIT_TREE = ("checkout", "restore", "rm", "mv", "clean", "apply", "switch", "reset", "stash", "merge", "rebase", "pull",
             "cherry-pick", "revert")                     # меняют рабочие файлы
 GIT_TEXT = ("-m", "--message", "--grep", "--author", "--committer", "-S", "-G", "--format", "--pretty", "--trailer")
+# ключи `git log`, с которыми содержимое файлов не печатается; с любым другим (-p, -U5, --cc, --binary, -L…) — может
+LOG_PLAIN = re.compile(
+    r"-(?:\d+|n\d*|[SG].*|[iEFPgqsz])|--(?:oneline|graph|all|branches|tags|remotes|reverse|follow|walk-reflogs|merges|"
+    r"no-merges|first-parent|topo-order|date-order|author-date-order|all-match|invert-grep|regexp-ignore-case|"
+    r"extended-regexp|fixed-strings|perl-regexp|left-right|boundary|decorate|no-decorate|abbrev-commit|abbrev|"
+    r"no-color|color|source|parents|children|stat|shortstat|numstat|name-only|name-status|summary|no-patch|"
+    r"diff-filter|max-count|skip|since|until|after|before|author|committer|grep|format|pretty|date)(?:=.*)?")
 
 # GNU-программы и git принимают и начало длинного ключа (`--outp` = `--output`): разворачиваем те, что решают дело
 _GREP = ("--recursive", "--dereference-recursive", "--directories", "--regexp", "--file",
@@ -692,6 +699,8 @@ def _git(ctx, args):
             found.append(_write(ctx, arg.split("=", 1)[1]))
         elif verb == "blame" and arg.startswith("-S"):      # здесь это файл со списком ревизий, а не текст
             paths += [arg[2:]] if arg[2:] else []
+        elif verb == "log" and arg.startswith("-L") and ":" in arg:     # `-L1,3:файл` слитно
+            paths.append(arg.rsplit(":", 1)[1])
         elif arg.startswith("-"):
             if arg in ("--ext-diff", "--textconv"):
                 found.append(_ask("git запускает внешнюю программу"))
@@ -722,7 +731,10 @@ def _git(ctx, args):
         folders = [p for p in paths if os.path.isdir(_full(p, ctx.cwd)[1])]
         if folders:
             found.append(_search(ctx, folders))
-    if (verb in ("diff", "show") or (verb == "log" and {"-p", "-u", "--patch"} & set(rest))) and _tracked_keys(ctx):
+    patch = (verb in ("diff", "show")
+             or verb == "log" and any(a.startswith("-") and a != "--" and not LOG_PLAIN.fullmatch(a) for a in rest)
+             or verb == "status" and any(re.match(r"-[a-zA-Z]*v|--v", a) for a in rest))
+    if patch and _tracked_keys(ctx):
         found.append(_ask("в репозитории есть ключ под git: вывод может его показать"))
     return _worst(found)
 

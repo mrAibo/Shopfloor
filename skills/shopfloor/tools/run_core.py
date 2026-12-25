@@ -41,11 +41,12 @@ ANSWER_MAX = 2000              # знаков ответа в serve.answer.json
 
 class RunError(Exception):
     """Отказ словами; `code` — короткое имя причины для программы (есть у `answer`, блокировки и посадки),
-    `step` — шаг посадки или проверки, на котором стоп, `commit` — коммит таска, если он уже есть."""
+    `step` — шаг посадки или проверки, на котором стоп, `commit` — коммит таска, если он уже есть,
+    `files` — пути, из-за которых отказ (посадка: изменения вне зоны)."""
 
-    def __init__(self, message, code=None, step=None, commit=None):
+    def __init__(self, message, code=None, step=None, commit=None, files=()):
         super().__init__(message)
-        self.code, self.step, self.commit = code, step, commit
+        self.code, self.step, self.commit, self.files = code, step, commit, tuple(files)
 
 
 def run_dir(base, name):
@@ -206,8 +207,10 @@ def manifest_update(run, changes):
         lines[n] = "|" + "|".join(cells) + "|"
         touched.append(rid)
     if touched:
+        new = "\n".join(lines)
+        _announce(path, new)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+            f.write(new)
     return touched
 
 
@@ -450,6 +453,31 @@ def redact_secrets(text):
     return text, hits
 
 
+# значение внутри найденной формы; формы без записи здесь — сами значение целиком
+SECRET_VALUES = {name: re.compile(rx) for name, rx in (
+    ("PRIVATE_KEY", r"[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=(?:\s|\\[rn])*-----END)"),     # заголовок без ключа цел
+    ("DATABASE_URL", r"(?<=[^/]:)(?!//)\S+(?=@)"),                                        # только пароль
+    ("SECRET", r"(?<=\W)[A-Za-z0-9+/=_-]{32,}$"),
+)}
+
+
+def mask_secrets(text):
+    """Текст для вопроса человеку: спрятано только значение секрета, хвост команды и причина видны.
+    Вернулось не то, что пришло, — человек видит не всё, и «да» на это принимать нельзя."""
+    for name, rx in SECRET_SHAPES:
+        mark, value = "[REDACTED:%s]" % name, SECRET_VALUES.get(name)
+        text = rx.sub(lambda m: value.sub(mark, m[0]) if value else mark, text)
+    return text
+
+
+on_write = None         # IDE: (путь, байты) перед каждой записью ядра — только это её сверка не считает чужим
+
+
+def _announce(path, text):
+    if on_write:
+        on_write(path, text.replace("\n", os.linesep).encode("utf-8"))      # так же запишет текстовый режим
+
+
 class Lock:
     """Открытый state.lock: `release` и `acquire` — для долгой работы посреди `locked`."""
 
@@ -523,6 +551,9 @@ def save(base, state):
     state["rev"] = (state.get("rev") or 0) + 1        # дашборд перерисовывается по нему
     try:
         state_io.ensure_schema_version(state)
+        if on_write:                                   # ровно то, что запишет write_state_file
+            _announce(os.path.join(base, "state.js"),
+                      "window.STATE =\n" + json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         state_io.write_state_file(os.path.join(base, "state.js"), state, prefix="window.STATE =\n")
     except state_io.StateError as exc:
         raise RunError(str(exc)) from exc
@@ -646,6 +677,7 @@ def write_snapshot(base, state):
                + ";")
     new = page[: i + len(BEGIN)] + payload + page[j:]
     if new != page:
+        _announce(path, new)
         tmp = path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:

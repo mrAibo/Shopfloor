@@ -20,7 +20,7 @@ import rights  # noqa: E402
 from executors.base import (ALWAYS, NO, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
                             parse_reply)
 from model_router import is_allowed_subagent_model, is_premium_model  # noqa: E402
-from run_core import redact_secrets  # noqa: E402
+from run_core import mask_secrets, redact_secrets  # noqa: E402
 
 VERIFIED = (2, 1, 330)               # обмен проверен живьём на этой версии (пункты г, д, ж пробы)
 MODELS = ("haiku", "sonnet")         # Opus — только по подтверждению пользователя (Task.opus)
@@ -54,7 +54,7 @@ def _detail(data):
     for key in ("command", "file_path", "notebook_path"):
         if isinstance(data.get(key), str):
             return data[key]
-    return json.dumps(data, ensure_ascii=False)[:1000]
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _planted(path, root):
@@ -117,7 +117,13 @@ def _decide(scene, tool, data, ask, feed, approved):
         return "allow", data
     key = (tool, json.dumps({k: v for k, v in data.items() if k not in ("description", "timeout")}, sort_keys=True))
     if key not in approved:
-        question = "Агент просит %s: %s\n%s" % (tool, visible(_detail(data)), decision.reason)
+        # у чужого инструмента поле `command` — не весь запрос
+        detail = json.dumps(data, ensure_ascii=False) if tool.startswith("mcp__") else _detail(data)
+        question = "Агент просит %s: %s\n%s" % (tool, visible(detail), decision.reason)
+        shown = mask_secrets(question)
+        if shown != question:                               # человек видит не всё — «да» принять не на что
+            _answer(ask, shown + "\n«Да» здесь не принимается: в запросе секрет, на экране он скрыт.", [NO])
+            return "deny", "в запросе секрет: передай значение переменной окружения или обойдись без него"
         answer = _answer(ask, question, [YES, ALWAYS, NO])
         if answer == ALWAYS:
             approved.add(key)

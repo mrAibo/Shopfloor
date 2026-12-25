@@ -183,6 +183,22 @@ class Groups(Case):
         self.table("ask", ["git diff", "git show HEAD", "git log -p"])
         self.table("allow", ["git status", "git log --oneline"])
 
+    def test_any_patch_output_asks_while_a_key_is_under_git(self):
+        git(self.project, "add", "-f", "key.pem")
+        self.table("ask", ["git log -U5", "git log --unified=5", "git log -c", "git log --cc", "git log --dd",
+                           "git log --patch-with-stat", "git log --patch-with-raw", "git log --binary", "git log --check",
+                           "git log --remerge-diff", "git log --diff-merges=on", "git log -L1,1:src/app.py",
+                           "git log --oneline -p", "git status -v", "git status -vv", "git status --verbose",
+                           "git status --verb", "git -C src log -U1"])
+        self.table("allow", ["git log --oneline -5", "git log -n 3 --stat", "git log --format=%H --no-merges",
+                             "git log --name-only --since=2.days", "git log --grep=x --author y", "git log -S x --all",
+                             "git log --graph --decorate -- src/app.py", "git status -sb", "git status --porcelain -uno"])
+        self.table("deny", ["git log -L1,1:key.pem", "git log -L 1,1:key.pem"])
+
+    def test_without_a_tracked_key_patches_need_no_question(self):
+        self.table("allow", ["git log -U5", "git log --cc", "git status -v", "git log -L1,1:src/app.py"],
+                   root=self.clean)
+
     def test_a_compound_command_is_never_allowed(self):
         self.table("ask", ["git status && git log", "ls ; pwd", "ls | head -5", "cat src/app.py || true", "ls\npwd",
                            "echo $(git rev-parse HEAD)", "git log \"$(git rev-parse HEAD)\"", "ls & pwd", "(ls)",

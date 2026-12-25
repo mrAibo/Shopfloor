@@ -99,6 +99,16 @@ def _mark(path):
     return "?", None
 
 
+def content(mark):
+    """sha256 из отметки обычного файла; ссылка, папка, нечитаемое и отсутствие — None."""
+    return mark.rsplit(":", 1)[1] if mark and mark.startswith("f:") else None
+
+
+def current(path):
+    """sha256 обычного файла сейчас; нет такого — None."""
+    return content(_mark(path)[0])
+
+
 def _moving(rel, path):
     return bool(MOVING.fullmatch(rel)) and not rel.lower().endswith(land_guard.CODE_SUFFIXES) and not os.path.isdir(path)
 
@@ -230,21 +240,23 @@ def ide_tree(home):
     return _ide(Path(home))
 
 
-def _runs(before, project, checking, expected=()):
-    """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться; `expected` — записи ядра при посадке."""
+def _runs(before, project, expected):
+    """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться. `expected` — {путь: [sha256]}, записи
+    самого ядра: не в счёт только файл ровно с таким содержимым."""
     old, new = dict(before["shopfloor"]), _tree(os.path.join(project, brand.FOLDER), _moving)
-    # state.js во время проверки сверяет ядро (§3.1)
-    for key in (*expected, "state.js") if checking else expected:
-        old.pop(key, None)
-        new.pop(key, None)
+    for key, written in expected.items():
+        sha = content(new.get(key))
+        if sha and sha in written:                          # убранный файл и ссылка на его месте — изменения
+            old.pop(key, None)
+            new.pop(key, None)
     for key in [k for k in old if k not in new and "__pycache__" in k.split("/")]:
         del old[key]                                        # убранный кэш байт-кода ничего не выполнит
     return old, new
 
 
-def compare(project, home, before, checking=False, expected=()):
-    """Что изменилось после `take` → Changes, строки словами без значений секретов. `checking` — идёт проверка или
-    коммит ядра; `expected` — пути в `.shopfloor/`, которые ядро само меняет вместе с коммитом."""
+def compare(project, home, before, expected={}):
+    """Что изменилось после `take` → Changes, строки словами без значений секретов. `expected` — что в `.shopfloor/`
+    записало само ядро (см. `_runs`)."""
     project = os.path.realpath(project)
     ask = land_guard.changes(project, before["git"])        # первым: из git здесь только config --list и rev-parse
     fatal, commits = [], []
@@ -254,7 +266,7 @@ def compare(project, home, before, checking=False, expected=()):
     except (OSError, subprocess.SubprocessError):
         fatal.append("git не отвечает: HEAD и .git/info не сверены")
     ask += _delta(".claude", before["claude"], _claude(project))
-    fatal += _delta(brand.FOLDER, *_runs(before, project, checking, expected))
+    fatal += _delta(brand.FOLDER, *_runs(before, project, expected))
     fatal += _delta("папка IDE", before["ide"], _ide(Path(home)))
     try:                        # последним: `ls-files` с выключенным fsmonitor чужих программ не запускает
         ask += _delta("настройки вложенного репозитория", before["nested"], land_guard.nested(project))
@@ -281,12 +293,13 @@ def _spare(source, copy):
                 raise OSError("копия не сошлась: %s" % source)
 
 
-def restore(project, home, before, checking=False, expected=()):
+def restore(project, home, before, expected={}):
     """Вернуть `.shopfloor/` как было в `take` → пути. Всё, что убирается или затирается, сначала копируется в
-    `home/replaced/<n>`. Копии из `take` не сошлись — WatchError и ничего не тронуто. `expected` не трогается."""
+    `home/replaced/<n>`. Копии из `take` не сошлись — WatchError и ничего не тронуто. Записи ядра (`expected`, см.
+    `_runs`) не трогаются."""
     project, home = os.path.realpath(project), Path(home)
     base = os.path.join(project, brand.FOLDER)
-    old, now = _runs(before, project, checking, expected)
+    old, now = _runs(before, project, expected)
     full = lambda key: os.path.normpath(os.path.join(base, key))
     gone = [k for k in now if k not in old or old[k][0] != now[k][0]]        # новое или другого рода
     back = sorted(k for k in old if old[k] != now.get(k))                    # папки раньше того, что в них

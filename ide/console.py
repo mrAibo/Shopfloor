@@ -15,7 +15,7 @@ class Console:
         self.inp, self.out = inp or sys.stdin, out or sys.stdout
 
     def say(self, text):
-        print(visible(run_core.redact_secrets(str(text))[0]), file=self.out, flush=True)
+        print(visible(run_core.mask_secrets(str(text))), file=self.out, flush=True)    # вопрос виден до конца
 
     def _line(self):
         """Строка, набранная человеком; без терминала или на конце ввода — None."""

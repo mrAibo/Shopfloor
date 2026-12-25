@@ -244,9 +244,12 @@ class Compare(Watched):
         before = self.take()
         shutil.rmtree(self.base / "__pycache__")
         self.put(".shopfloor/state.js", "запись ядра")
-        self.assertEqual(self.compare(before, checking=True), ([], [], []))
+        wrote = {"state.js": [watch.current(self.base / "state.js")]}
+        self.assertEqual(self.compare(before, expected=wrote), ([], [], []))
         self.assertIn("state.js", "\n".join(self.compare(before).fatal))
         self.assertNotIn("pyc", "\n".join(self.compare(before).fatal))
+        self.put(".shopfloor/state.js", "подмена поверх записи ядра")
+        self.assertIn("state.js", "\n".join(self.compare(before, expected=wrote).fatal))
 
     def test_take_refuses_a_linked_shopfloor_and_an_ide_folder_inside_it(self):
         with self.assertRaises(watch.WatchError):
@@ -342,7 +345,7 @@ class Restore(Watched):
         before = self.take()
         self.put(".shopfloor/state.js", "запись ядра")
         self.put(".shopfloor/new.py", "evil")
-        self.back(before, checking=True)
+        self.back(before, expected={"state.js": [watch.current(self.base / "state.js")]})
         self.assertEqual((self.base / "state.js").read_text(encoding="utf-8"), "запись ядра")
         self.assertFalse((self.base / "new.py").exists())
 

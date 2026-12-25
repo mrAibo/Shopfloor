@@ -94,6 +94,13 @@ def run_shell(base, command, timeout, env=None):
     return r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
 
 
+def _cut_short(guard):
+    """Проверку или коммит прервали (Ctrl+C): их код мог успеть переписать state.js — вернуть запись ядра."""
+    if guard.state_file:
+        with contextlib.suppress(Exception):          # причину прерывания сверка не подменяет
+            guard.refusal()
+
+
 def guarded(guard, base, command, timeout):
     """Работа без state.lock для `run(работа)`: снимок, команда в окружении без ключей, сверка.
     → (код, вывод, отказ сверки (шаг, слова) или None)."""
@@ -102,8 +109,12 @@ def guarded(guard, base, command, timeout):
             guard.take()
         except OSError:
             return None, "", ("сверка", "git не отвечает — настройки не с чем сверить, команда не запускалась")
-        code, out = run_shell(base, command, timeout, guard.env)
-        return code, out, guard.refusal()
+        try:
+            code, out = run_shell(base, command, timeout, guard.env)
+            return code, out, guard.refusal()
+        except BaseException:
+            _cut_short(guard)
+            raise
     return work
 
 
@@ -279,9 +290,9 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
         raise RunError('land: нужен --message "T%s: что сделано"' % i)
     notes = []
 
-    def red(step, why, hint=None):
+    def red(step, why, hint=None, files=()):
         raise RunError("\n".join(notes + ["land %s: стоп на шаге «%s» — %s" % (i, step, why)] + (["  " + hint] if hint else [])),
-                       "refused", step=step)
+                       "refused", step=step, files=files)
     if state.get("isolateTickets") or tk.get("worktree"):
         red("режим", "изолированный прогон", "прежним путём: worktree %s verify → finalize → land, затем ticket %s done" % (i, i))
     if tk.get("status") == "done":
@@ -315,7 +326,7 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
     outside = [p for p in status if not covers(paths, p) and not covers(allowed, p)]
     if outside:
         red("вне зоны", "изменено %s%s" % (", ".join(outside[:3]), " и ещё %d" % (len(outside) - 3) if len(outside) > 3 else ""),
-            "верни файл или назови причину (--allow путь — если он не от таска; --include путь — влить в коммит)")
+            "верни файл или назови причину (--allow путь — если он не от таска; --include путь — влить в коммит)", outside)
     files = sorted(p for p in status if covers(paths, p) or p == ".env.example" or covers(extra, p))
     active = {x["id"]: x.get("zone") or [] for x in state.get("tickets") or [] if x["id"] != i and x.get("status") in ACTIVE_EXECUTOR}
     report = land_check.preflight(os.path.dirname(base), tk.get("startHead"), state.get("baseCommit") or tk.get("startHead"),
@@ -383,6 +394,9 @@ def land_to(base, state, i, message, run, zone=None, requirements=None, allow=No
         if bad:
             red(bad[0], bad[1], DIFF_HINT)
         red("коммит", "git отказал (%s)" % exc, "сбой машины, не кода: ticket %s fail --note \"git отказал\" и вопрос пользователю" % i)
+    except BaseException:
+        _cut_short(guard)
+        raise
     if sha is None:
         red("коммит", "в зоне нечего коммитить")
     bad = guard.refusal()                         # сразу после коммита, до других команд git

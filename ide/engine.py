@@ -105,6 +105,15 @@ class Engine:
     def say(self, text):
         self.human.say(run_core.redact_secrets(str(text))[0])
 
+    def _say_lines(self, lines):
+        """Строки, на которые человек ответит «да» → спрятано ли в них что-то (секрет); прячется только значение."""
+        hidden = False
+        for line in lines:
+            shown = run_core.mask_secrets(str(line))
+            hidden = hidden or shown != str(line)
+            self.human.say("  " + shown)
+        return hidden
+
     # ── вход ────────────────────────────────────────────────────────────────
 
     def run(self, return_ticket=None, restore=None):
@@ -223,11 +232,22 @@ class Engine:
     def _arm(self, ident, phase):
         state = run_core.read(self.base)
         snapshot = watch.take(self.project, self.home)
-        self.armed = {"ticket": ident, "phase": phase, "dir": state["dir"], "reported": False, "snapshot": snapshot}
+        self.armed = {"ticket": ident, "phase": phase, "dir": state["dir"], "reported": False, "snapshot": snapshot,
+                      "wrote": {}}
         self._write_armed()
 
     def _write_armed(self):
         watch.write_file(str(self.side / "armed.json"), json.dumps(self.armed).encode("ascii"))
+
+    def _wrote(self, path, data):
+        """Ядро сейчас запишет `data` в `path`: сверка не считает чужим только это и только поверх своего же —
+        подменённое прямо перед записью остаётся изменением."""
+        rel = os.path.relpath(path, self.base).replace("\\", "/")
+        known = self.armed["wrote"].get(rel) or [watch.content(self.armed["snapshot"]["shopfloor"].get(rel))]
+        now = watch.current(path)
+        if now in known:
+            self.armed["wrote"][rel] = [now, hashlib.sha256(data).hexdigest()]   # прежнее — если запись не дойдёт
+            self._write_armed()                                                  # до записи: убитая IDE это знает
 
     def _disarm(self):
         with contextlib.suppress(FileNotFoundError):
@@ -244,26 +264,35 @@ class Engine:
                 and "Shopfloor-Run: " + run_land.run_key(self.armed["dir"]) in marks)
 
     def _compare(self, commit=True):
-        """Что изменилось с последнего снимка → (Changes, снимок, ожидаемые записи ядра). `commit=False` — коммита ядра
-        ещё быть не может."""
-        before, land = self.armed["snapshot"], self.armed["phase"] == "land"
-        found, expected = watch.compare(self.project, self.home, before, checking=land), ()
-        if land and commit and found.commits and not found.ask and self._core_commit(before["refs"]["head"]):
+        """Что изменилось с последнего снимка → (Changes, снимок). `commit=False` — коммита ядра ещё быть не может."""
+        before, wrote = self.armed["snapshot"], self.armed["wrote"]
+        found = watch.compare(self.project, self.home, before, wrote)
+        if (self.armed["phase"] == "land" and commit and found.commits and not found.ask
+                and self._core_commit(before["refs"]["head"])):
             before = dict(before, refs=dict(before["refs"], head=self._git("rev-parse", "--verify", "HEAD")))
-            expected = (self.armed["dir"] + "/manifest.md", "dashboard.html")
-            found = watch.compare(self.project, self.home, before, checking=True, expected=expected)
-        return found, before, expected
+            found = watch.compare(self.project, self.home, before, wrote)
+        return found, before
 
     def _report_changes(self, found):
+        lines = found.fatal + found.ask + found.commits
+        if watch.ide_tree(self.home) != self.armed["snapshot"]["ide"]:      # до первой своей записи в папку IDE
+            self.armed["foreign"] = lines          # её IDE не возвращает: пока человек не разобрался, прогон стоит
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self.home / permits.FILE)
         self.armed["reported"] = True              # дальше IDE пишет в свою папку: прежний её снимок уже не годится
         self._write_armed()
         self.say("Изменилось то, чем IDE проверяет таск %s:" % self.armed["ticket"])
-        for line in found.fatal + found.ask + found.commits:
+        for line in lines:
             self.say("  " + line)
+
+    def _foreign(self):
+        return ("В папке IDE чужие изменения, сама она их не возвращает: проверь %s и %s (строки журнала и список "
+                "закрытых папок), убери лишнее, потом удали %s и запусти IDE снова"
+                % (self.home, home.closed_file(), self.side / "armed.json"))
 
     def _judge(self):
         """Сверка с вопросами человеку → "ok" (чисто), "accepted" (принято) или "stop"."""
-        found, before, expected = self._compare()
+        found, before = self._compare()
         if not any(found):
             self._disarm()
             return "ok"
@@ -273,16 +302,17 @@ class Engine:
                 os.unlink(self.home / permits.FILE)
             self.say("Это не принимается: таск в этом запуске не садится, разрешение снято. Если это ты сам продолжал "
                      "в чате — не возвращай, а удали %s и запусти IDE снова" % (self.side / "armed.json"))
-            back = self.human.ask("Вернуть .shopfloor и папку IDE как были перед запуском?", ["вернуть", "оставить"])
+            back = self.human.ask("Вернуть .shopfloor как было перед запуском?", ["вернуть", "оставить"])
             if back == "вернуть":
-                checking = self.armed["phase"] == "land"
-                paths = watch.restore(self.project, self.home, before, checking=checking, expected=expected)
+                wrote = self.armed["wrote"]
+                paths = watch.restore(self.project, self.home, before, wrote)
                 self._remember()
                 self.say("Вернул: %s. Копии убранного — в %s" % (", ".join(paths) or "ничего", self.home / "replaced"))
-                left = watch.compare(self.project, self.home, dict(before, ide=watch.ide_tree(self.home)),
-                                     checking=checking, expected=expected)
-                if not any(left):
+                left = watch.compare(self.project, self.home, dict(before, ide=watch.ide_tree(self.home)), wrote)
+                if not any(left) and not self.armed.get("foreign"):
                     self._disarm()
+            if self.armed and self.armed.get("foreign"):
+                self.say(self._foreign())
             return "stop"
         if found.ask and self.human.ask("Принять эти изменения? Это настройки git, хуки или .claude",
                                         ["принять", "отклонить"]) != "принять":
@@ -321,6 +351,12 @@ class Engine:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise Stop("снимок перед кодом модели не читается: проверь руками git status, .git/config, хуки, "
                        ".claude/ и .shopfloor/, потом удали %s" % path) from exc
+        self.armed.setdefault("wrote", {})                  # снимок прежней версии IDE
+        if self.armed.get("foreign"):
+            self.say("Прошлый запуск (таск %s) остановлен, тогда изменилось:" % self.armed["ticket"])
+            for line in self.armed["foreign"]:
+                self.say("  " + line)
+            raise Stop(self._foreign())
         if self.armed.get("reported"):
             self.armed["snapshot"]["ide"] = watch.ide_tree(self.home)
         self.say("Прошлый запуск (таск %s) не сверен до конца: сначала сверка." % self.armed["ticket"])
@@ -388,6 +424,10 @@ class Engine:
         return model, effort, opus
 
     def _agree(self, lines):
+        if any(run_core.mask_secrets(line) != line for line in lines):
+            raise Stop("в строке проверки секрет — на экране он скрыт, и «да» на невидимое не принимается. Вынеси "
+                       "значение в переменную окружения, назови её в interfaces.md строкой «Переменные проверки: `ИМЯ`» "
+                       "и запусти IDE снова")
         if self.human.ask(CONSENT, ["да", "нет"]) != "да":
             raise Stop("без согласия сборка не идёт (отвечать можно только в консоли, не через перенаправленный ввод)")
         self.consent = watch.approval(lines)
@@ -410,8 +450,7 @@ class Engine:
         self.say("Код проекта уйдёт: Anthropic (Claude Code %s; %s)" % (probe.version or "?", probe.auth))
         lines = watch.check_lines(self.base, state)
         self.say("При посадке выполнятся (действуют только после «да»):")
-        for line in lines:
-            self.say("  " + line)
+        self._say_lines(lines)
         if rules.allow:
             self.say("Правила проекта разрешают агенту без вопроса: " + ", ".join(rules.allow))
         for warning in probe.warnings:
@@ -424,8 +463,7 @@ class Engine:
         lines = watch.check_lines(self.base, run_core.read(self.base))
         if watch.approval(lines) != self.consent:
             self.say("Команды проверки изменились после твоего согласия:")
-            for line in lines:
-                self.say("  " + line)
+            self._say_lines(lines)
             self._agree(lines)
 
     def _permit(self):
@@ -740,6 +778,7 @@ class Engine:
                 return "; ".join((found.fatal + found.ask + found.commits)[:5]) or None
             except Exception as exc:
                 return "сверка IDE не прошла (%s)" % type(exc).__name__
+        run_core.on_write = self._wrote
         try:
             lines = call(verify)
         except run_core.RunError as exc:
@@ -747,8 +786,9 @@ class Engine:
         except BaseException:
             self._quiet()
             raise
-        self._disarm()
-        return None, "ok", lines
+        finally:
+            run_core.on_write = None
+        return None, self._judge(), lines           # и после записей ядра: хуки и проверка уже отработали
 
     def _land(self, ident, note):
         """Посадка через ядро (spec §6.6–6.7) → "done", "held" или текст, с которым таск уходит исполнителю."""
@@ -757,14 +797,15 @@ class Engine:
             message = "T%s: %s" % (ident, _ticket(run_core.read(self.base), ident).get("title", ""))
             exc, verdict, lines = self._guarded(ident, note, lambda verify: self._core(
                 run_land.land_ticket, ident, message, verify=verify, own_state=True))
-            if not exc:
-                for line in lines:
-                    self.say(line)
-                self._note(ident, note)
-                return "done"
-            self.say(exc)
+            for line in lines:
+                self.say(line)
+            if exc:
+                self.say(exc)
             if verdict == "stop":
                 raise Stop("сборка остановлена после сверки")
+            if not exc:
+                self._note(ident, note)
+                return "done"
             if exc.commit:
                 return self._ask_close(ident, exc.commit)       # коммит уже есть: посадка не повторяется
             if exc.step == "сверка" and verdict == "accepted":
@@ -773,7 +814,13 @@ class Engine:
                 raise Stop("посадка остановлена защитой ядра")
             if exc.step == "проверка" and _ticket(run_core.read(self.base), ident).get("lastCheck"):
                 return self._send_back(ident, "tests", exc)
-            if exc.step == "вне зоны":
+            if exc.step == "вне зоны" and exc.files:       # чьи это правки, знает только человек
+                self.say("Вне зоны таска %s изменены:" % ident)
+                if self._say_lines(exc.files) or self.human.ask(
+                        "Это точно не твои правки? Вернуть таск %s агенту, чтобы он их убрал?" % ident,
+                        ["да", "нет"]) != "да":
+                    self.why[ident] = "правки вне зоны оставлены как есть: убери или закоммить их сам"
+                    return "held"
                 return self._send_back(ident, "unknown", exc)
             answer = self.human.ask("Посадка таска %s не прошла. Что делать?" % ident,
                                     ["вернуть агенту", "повторить посадку", "остановить"])
@@ -803,12 +850,14 @@ class Engine:
             raise Stop("остановлено: коммит %s есть, а таск открыт — разберись в чате" % commit[:12])
         self._reconsent()
         note = next((r.get("note") for r in reversed(self._rows(ident)) if r["event"] in ("land", "end")), "")
-        exc, _, lines = self._guarded(ident, note, lambda verify: self._core(
+        exc, verdict, lines = self._guarded(ident, note, lambda verify: self._core(
             run_land.finish_landed, ident, commit, verify=verify, own_state=True))
         if exc:
             raise Stop("закрыть по коммиту не вышло: %s\nРазберись в чате." % exc)
         for line in lines:
             self.say(line)
+        if verdict == "stop":
+            raise Stop("сборка остановлена после сверки")
         self._note(ident, note)
         return "done"
 
