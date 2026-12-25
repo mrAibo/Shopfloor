@@ -329,8 +329,8 @@ def _read(ctx, word, names=False):
 
 def _write(ctx, word, whole=False):
     """Запись по пути; `whole` — удаление или перенос целиком: нельзя задеть сам проект."""
-    if getattr(word, "mask", False):                      # имена подставит bash: судим и то, что он подставит
-        return _worst([_ask("куда пишется вывод, заранее не видно")]
+    if getattr(word, "mask", False):                      # bash подставит имена, а без совпадений — само слово
+        return _worst([_ask("куда пишется вывод, заранее не видно"), _write(ctx, str(word), whole)]
                       + [_write(ctx, m, whole) for m in _expand(word, ctx.cwd)[0]])
     if word == "/dev/null" or (os.name == "nt" and str(word).casefold() == "nul"):
         return ALLOW
@@ -703,13 +703,19 @@ def _git(ctx, args):
     paths, takes, written = [], False, False
     keys = GIT_VALUE.get(verb, ())
     for i, arg in enumerate(rest):
+        previous = rest[i - 1] if i else ""
         value, takes = takes, False
-        if written and not arg.startswith("-"):             # файл `--output`: до него git пускает и другие ключи
+        # сразу за `--output` — файл, даже с `-` в начале; дальше git пускает ключи, поэтому и следующие слова без `-`
+        if previous == "--output" or written and not arg.startswith("-"):
             found.append(_write(ctx, arg))
+        if previous in GIT_FILES or previous == "-O" or verb == "blame" and re.fullmatch(r"-[a-z]*S", previous):
+            found.append(_read(ctx, arg))                  # эти ключи берут файл следующим словом, какое бы оно ни было
         if value and not arg.startswith("-"):              # ключ судится всегда, чьим бы значением он ни был
             continue
-        if (arg in keys or "-m" in keys and re.fullmatch(r"-[a-z]+m", arg)) and (verb not in GIT_READ or all(
-                not a.startswith("-") or "=" in a or GIT_BARE.fullmatch(a) for a in rest[:i])):
+        # значение пропускается, только когда сам ключ не мог достаться значением предыдущему
+        if (arg in keys or "-m" in keys and re.fullmatch(r"-[a-z]+m", arg)) and (
+                all(not a.startswith("-") or "=" in a or GIT_BARE.fullmatch(a) for a in rest[:i]) if verb in GIT_READ
+                else previous not in GIT_TEXT + ("--output",) and not re.fullmatch(r"-[a-z]*m", previous)):
             takes = True
         elif arg == "--output":
             written = True
@@ -717,9 +723,9 @@ def _git(ctx, args):
             found.append(_write(ctx, arg.split("=", 1)[1]))
         elif verb == "blame" and arg.startswith("-S"):      # здесь это файл со списком ревизий, а не текст
             paths += [arg[2:]] if arg[2:] else []
-        elif verb in ("log", "show", "whatchanged") and re.match(r"-q*L.*:", arg):     # `-L1,3:файл` слитно
-            paths.append(arg.rsplit(":", 1)[1])
         elif arg.startswith("-"):
+            if verb in ("log", "show", "whatchanged") and re.match(r"-q*L", arg) and ":" in arg:   # `-L1,3:файл`
+                paths.append(arg.rsplit(":", 1)[1])
             if arg in ("--ext-diff", "--textconv"):
                 found.append(_ask("git запускает внешнюю программу"))
             name, eq, value = arg.partition("=")
@@ -941,7 +947,7 @@ def _change(ctx, base, args):
             continue
         elif arg.mask:
             matches, unknown = _expand(arg, ctx.cwd, hidden=False)
-            operands += matches
+            operands += matches or [str(arg)]              # без совпадений bash отдаёт программе само слово
             found.append(_read(ctx, arg, True))
             if unknown:
                 found.append(_ask(UNKNOWN_AREA))

@@ -311,7 +311,8 @@ class Admission(Case):
         self.assertFalse(any("Согласен" in q for q in human.asked))
 
     def test_a_long_file_path_in_a_check_line_is_no_secret(self):
-        long = "tests/auth/token/test_refresh_rotation_flow_handler.py"
+        long = ("tests/auth/token/test_refresh_rotation_flow_handler.py "
+                "web/token/e2e_i18n_refresh_rotation_flow_panel.svelte")
         path = self.run_folder() / "interfaces.md"
         text = path.read_text(encoding="utf-8")
         path.write_text(text.replace("check.py`", "check.py %s`" % long), encoding="utf-8")

@@ -529,6 +529,29 @@ class Options(Case):
                              "git diff -S .env", "git log --since=1.day --grep .env", "git rev-list --grep .env HEAD",
                              "git ls-files --format .env", "git blame -G .env README.md"])
 
+    def test_the_word_after_a_key_with_a_file_is_a_file_even_with_a_dash(self):
+        state, env = "-x/../.shopfloor/state.js", "-x/../.env"
+        self.table("deny", [
+            "git diff --output %s" % state, "git log -p --output %s" % state, "git show --output %s" % state,
+            "git log -m --output %s" % state, "git diff --outp %s" % state, "git blame --contents %s README.md" % env,
+            "git blame --ignore-revs-file %s README.md" % env, "git blame -S %s README.md" % env,
+            "git diff -O %s" % env,
+            # ключ, который сам может быть значением предыдущего, пропуск не начинает — и у commit, tag, merge, stash
+            "git commit -m -m .env", "git commit --output -m .env", "git commit -S -am key.pem",
+            "git commit --format --message HEAD:key.pem", "git tag -G -m .env", "git stash --trailer --message key.pem",
+            "git merge --author -am .git/hooks/h[1]", "git merge --committer --message .shopfloor/state.js"])
+        self.table("ask", ["git diff --output -x/../../out.txt", "git log -p --output -x/../../out.txt"])
+
+    def test_a_mask_without_matches_is_the_file_itself(self):
+        forms = ("echo x > %s", "echo x >> %s", "ls | tee %s", "tee -a %s", "touch %s", "mkdir %s", "cp src/app.py %s",
+                 "mv src/app.py %s", "ln -s src/app.py %s", "chmod +x %s", "sort src/app.py -o %s",
+                 "uniq src/app.py %s", "sed -i s/a/b/ %s", "git diff --output %s", "find . -fprint %s")
+        self.table("deny", [f % p for f in forms for p in ("'.claude'/agents/evil[1].md", ".claude/agents/evil[1].md",
+                                                           ".git/hooks/h[1]")])
+        self.table("deny", [f % ".shopfloor/new*" for f in forms], roles=("executor",))
+        self.table("ask", ["touch src/new[1].py ../x*", "echo x > src/new[1].py", "cp src/app.py ../out*"])
+        self.table("allow", ["touch src/new[1].py", "mkdir build/x*"])
+
     def test_a_mask_names_the_output_file_too(self):
         put(self.project / ".claude/settings.local.json", "{}")
         self.table("deny", ["sort -o .shopfl*/state.js src/app.py", "git diff --output .shopfl*/state.js",

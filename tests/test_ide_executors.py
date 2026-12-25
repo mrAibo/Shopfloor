@@ -377,11 +377,19 @@ class Permission(Case):
                      r"tests\auth\token\test_refresh_rotation_flow_handler.py",
                      "src/secret/SecretRotationIntegrationTestSuite.java",
                      "web/key/oauth2_refresh_rotation_flow_handler.spec.ts::rotates",
-                     "db/password/2024_10_01_create_password_reset_tokens_table.php"):
+                     "db/password/2024_10_01_create_password_reset_tokens_table.php",
+                     "tests/auth/token/e2e_login_refresh_rotation_flow_checks.spec.ts",
+                     "src/key/i18n_locale_fallback_resolution_rules.ts",
+                     "src/lib/token/RefreshTokenRotationConfirmationDialog.svelte",
+                     "features/password/reset_password_by_email_link_flow.feature",
+                     "src/token/Rfc6749RefreshRotationComplianceTest.java",
+                     "src/routes/token/refresh_rotation_history_for_account/+page.server.ts",
+                     "app/token/refresh-rotation-history-for-account/[id]/page.test.tsx"):
             line = "python -m pytest " + path
             self.assertEqual(claude.mask_secrets(line), line)
         value = "aB3dE5fG7h" * 4
-        for line in ("token=%s" % value, "key/%s" % value, "secret/%s.json" % value, "tests/token/%s.py" % value,
+        for line in ("token=%s" % value, "token: %s" % value, "--token %s.json" % value, "TOKEN='%s'" % value,
+                     "key/%s" % value, "secret/%s.json" % value, "tests/token/%s.py" % value,
                      "token/" + "abcdefgh" * 5,                          # без расширения это не файл
                      "key/0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c.pem",
                      "password: correct_horse_battery_staple_and_more.txt",   # путь не начинается с ключевого слова

@@ -461,22 +461,16 @@ SECRET_VALUES = {name: re.compile(rx) for name, rx in (
 )}
 
 
-_PATH_CHARS = re.compile(r"[\w./\\-]+")
-
-
-def _readable(part):
-    """Обычное слово имени файла, а не кусок случайного значения: `test`, `RotationFlow`, `oauth2`, `v2`, `0001`."""
-    return bool(re.fullmatch(r"[A-Za-z]?[0-9]{0,8}", part)) or all(
-        len(w) <= 3 if w.isdigit() else len(w) > 1
-        for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+|.", part))
+_PATH_CHARS = re.compile(r"[\w./\\@+()\[\]-]+")          # и `+page.ts`, `[id]`, `@scope` в путях
 
 
 def _file_path(m, start):
-    """Находка общей формы — имя файла, а не значение: от ключевого слова идёт один путь с расширением, и всё с
-    `start` в нём сложено из обычных слов."""
+    """Находка общей формы — часть имени файла, а не значение: от ключевого слова идёт один путь с расширением
+    (`token=…` и `token: …` обрываются на разделителе). Длинный кусок с россыпью цифр — всё же значение."""
     path = _PATH_CHARS.match(m.string, m.start())
-    return bool(path and path.end() >= m.end() and re.search(r"\.[A-Za-z]{1,5}$", path[0])
-                and all(map(_readable, re.split(r"[/\\._-]+", path[0][start:]))))
+    return bool(path and path.end() >= m.end() and re.search(r"\.[A-Za-z][A-Za-z0-9]{0,9}$", path[0])
+                and not any(len(part) >= 24 and len(re.findall("[0-9]+", part)) >= 4
+                            for part in re.split(r"[/\\._-]+", path[0][start:])))
 
 
 def mask_secrets(text):
