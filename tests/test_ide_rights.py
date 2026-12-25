@@ -244,6 +244,15 @@ class Executor(Case):
         self.table("allow", ["mkdir -p src/new", "touch src/new.py", read(p / ".shopfloor/2026-01-01-x/spec.md"),
                              "cat .shopfloor/2026-01-01-x/interfaces.md"])
 
+    def test_no_workflow_even_with_opus_approved(self):
+        # модели внутри скрипта не видны: так прошли бы и Opus без подтверждения, и Fable
+        calls = [("Workflow", {"script": "agent('x', {model: 'opus'})"}), ("Workflow", {"name": "saved"}),
+                 ("Workflow", {"scriptPath": "w.js"}), ("Workflow", {})]
+        for opus in (False, True):
+            self.table("deny", calls, roles=ROLES, opus=opus)
+        for role in ROLES:
+            self.assertIn("Workflow", rights.session_settings(role, "x")["permissions"]["deny"])
+
     def test_no_subagents(self):
         self.table("deny", [("Agent", {"prompt": "x"}), ("Task", {"prompt": "x"}), ("Workflow", {}),
                             ("SendMessage", {"to": "x"}), "claude -p hi", "codex exec x", "rtk claude -p hi",
