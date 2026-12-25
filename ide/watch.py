@@ -194,13 +194,15 @@ def _ide(home):
 
 # ── код проекта: для ролей, которые его не пишут ────────────────────────────
 
-def _ls_files(project, *args):
-    """Имена из `git ls-files`; `fsmonitor` выключен, чужих программ не запускает. Сбой git — OSError."""
-    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", project, "ls-files", "-z", *args],
-                       capture_output=True, timeout=600)
+def _ignored(project):
+    """Что игнорируется само, папки — с `/` на конце; папку, где лишь всё содержимое игнорируется, git так не
+    называет (`ls-files --directory` назвал бы). Зовётся только до агента. Сбой git — OSError."""
+    r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", project, "status", "-z",
+                        "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=all",
+                        "--no-renames"], capture_output=True, timeout=600)
     if r.returncode:
-        raise OSError("git ls-files не отвечает")
-    return [os.fsdecode(p).rstrip("/") for p in r.stdout.split(b"\0") if p]
+        raise OSError("git status не отвечает")
+    return [os.fsdecode(p[3:]) for p in r.stdout.split(b"\0") if p.startswith(b"!! ")]
 
 
 def _code(project, skipped, keep=None):
@@ -208,14 +210,17 @@ def _code(project, skipped, keep=None):
     own = {os.path.normcase(n) for n in (".git", ".claude", *rights.ROLE_PATHS)}
 
     def skip(rel, path):
-        return os.path.normcase(rel) in own or rel in skipped or rel.rsplit("/", 1)[-1] in (".git", *land_guard.SKIPPED)
+        if os.path.normcase(rel) in own or rel.rsplit("/", 1)[-1] == ".git":
+            return True
+        folder = os.path.isdir(path) and link_target(path) is None
+        return (rel + "/" if folder else rel) in skipped
     return {rel: mark for rel, mark in _tree(project, skip, keep).items() if mark != "d"}
 
 
 def _take_code(project, copies, info):
     """Часть снимка о коде. Игнорируемое сейчас не сверяется; правила игнорирования запоминаются: `.gitignore` роль
     менять вправе, но спрятать за ним новый код — нет."""
-    skipped, rules, saved = _ls_files(project, "--others", "--ignored", "--exclude-standard", "--directory"), {}, set()
+    skipped, rules, saved = _ignored(project), {}, set()
     with zipfile.ZipFile(copies / CODE_COPIES, "w") as box:
         def keep(rel, sha, data):
             rule = rel.rsplit("/", 1)[-1] == ".gitignore" or rel == ".git/info/exclude"

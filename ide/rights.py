@@ -1239,6 +1239,9 @@ def _ap(ctx, script, args, depth):
     if cmd == "answered" and (ctx.waiting or not ctx.wait):
         return _deny("это ожидание закрывает только пользователь кнопкой в окне" if ctx.wait and ctx.wait[0] in IDE_WAITS
                      else "`answered` — только после ответа пользователя на это самое ожидание")
+    if cmd == "ask" and ctx.wait and not ctx.waiting and ctx.wait[0] in pos[1:]:      # иначе since и ответ остались бы прежними
+        return _deny("на прошлый такой вопрос уже ответили: сначала закрой его отдельной командой `ap.py answered`, "
+                     "потом спрашивай заново")
     approve = cmd == "opus" and pos[1:2] == ["approve"]
     if approve and "by-user" not in opt:
         return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")

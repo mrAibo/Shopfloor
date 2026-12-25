@@ -86,6 +86,32 @@ class Snapshot(Case):
         self.put("dist/more.js", "1\n")
         self.assertEqual([x.splitlines()[0] for x in self.compare().ask], ["код проекта, добавлен: src/evil.py"])
 
+    def names(self):
+        return [x.splitlines()[0].split(": ", 1)[1] for x in self.compare().ask]
+
+    def test_a_folder_that_held_only_ignored_files_is_still_watched(self):
+        self.put("out/a.log", "1\n")
+        self.put("web/dist/x.js", "1\n")
+        self.take()
+        for rel in ("out/a.log", "out/b.log", "out/evil.py", "src/new.py", "web/dist/y.js", "web/evil.py"):
+            self.put(rel, "2\n")
+        self.assertEqual(self.names(), ["out/evil.py", "src/new.py", "web/evil.py"])
+
+    def test_only_what_the_rules_ignore_is_skipped(self):
+        self.put(".gitignore", "dist/\n*.log\n")
+        self.put("dist/kept.py", "x = 1\n")
+        subprocess.run(["git", "-C", str(self.project), "add", "-f", "dist/kept.py"], check=True, capture_output=True)
+        self.put("web/dist/x.js", "1\n")
+        self.take("review")
+        self.put("dist/kept.py", "x = 2\n")                 # под git, хотя папка игнорируется
+        self.put("dist/bundle.js", "2\n")
+        (self.project / "web/dist/x.js").unlink()
+        (self.project / "web/dist").rmdir()
+        self.put("web/dist", "файл на месте папки\n")        # правило `dist/` — только о папках
+        self.put("node_modules/evil.js", "1\n")
+        self.put("src/__pycache__/evil.py", "1\n")
+        self.assertEqual(self.names(), ["dist/kept.py", "node_modules/evil.js", "src/__pycache__/evil.py", "web/dist"])
+
     def test_no_secret_is_shown_even_on_the_cut(self):
         self.put(".gitignore", "")
         self.put("src/conf.py", "\n" * 5)

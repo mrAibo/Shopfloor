@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -822,16 +823,47 @@ class Hook(Case):
         self.assertIsNone(self.hook(self.event(AP + "answered"), role="review", answers=[["briefing", "t1"]]))
         self.assertEqual(self.hook(self.event(AP + "ticket 01 done")), "deny")
 
-    def test_the_wait_is_read_from_the_disk_on_every_request(self):
-        """Настоящий `ask plan` той же сессии: файл обстановки не менялся, а сборку начать уже нельзя."""
+    def real_run(self):
+        """Настоящие ядро и прогон в папке проекта вместо заглушек."""
         for path in (ROOT / "skills/shopfloor/tools").glob("*.py"):
             shutil.copy(path, self.project / ".shopfloor" / path.name)
-        scene = dict(role="planner", answers=[["briefing", "t1"]])
-        self.assertIsNone(self.hook(self.event(AP + "stage build"), **scene))
         (self.project / ".shopfloor/state.js").unlink()
         run_life.start_run(str(self.project / ".shopfloor"), "demo", title="x", skill_dir=str(ROOT / "skills/shopfloor"))
-        subprocess.run([sys.executable, ".shopfloor/ap.py", "ask", "plan", "--note", "план готов"], check=True,
-                       cwd=self.project, capture_output=True)
+
+    def ap(self, *args):
+        subprocess.run([sys.executable, ".shopfloor/ap.py", *args], check=True, cwd=self.project, capture_output=True,
+                       timeout=60)
+
+    def test_an_answer_to_one_round_does_not_close_the_next_one(self):
+        self.real_run()
+        for kind in ("briefing", "action", "stop"):
+            with self.subTest(kind):
+                self.ap("ask", kind, "--note", "раунд 1")
+                first = rights.waiting(str(self.project))
+                scene = dict(role="planner", answers=[list(first)])
+                again = AP + 'ask %s --note "раунд 2"' % kind
+                self.assertEqual(self.hook(self.event(again), **scene), "deny")     # since остался бы прежним
+                self.assertIn("ap.py answered", self.reason)
+                self.assertIsNone(self.hook(self.event(AP + "answered"), **scene))
+                self.ap("answered")
+                self.assertIsNone(self.hook(self.event(again), **scene))
+                until = time.monotonic() + 30
+                while True:                                 # since — с точностью до секунды
+                    self.ap("ask", kind, "--note", "раунд 2")
+                    if rights.waiting(str(self.project)) != first:
+                        break
+                    self.assertLess(time.monotonic(), until)
+                    self.ap("answered")
+                for command in ("answered", "stage build", "ask " + kind):
+                    self.assertEqual(self.hook(self.event(AP + command), **scene), "deny", command)
+                self.ap("answered")
+
+    def test_the_wait_is_read_from_the_disk_on_every_request(self):
+        """Настоящий `ask plan` той же сессии: файл обстановки не менялся, а сборку начать уже нельзя."""
+        scene = dict(role="planner", answers=[["briefing", "t1"]])
+        self.assertIsNone(self.hook(self.event(AP + "stage build"), **scene))
+        self.real_run()
+        self.ap("ask", "plan", "--note", "план готов")
         for command in ("stage build", "ticket 01 start", "set mode=full", "answered"):
             self.assertEqual(self.hook(self.event(AP + command), **scene), "deny", command)
         self.assertIsNone(self.hook(self.event(AP + "status"), **scene))
