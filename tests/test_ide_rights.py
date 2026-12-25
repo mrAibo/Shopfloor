@@ -511,6 +511,47 @@ class Options(Case):
                              "diff src/app.py src/util.py"])
 
 
+class Review(Case):
+    """Обходы, найденные ревью таска 02: по тесту на находку."""
+
+    def test_a_launcher_before_the_runner_does_not_let_other_code_in(self):
+        code = "\"print(open('.env').read())\""
+        write = "\"open('.shopfloor/state.js', 'w')\""
+        for check, head in (("uv run python -m pytest", "uv run python"), ("python -W error -m pytest", "python -W error")):
+            self.table("allow", [check, check + " tests/test_app.py -q"], roles=("executor",), checks=(check,))
+            self.table("deny", ["%s -c %s" % (head, code), "%s -c %s" % (head, write)], roles=("executor",),
+                       checks=(check,))
+            self.table("ask", [head + " src/app.py", head + " -m pip install x"], roles=("executor",),
+                       checks=(check,))
+
+    def test_another_subcommand_or_target_asks(self):
+        for check, same, other in (
+                ("python manage.py test", ["python manage.py test --keepdb"],
+                 ["python manage.py flush", "python manage.py"]),
+                ("make test", ["make test"], ["make test deploy", "make test -f other.mk", "make deploy"]),
+                ("docker compose run web pytest", ["docker compose run web pytest -k add"],
+                 ["docker compose down -v", "docker compose run web sh", "docker compose run db pytest"]),
+                ("./gradlew test", ["./gradlew test --info"], ["./gradlew publish", "./gradlew test publish"]),
+                ("python ci.py", ["python ci.py -j 4", "python ci.py tests/test_app.py"], ["python ci.py deploy"]),
+                ("vitest run", ["vitest run src/app.py"], ["vitest init browser"]),
+                ("npm test", ["npm test -- --ci"], ["npm test --prefix ../x", "npm test -- deploy"]),
+                ("tox", ["tox"], ["tox -e deploy"]),
+                ("mypy src", ["mypy src tools"], ["mypy --install-types src"])):
+            self.table("allow", same, roles=("executor",), checks=(check,))
+            self.table("ask", other, roles=("executor",), checks=(check,))
+
+    def test_a_key_under_git_is_seen_from_any_folder(self):
+        git(self.project, "add", "-f", "key.pem")
+        self.table("ask", ["git show HEAD", "git diff", "git log -p", "git grep --cached x -- ."],
+                   cwd=self.project / "src")
+
+    def test_short_help_does_not_stop_the_commands_that_run_before_it(self):
+        ap = str(ROOT / "skills" / "shopfloor" / "tools" / "ap.py").replace("\\", "/")
+        self.table("ask", ['python "%s" %s --project ../x -h' % (ap, cmd) for cmd in ("bootstrap", "doctor", "migrate")],
+                   roles=("planner", "review"))
+        self.table("allow", ['python "%s" bootstrap --help' % ap, AP + "stage -h"], roles=("planner", "review"))
+
+
 class Split(unittest.TestCase):
     def test_links_words_targets_and_operators(self):
         links = shell.split("git log --oneline | head -3 > 'o u t.txt' && echo ok")

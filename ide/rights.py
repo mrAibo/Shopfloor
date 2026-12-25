@@ -80,7 +80,11 @@ WRAPPERS = frozenset("env command builtin exec nohup time timeout nice stdbuf se
                      "unbuffer ionice flock watch start".split())
 AGENTS = ("claude", "codex", "dsh", "gemini", "aider", "opencode", "cursor-agent")
 PYTHON = re.compile(r"py|python(\d+(\.\d+)*)?w?")
-SINGLE = frozenset("pytest jest vitest mocha rspec phpunit ctest tox nox ruff mypy tsc eslint flake8 pyright".split())
+FREE_RUNNERS = frozenset("pytest unittest jest rspec phpunit tsc eslint flake8 mypy pyright".split())   # без подкоманд
+VERB_RUNNERS = frozenset("vitest mocha ruff".split())       # подкоманда — часть запускателя, берётся из проверки
+# что может стоять перед известным запускателем; с другим началом это уже другая команда
+LAUNCHER = re.compile(r"((uv|poetry|pipenv) run |bundle exec |pnpm exec |npx |docker[ -]compose run (--rm |-T )*[\w.-]+ )?"
+                      r"(python (-[WX] \S+ |-(?![cm])[^-\s]\S* )*-m (coverage run (-\S+ )*-m )?)?")
 ASSIGN = re.compile(r"([A-Za-z_]\w*)\+?=")
 SAFE_ENV = frozenset("PYTHONUTF8 PYTHONIOENCODING PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED CI NO_COLOR FORCE_COLOR LANG "
                      "LC_ALL TZ TERM COLUMNS".split())
@@ -547,7 +551,7 @@ def _tracked_keys(ctx):
     """Есть ли ключ среди файлов под git: тогда его покажет и diff. `fsmonitor` выключен, чтобы не запускал чужое.
     shortcut: ключ, удалённый из индекса, но живой в истории, не ищется."""
     try:
-        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", ctx.cwd, "ls-files", "-z"],
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", ctx.cwd, "ls-files", "-z", "--", ":/"],
                              capture_output=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
@@ -932,7 +936,7 @@ def _unknown(ctx, args):
         if re.match(r"-[a-zA-Z].", word):                    # слитное значение короткого ключа: `-a.env`
             candidates.append(word[2:])
         candidates += [c.lstrip("@<") for c in candidates if c[:1] in ("@", "<")]
-        if re.search(r"\s", word):                           # код или строка для другой программы
+        if re.search(r"[\s()]", word):                       # код или строка для другой программы
             found.append(_mentions(word))
         for candidate in candidates:
             if candidate and not candidate.startswith("-"):
@@ -987,21 +991,40 @@ def _normal(ctx, words, folder):
     return [name if plain else script(name)] + rest
 
 
-def _runner(command):
-    """Начало команды проверки, задающее тот же запускатель, → (слова, только дословно)."""
-    if command[0] == "python":
-        if len(command) < 2 or command[1] == "-c":
-            return command, True
-        return command[:3 if command[1] == "-m" else 2], False
-    if command[0] in SINGLE or os.path.isabs(command[0]):
-        return command[:1], False
-    words = [i for i in range(1, len(command)) if not command[i].startswith(("-", "+"))]
-    if not words:
-        return command, len(command) == 1                  # голый `make`: `make install` — другая команда
-    last = words[0]
-    if command[last] in ("run", "exec") and len(words) > 1:
-        last = words[1]
-    return command[:last + 1], False
+def _argument(ctx, word):
+    """Похоже на аргумент запускателя, а не на подкоманду или цель."""
+    return word.startswith("-") or word.isdigit() or "/" in word or "\\" in word or os.path.exists(_full(word, ctx.cwd)[1])
+
+
+def _same_runner(ctx, mine, check):
+    """`mine` — проверка `check` с другими аргументами того же запускателя тестов: другой код, подкоманда или цель — нет."""
+    if any(w.startswith(("--ini", "--inst")) for w in mine):   # `--init`, `--install-types` — уже не прогон тестов
+        return False
+    kinds = ["python" if PYTHON.fullmatch(_base(w)) else w for w in check]
+    for i, word in enumerate(check):
+        if _base(word) in FREE_RUNNERS and LAUNCHER.fullmatch("".join(w + " " for w in kinds[:i])):
+            return mine[:i + 1] == check[:i + 1]
+    if kinds[0] in ("npm", "pnpm", "yarn"):                  # аргументы скрипту — только после `--`
+        check = check if "--" in check else check + ["--"]
+        start = len(check)
+    else:
+        if kinds[0] == "python":
+            i = 1
+            while i < len(check) and check[i].startswith("-") and not check[i].startswith(("-c", "-m")):
+                i += 2 if check[i] in ("-W", "-X") else 1
+            if check[i:i + 1] == ["-m"]:
+                start = i + 2
+            elif i < len(check) and not check[i].startswith("-"):
+                start = i + 1                                # скрипт проекта
+            else:
+                return False
+        elif os.path.isabs(check[0]) or _base(check[0]) in VERB_RUNNERS:
+            start = 1
+        else:
+            return False                                     # make, docker, cargo…: только дословно
+        while start < len(check) and re.fullmatch(r"\w[\w:-]*", check[start]):
+            start += 1                                       # подкоманды из проверки — часть запускателя
+    return mine[:start] == check[:start] and all(_argument(ctx, w) for w in mine[start:])
 
 
 def _matches_check(ctx, words):
@@ -1015,8 +1038,8 @@ def _matches_check(ctx, words):
                 del theirs[0]
             if not theirs:
                 continue
-            prefix, exact = _runner(_normal(ctx, theirs, ctx.root))
-            if (mine if exact else mine[:len(prefix)]) == prefix:
+            theirs = _normal(ctx, theirs, ctx.root)
+            if mine == theirs or _same_runner(ctx, mine, theirs):
                 return True
     return False
 
@@ -1105,7 +1128,9 @@ def _ap(ctx, script, args, depth):
     legit = bool(script) and os.path.normcase(_full(script, ctx.cwd)[1]) in {
         os.path.normcase(os.path.realpath(p))
         for p in [os.path.join(ctx.root, f, "ap.py") for f in brand.FOLDERS] + [str(TOOLS / "ap.py")]}
-    helping = "--help" in args or "-h" in args or args[:1] == ["help"]
+    # эти три ap.py запускает раньше справки и пропускает только при `--help`: `-h` им не мешает
+    helping = "--help" in args or args[:1] == ["help"] or (
+        "-h" in args and args[:1] not in (["bootstrap"], ["doctor"], ["migrate"]))
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             pos, opt, multi = ap.parse_args([str(a) for a in args])
