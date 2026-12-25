@@ -224,6 +224,25 @@ class Command(Case):
                             encoding="utf-8")
         self.assertEqual(self.run_task().ended, "done")
 
+    def test_no_session_calls_an_advisor(self):
+        os.environ["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "0"
+        for task in (self.task(), self.task(model="opus", opus=True)):
+            self.fake.scenario()
+            self.run_task(task)
+            session, = self.fake.sessions()
+            self.assertEqual(session["advisor"], "1")
+            self.assertNotIn("--advisor", session["args"])
+
+    def test_an_advisor_named_by_the_project_is_refused(self):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        for content, word in (({"advisorModel": "opus"}, "advisorModel"),
+                              ({"advisorModel": "fable"}, "advisorModel"),
+                              ({"env": {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "0"}}, "DISABLE_ADVISOR_TOOL"),
+                              ({"env": {"claude_code_disable_advisor_tool": ""}}, "disable_advisor_tool")):
+            settings.write_text(json.dumps(content), encoding="utf-8")
+            self.refused(self.task(), word)
+
     def test_a_claude_inside_the_project_is_never_run(self):
         inner = self.project / "node_modules" / ".bin"
         inner.mkdir(parents=True)
@@ -248,19 +267,21 @@ class Login(Case):
         (self.project / "interfaces.md").write_text("Переменные проверки: `GITHUB_TOKEN`\n", encoding="utf-8")
         self.run_task()
         session, = self.fake.sessions()
-        self.assertEqual(session["env"], ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
+        self.assertEqual(session["env"], ["CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
         self.assertEqual(session["mds"], "1")
         self.assertIn("вход Claude Code", " ".join(self.lines))
 
     def test_the_subscription_token_is_the_subscription(self):
         os.environ.update({"CLAUDE_CODE_OAUTH_TOKEN": "fake-0007", "ANTHROPIC_API_KEY": "fake-0001"})
         self.run_task()
-        self.assertEqual(self.keys(), ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_OAUTH_TOKEN"])
+        self.assertEqual(self.keys(), ["CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+                                       "CLAUDE_CODE_OAUTH_TOKEN"])
 
     def test_the_api_key_goes_only_when_there_is_no_subscription(self):
         os.environ["ANTHROPIC_API_KEY"] = "fake-0001"
         self.run_task(auth={"loggedIn": False})
-        self.assertEqual(self.keys(), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
+        self.assertEqual(self.keys(), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL",
+                                       "CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
         self.assertIn("ANTHROPIC_API_KEY", " ".join(self.lines))
         self.assertNotIn("fake-0001", " ".join(self.lines))
         for call in self.fake.calls("args"):                       # вход узнаётся без ключа
@@ -387,6 +408,14 @@ class Results(Case):
         self.assertIn("код 3", outcome.text)
         self.assertIn("fake failure", outcome.text)
         self.assertNotIn("sk-abcdefgh", outcome.text)
+
+    def test_a_started_run_without_a_sum_holds_its_limit(self):
+        for spent, plan in ((8.0, {"exit": 3}), (9.6, {"result": {"total_cost_usd": None}})):
+            launch = self.take()
+            outcome = self.run_task(launch=launch, steps=[plan])
+            self.assertIsNone(outcome.usage.usd)
+            self.permits.close(launch, outcome.usage)
+            self.assertAlmostEqual(self.permits.left("build")["usd"], 10 - spent)
 
     def test_a_program_that_vanished_after_the_probe_is_a_crash_not_a_traceback(self):
         launch = self.take()

@@ -33,8 +33,9 @@ SUBSCRIPTION = ("CLAUDE_CODE_OAUTH_TOKEN",)          # вход по подпи�
 BY_KEY = "ключ ANTHROPIC_API_KEY из окружения (входа по подписке нет)"
 LOGIN = "выполни `claude auth login`"
 # настройки проекта, которые переносят счёт или трафик мимо проверенного входа
-BILLING_SETTINGS = ("apiKeyHelper", "fallbackModel", "modelOverrides")
-BILLING_ENV = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_OAUTH")
+BILLING_SETTINGS = ("apiKeyHelper", "fallbackModel", "modelOverrides", "advisorModel")
+BILLING_ENV = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_OAUTH",
+               "CLAUDE_CODE_DISABLE_ADVISOR")                # `env` проекта перебил бы наш выключатель
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 MODEL_FIELDS = ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")
 

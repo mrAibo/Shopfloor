@@ -119,6 +119,23 @@ class Spending(Case):
         left = box.left("build")
         self.assertEqual((left["usd"], left["tokens"], left["no_data"], left["minutes"]), (10, 1000, 2, 9.5))
 
+    def test_a_started_launch_without_a_sum_keeps_its_limit_and_one_never_started_costs_nothing(self):
+        box = self.granted(runs=6)
+        for usage, left in ((permits.Usage(5, None, 1), 2.0), (None, 0.4)):
+            launch = box.take("build")
+            launch.use()
+            box.close(launch, usage)
+            self.assertAlmostEqual(box.left("build")["usd"], left)
+        box.close(box.take("build"), None)                   # не начинался: модель не вызывалась
+        self.assertAlmostEqual(box.left("build")["usd"], 0.4)
+
+    def test_a_launch_closed_by_another_process_counts_as_started(self):
+        box = self.granted()
+        launch = box.take("build")
+        permits._OPEN.clear()                                # IDE перезапустилась и не знает, начинался ли он
+        box.close(launch, None)
+        self.assertAlmostEqual(box.left("build")["usd"], 2.0)
+
     def test_a_launch_is_closed_once(self):
         box = self.granted()
         launch = box.take("build")

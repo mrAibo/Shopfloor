@@ -34,6 +34,7 @@ def child_env(keep=()):
         up = name.upper()
         if (up.startswith("CLAUDE_CODE_") or up == "CLAUDECODE") and up not in ("CLAUDE_CODE_GIT_BASH_PATH", *keep):
             del env[name]
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"            # advisor — вторая, дорогая модель мимо разрешения
     return env
 
 

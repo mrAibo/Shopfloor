@@ -1,8 +1,8 @@
 """Разрешения на запуск моделей (spec §1, ADR 0038): без взятого отсюда запуска исполнитель программу не зовёт.
 
 Файл `permits.json` в папке IDE: по одному разрешению на вид, в нём прогон, пределы и список взятых запусков. Пока
-запуск не закрыт, за ним числится весь его денежный предел: оборванный сбоем так и остаётся потраченным. Пишется
-заменой целиком, под замком. `grant` зовёт только консоль после ответа человека: терминал сам модуль не проверяет.
+запуск не закрыт, за ним числится весь его денежный предел: оборванный сбоем так и остаётся потраченным. Так же
+у начатого и закрытого без суммы; не начатый не стоит ничего. Пишется заменой целиком, под замком. `grant` зовёт только консоль после ответа человека: терминал сам модуль не проверяет.
 """
 import contextlib
 import json
@@ -142,12 +142,15 @@ class Permits:
 
     def close(self, launch, usage):
         """Записать расход вместо удержанного предела. Второй раз и после нового разрешения — ничего."""
-        _OPEN.pop(launch.ident, None)
+        started = _OPEN.pop(launch.ident, None) is None      # убрал `use`; после перезапуска IDE — тоже «начат»
         usage = usage or Usage()
         with self._data() as data:
             record = ((data.get(launch.kind) or {}).get("launches") or {}).get(launch.ident)
             if record and not record["closed"]:
-                record.update(closed=True, tokens=_number(usage.tokens), usd=_number(usage.usd) or 0,
+                usd = _number(usage.usd)
+                if usd is None:                              # сумма неизвестна (сбой, время, стоп) — держим предел
+                    usd = record["usd"] if started else 0
+                record.update(closed=True, tokens=_number(usage.tokens), usd=usd,
                               seconds=_number(usage.seconds) or 0)
 
     def left(self, kind):
