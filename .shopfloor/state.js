@@ -20,7 +20,7 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-26T02:51:33+01:00",
+  "updatedAt": "2026-12-26T06:59:54+01:00",
   "finishedAt": null,
   "stages": [
     {
@@ -106,8 +106,8 @@ window.STATE =
   ],
   "requirements": {
     "total": 49,
-    "done": 37,
-    "inTicket": 12,
+    "done": 41,
+    "inTicket": 8,
     "inSpec": 0,
     "placeholder": 0,
     "deferred": 0,
@@ -223,8 +223,20 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "21b2b49a84c53768acfbf19e45c9c340e450d4d7a2ab3a89d82fa7323c36ab90",
       "status": "done",
+      "startedAt": "2026-12-25T21:35:45+01:00",
+      "finishedAt": "2026-12-25T23:04:20+01:00",
       "retries": 0,
       "repairs": 2,
+      "repairFindings": [
+        "«Остановить» во время коммита оставляет замки git; кусок секрета после обрезки; «Остановить» стирает черновик (R17)",
+        "приватный ключ в многострочном выводе обходит маскировку: проверка с кодом 0, но красная; обрезка stderr до 20 строк"
+      ],
+      "tests": {
+        "passed": 1844,
+        "failed": 0
+      },
+      "commit": "31972ee",
+      "placeholders": [],
       "plannedRouting": {
         "ticket": "02",
         "provider": "anthropic",
@@ -249,19 +261,7 @@ window.STATE =
         "error": "No verified host capabilities",
         "applied": false
       },
-      "startedAt": "2026-12-25T21:35:45+01:00",
-      "startHead": "df49f023afb3498e71d5012079eb033317422c74",
-      "finishedAt": "2026-12-25T23:04:20+01:00",
-      "placeholders": [],
-      "tests": {
-        "passed": 1844,
-        "failed": 0
-      },
-      "commit": "31972ee",
-      "repairFindings": [
-        "«Остановить» во время коммита оставляет замки git; кусок секрета после обрезки; «Остановить» стирает черновик (R17)",
-        "приватный ключ в многострочном выводе обходит маскировку: проверка с кодом 0, но красная; обрезка stderr до 20 строк"
-      ]
+      "startHead": "df49f023afb3498e71d5012079eb033317422c74"
     },
     {
       "id": "03",
@@ -294,8 +294,20 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "51b3c2a9d73d5c7db8eba0570ee6f2b432291ddf1cb42df4966ad291bcf6767c",
       "status": "done",
+      "startedAt": "2026-12-25T23:04:30+01:00",
+      "finishedAt": "2026-12-26T00:40:14+01:00",
       "retries": 0,
       "repairs": 2,
+      "repairFindings": [
+        "ответ на один раунд закрывает следующий неотвеченный (тот же since); новый файл в папке с одним игнорируемым не виден сверке",
+        "сверка кода в проекте из подпапки репозитория сравнивает пути от разных корней: новый файл не виден"
+      ],
+      "tests": {
+        "passed": 1892,
+        "failed": 0
+      },
+      "commit": "e604a48",
+      "placeholders": [],
       "plannedRouting": {
         "ticket": "03",
         "provider": "anthropic",
@@ -320,19 +332,7 @@ window.STATE =
         "error": "No verified host capabilities",
         "applied": false
       },
-      "startedAt": "2026-12-25T23:04:30+01:00",
-      "startHead": "74967f3f541d27fbf841e270bbfc7c6bd2724538",
-      "finishedAt": "2026-12-26T00:40:14+01:00",
-      "placeholders": [],
-      "tests": {
-        "passed": 1892,
-        "failed": 0
-      },
-      "commit": "e604a48",
-      "repairFindings": [
-        "ответ на один раунд закрывает следующий неотвеченный (тот же since); новый файл в папке с одним игнорируемым не виден сверке",
-        "сверка кода в проекте из подпапки репозитория сравнивает пути от разных корней: новый файл не виден"
-      ]
+      "startHead": "74967f3f541d27fbf841e270bbfc7c6bd2724538"
     },
     {
       "id": "04",
@@ -364,8 +364,16 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "b56cd4bae8b9c8890295d99c43d6640c5cae1f5416ef1af01ebb66b210d2f647",
       "status": "done",
+      "startedAt": "2026-12-26T02:16:11+01:00",
+      "finishedAt": "2026-12-26T02:51:33+01:00",
       "retries": 0,
       "repairs": 0,
+      "tests": {
+        "passed": 1940,
+        "failed": 0
+      },
+      "commit": "2dec571",
+      "placeholders": [],
       "plannedRouting": {
         "ticket": "04",
         "provider": "anthropic",
@@ -390,15 +398,7 @@ window.STATE =
         "error": "No verified host capabilities",
         "applied": false
       },
-      "startedAt": "2026-12-26T02:16:11+01:00",
-      "startHead": "06b8df834c0d44e5d09668e5b76a832a8363470a",
-      "finishedAt": "2026-12-26T02:51:33+01:00",
-      "placeholders": [],
-      "tests": {
-        "passed": 1940,
-        "failed": 0
-      },
-      "commit": "2dec571"
+      "startHead": "06b8df834c0d44e5d09668e5b76a832a8363470a"
     },
     {
       "id": "05",
@@ -432,9 +432,21 @@ window.STATE =
       "repro": false,
       "testsEdit": null,
       "fingerprint": "c3182c8ee9826344d6d511176fa9d5d72635e041c8c17bc01c5db8d0f38150f7",
-      "status": "pending",
+      "status": "done",
+      "startedAt": "2026-12-26T02:51:33+01:00",
+      "finishedAt": "2026-12-26T06:59:54+01:00",
       "retries": 0,
-      "repairs": 0,
+      "repairs": 2,
+      "repairFindings": [
+        "приёмку можно пропустить командой blind из сессии ревью; в manual чужой finish принимается без кнопки; приёмка выходит из копии через карточку «Да»",
+        "приёмка: путь, слитый с пучком ключей, и раскрытие {} у curl доходят до карточки «Да»"
+      ],
+      "tests": {
+        "passed": 1983,
+        "failed": 0
+      },
+      "commit": "d9558ce",
+      "placeholders": [],
       "plannedRouting": {
         "ticket": "05",
         "provider": "anthropic",
@@ -458,7 +470,8 @@ window.STATE =
         "hostExecutionVerified": false,
         "error": "No verified host capabilities",
         "applied": false
-      }
+      },
+      "startHead": "b5956ebc49661e4ba44234ea7cf25ef060e527b0"
     },
     {
       "id": "06",
@@ -561,8 +574,19 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "80c9b1f330b72f73e8be1cb874f4a9a49b7b5654abc47b9db0b6f789f9852f8b",
       "status": "done",
+      "startedAt": "2026-12-26T00:40:15+01:00",
+      "finishedAt": "2026-12-26T02:16:10+01:00",
       "retries": 0,
       "repairs": 1,
+      "repairFindings": [
+        "замечание теряется при обрыве хода до отправки задания; проверка репозитория не обновляется; отложенные требования свёрнуты"
+      ],
+      "tests": {
+        "passed": 1931,
+        "failed": 0
+      },
+      "commit": "cf4ed65",
+      "placeholders": [],
       "plannedRouting": {
         "ticket": "07",
         "provider": "anthropic",
@@ -587,22 +611,53 @@ window.STATE =
         "error": "No verified host capabilities",
         "applied": false
       },
-      "startedAt": "2026-12-26T00:40:15+01:00",
-      "startHead": "b4f246e40b1ac77a6de536aee0ab8df6a14ffdbf",
-      "finishedAt": "2026-12-26T02:16:10+01:00",
+      "startHead": "b4f246e40b1ac77a6de536aee0ab8df6a14ffdbf"
+    },
+    {
+      "id": "F1",
+      "title": "Приёмке — только точный список команд",
+      "requirements": [
+        "R36"
+      ],
+      "blockedBy": [],
+      "wave": 8,
+      "zone": [
+        "ide/rights.py",
+        "ide/review.py",
+        "docs/ide/protocol.md",
+        "tests/test_ide_rights.py",
+        "tests/test_ide_review.py"
+      ],
+      "review": "да — права слепой приёмки, которая запускает чужой код",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "be433d3312e1f1e55130dfc7d9634f1488e9c07d33ae56df0fe4749ab899885f",
+      "status": "done",
+      "retries": 0,
+      "repairs": 1,
+      "routing": {
+        "provider": "anthropic",
+        "model": "sonnet",
+        "effort": "high",
+        "reason": "открытое замечание таска 05 после двух ремонтов; Opus для ремонта не разрешён"
+      },
+      "startedAt": "2026-12-26T06:04:47+01:00",
+      "startHead": "addd6a29ee1a54efdc405138b0a4e65cf08ab9e8",
+      "finishedAt": "2026-12-26T06:59:54+01:00",
       "placeholders": [],
       "tests": {
-        "passed": 1931,
+        "passed": 1983,
         "failed": 0
       },
-      "commit": "cf4ed65",
+      "commit": "d9558ce",
       "repairFindings": [
-        "замечание теряется при обрыве хода до отправки задания; проверка репозитория не обновляется; отложенные требования свёрнуты"
+        "приёмка не получает команду полной проверки в checks: дословный запуск — deny"
       ]
     }
   ],
   "tests": {
-    "passed": 1940,
+    "passed": 1983,
     "failed": 0
   },
   "usageEvents": [],
@@ -634,7 +689,12 @@ window.STATE =
     "T04 чинить: ide/engine.py:400, ide/serve.py:122 — в строгом прогоне route отвечает ok:true, хотя ядро отказало (отказ только в ленте).",
     "T04 чинить: ide/serve.py:152 — route без model молча ставит sonnet; нужен bad-request.",
     "T04 чинить: ide/page/app.js:415 — change перерисовывает таблицу, фокус уходит с select, с клавиатуры стрелками список не пройти.",
-    "T04: ide/page/strings.ru.js:51 — при открытом вопросе прогона правка строки ждёт ответа и живёт в памяти окна, подпись обещает «после сверки»; нет теста, что route не закрывает открытый вопрос (ide/engine.py:389)."
+    "T04: ide/page/strings.ru.js:51 — при открытом вопросе прогона правка строки ждёт ответа и живёт в памяти окна, подпись обещает «после сверки»; нет теста, что route не закрывает открытый вопрос (ide/engine.py:389).",
+    "T05 чинить: tests/test_ide_review.py — 25 тестов идут 315 с (около 13 с на тест), полная проверка выросла с ~100 с до ~10 минут; найти, на что уходит время (опрос/паузы, повторные полные проверки в подделке), и ускорить без потери покрытия.",
+    "Тесты IDE на Windows оставляют в Temp папки «ide test *» (rmtree в tests/ide_fakes.py молча не удаляет); по отчёту исполнителя T05 накопилось около 7800.",
+    "T05: живые сессии Claude ревью и приёмки не проверены (платный запуск — только пользователя); .env не идёт в копию приёмки; git-хуки последнего коммита идут вне снимка; красная полная проверка перед ревью — стоп с починкой в чате.",
+    "Документы отстали от волны 1б: CHANGELOG, docs/ide/engine.md (фраза «Окна пока нет»), docs/architecture.md, AGENTS.md (команда запуска окна), README; docs/adr/0046 строка 17 говорит о пункте «и» как о будущем.",
+    "F1 ревью: Write file_path=/dev/null даёт allow приёмке (правило старое, на Windows это может быть C:\\dev\\null); продукт с аргументами напрямую не запустить (python app.py add x — deny), только через скрипт в копии."
   ],
   "blockingFindings": [
     {
@@ -726,6 +786,51 @@ window.STATE =
         "failed": 0
       },
       "review": "Независимый ревьюер перепроверил условие: все три закрыты; две правки интерфейса проверены в браузере"
+    },
+    {
+      "id": "B07",
+      "text": "приёмку можно пропустить командой blind из сессии ревью; в manual чужой finish принимается без кнопки; приёмка выходит из копии через карточку «Да»",
+      "ticket": "05",
+      "openedAt": "2026-12-26T04:15:24+01:00",
+      "status": "resolved",
+      "openedCommit": "b64f05d",
+      "resolvedAt": "2026-12-26T06:59:52+01:00",
+      "resolutionCommit": "d9558ce",
+      "resolutionTests": {
+        "passed": 1983,
+        "failed": 0
+      },
+      "review": "Закрыто ремонтами T05 и F1; независимые ревьюеры перепроверили: B1 и B2 закрыты, выход приёмки из копии закрыт точным списком команд"
+    },
+    {
+      "id": "B08",
+      "text": "приёмка: путь, слитый с пучком ключей, и раскрытие {} у curl доходят до карточки «Да»",
+      "ticket": "05",
+      "openedAt": "2026-12-26T05:24:45+01:00",
+      "status": "resolved",
+      "openedCommit": "f45a41f",
+      "resolvedAt": "2026-12-26T06:59:53+01:00",
+      "resolutionCommit": "d9558ce",
+      "resolutionTests": {
+        "passed": 1983,
+        "failed": 0
+      },
+      "review": "Закрыто ремонтами T05 и F1; независимые ревьюеры перепроверили: B1 и B2 закрыты, выход приёмки из копии закрыт точным списком команд"
+    },
+    {
+      "id": "B09",
+      "text": "приёмка не получает команду полной проверки в checks: дословный запуск — deny",
+      "ticket": "F1",
+      "openedAt": "2026-12-26T06:42:06+01:00",
+      "status": "resolved",
+      "openedCommit": "303f26a",
+      "resolvedAt": "2026-12-26T06:59:53+01:00",
+      "resolutionCommit": "d9558ce",
+      "resolutionTests": {
+        "passed": 1983,
+        "failed": 0
+      },
+      "review": "Независимый ревьюер перепроверил условие: закрыто"
     }
   ],
   "blind": null,
@@ -793,9 +898,25 @@ window.STATE =
     "2026-12-26T02:48:01+01:00",
     "2026-12-26T02:51:31+01:00",
     "2026-12-26T02:51:32+01:00",
-    "2026-12-26T02:51:33+01:00"
+    "2026-12-26T02:51:33+01:00",
+    "2026-12-26T03:53:08+01:00",
+    "2026-12-26T04:04:56+01:00",
+    "2026-12-26T04:05:05+01:00",
+    "2026-12-26T04:10:37+01:00",
+    "2026-12-26T04:10:38+01:00",
+    "2026-12-26T04:15:24+01:00",
+    "2026-12-26T05:24:45+01:00",
+    "2026-12-26T06:04:46+01:00",
+    "2026-12-26T06:04:47+01:00",
+    "2026-12-26T06:26:18+01:00",
+    "2026-12-26T06:33:55+01:00",
+    "2026-12-26T06:33:56+01:00",
+    "2026-12-26T06:42:06+01:00",
+    "2026-12-26T06:59:52+01:00",
+    "2026-12-26T06:59:53+01:00",
+    "2026-12-26T06:59:54+01:00"
   ],
-  "rev": 88,
+  "rev": 111,
   "waiting": null,
   "waits": [
     {
@@ -1558,6 +1679,206 @@ window.STATE =
         "passed": 1940,
         "failed": 0
       }
+    },
+    {
+      "t": "2026-12-26T02:51:33+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T04:04:56+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1967,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-26T04:05:05+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "review"
+    },
+    {
+      "t": "2026-12-26T04:10:37+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T04:10:37+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T04:10:37+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T04:10:38+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T04:15:24+01:00",
+      "k": "blocker",
+      "id": "B07",
+      "act": "open",
+      "ticket": "05"
+    },
+    {
+      "t": "2026-12-26T04:15:24+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "repair",
+      "note": "приёмку можно пропустить командой blind из сессии ревью; в manual чужой finish принимается без кнопки; приёмка выходит из копии через карточку «Да»"
+    },
+    {
+      "t": "2026-12-26T05:24:45+01:00",
+      "k": "blocker",
+      "id": "B08",
+      "act": "open",
+      "ticket": "05"
+    },
+    {
+      "t": "2026-12-26T05:24:45+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "repair",
+      "note": "приёмка: путь, слитый с пучком ключей, и раскрытие {} у curl доходят до карточки «Да»"
+    },
+    {
+      "t": "2026-12-26T06:04:46+01:00",
+      "k": "tickets",
+      "n": 8
+    },
+    {
+      "t": "2026-12-26T06:04:47+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "route"
+    },
+    {
+      "t": "2026-12-26T06:04:47+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T06:26:18+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "review"
+    },
+    {
+      "t": "2026-12-26T06:33:55+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1983,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-26T06:33:56+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "review"
+    },
+    {
+      "t": "2026-12-26T06:42:06+01:00",
+      "k": "blocker",
+      "id": "B09",
+      "act": "open",
+      "ticket": "F1"
+    },
+    {
+      "t": "2026-12-26T06:42:06+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "repair",
+      "note": "приёмка не получает команду полной проверки в checks: дословный запуск — deny"
+    },
+    {
+      "t": "2026-12-26T06:42:06+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T06:59:52+01:00",
+      "k": "blocker",
+      "id": "B07",
+      "act": "resolve",
+      "ticket": "05"
+    },
+    {
+      "t": "2026-12-26T06:59:53+01:00",
+      "k": "blocker",
+      "id": "B08",
+      "act": "resolve",
+      "ticket": "05"
+    },
+    {
+      "t": "2026-12-26T06:59:53+01:00",
+      "k": "blocker",
+      "id": "B09",
+      "act": "resolve",
+      "ticket": "F1"
+    },
+    {
+      "t": "2026-12-26T06:59:54+01:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1983,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-26T06:59:54+01:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1983,
+        "failed": 0
+      }
     }
   ],
   "reqList": [
@@ -1734,17 +2055,17 @@ window.STATE =
     {
       "id": "R35",
       "text": "(Б-R11) «Ревью и слепая приёмка идут текущими фазами навыка в новой сессии claude -p»; «Нет второго семейства — экран пишет «проверено той же моделью»»; «слепая приёмка по-прежнему не видит плана»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R36",
       "text": "(Б-R06) «точечное ревью после посадки, если у таска «Ревью: да», а после последнего таска — ревью ветки и приёмка»; «поддельная сборка из пяти тасков доходит… до сдачи (1б)»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R37",
       "text": "(Б-R22) «тот же план доходит до сдачи в IDE (1б)»; «Вместе они один прогон не ведут: если запись чужая и свежая, IDE только показывает состояние»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R38",
@@ -1784,7 +2105,7 @@ window.STATE =
     {
       "id": "R45",
       "text": "«в режиме manual навык перед сдачей ждёт accept. Нужна карточка «Принять сдачу» с отчётом, закрывает её только пользователь»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R46",

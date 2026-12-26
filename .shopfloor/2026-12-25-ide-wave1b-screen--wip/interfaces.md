@@ -115,3 +115,11 @@
 - `POST /api/action {"name":"route","ticket","model","effort"}` -> ok | bad-request | started | текст отказа движка; `{"name":"build","limits"?:{runs,minutes,tokens,usd,hours}}`.
 - `/api/state`: у тасков `difficulty, model, effort, advised_model, advised_effort, reviewer, reason, pending{model,effort}|null`; `choices{models,efforts}|null`; `limits{...}|null`.
 - Отложенная правка строки живёт в памяти окна.
+
+### T05 — ревью, приёмка, сдача
+
+- `review.point(e)`; `review.land_run(e) -> bool` (True — появились F-таски); `review.settle(e)`, `review.due(e, state)`, `review.opened(project, run)`, `review.cut(project, state)`, `review.defaults(state)`, `review.landed(project, run) -> {result, report} | None`.
+- `engine.is_fix(ident)`; `engine.defaults(state, more=0)`; `plan.record/current(project, run, role="planner")`; `plan.drop_room(path)`.
+- Права: роль `acceptance`; в `manual` `finish` из сессии закрыт без ответа `accept`. Записи `<IDE>.run/review.json`, `acceptance.json`.
+- `/api/state`: `landed`, `waiting.here`; новая карточка `approve` «Принять сдачу» (только `manual`); новых действий в `/api/action` нет.
+- После ремонта T05: `Scene.round`, `Task.round: int = 0`; ревью не делает `finish`, `tests`, `ticket … done|review|repair`; `blind` — пока `blindRounds < round`; у `acceptance` всё, что было бы «спросить», — «нельзя», кроме одной простой команды запуска внутри копии; `review.json`: `was`, `landing`, `kept`; `/api/state` `landed` = `{result, report, caveats}`.
