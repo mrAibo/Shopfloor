@@ -154,7 +154,7 @@ def session_files(task, folder):
     """Обстановка для хука и настройки сессии — вне проекта, на время запуска."""
     root = os.path.realpath(task.root)
     scene = rights.Scene(root, root, task.role, tuple(task.checks), tuple(task.words), task.opus, tuple(task.answers),
-                         (*task.readable, *([task.add_dir] if task.add_dir else [])), task.scratch)
+                         (*task.readable, *([task.add_dir] if task.add_dir else [])), task.scratch, task.round)
     _write_scene(scene, folder)
     settings = rights.session_settings(task.role, sys.executable)
     settings["hooks"]["PreToolUse"][0]["hooks"][0].update(       # без оболочки: пробелы в путях и Windows

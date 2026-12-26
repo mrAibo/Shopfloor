@@ -97,8 +97,20 @@ SESSION = "fake-session-1"
 
 
 def log(**row):
-    with open(HERE / "calls.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(row) + "\n")
+    for _ in range(400):                                  # две подделки сразу затирали строки друг друга: Windows дописывает не атомарно
+        try:
+            os.mkdir(HERE / "calls.lock")
+            break
+        except OSError:
+            time.sleep(0.005)
+    try:
+        with open(HERE / "calls.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    finally:
+        try:
+            os.rmdir(HERE / "calls.lock")                 # осталась от убитой подделки — уберёт следующая
+        except OSError:
+            pass
 
 
 def option(flag):

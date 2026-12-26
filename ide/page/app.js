@@ -371,7 +371,10 @@
     // перерисовка закрывала бы раскрытый отчёт
     if (!landed || key === shownLanded) return;
     shownLanded = key;
-    box.replaceChildren(el("h2", "", T.landed), el("p", "", landed.result), el("p", "same-model", T.sameModel));
+    const caveats = el("ul", "bad");
+    caveats.append(...landed.caveats.map(text => el("li", "", text)));
+    box.replaceChildren(el("h2", "", landed.caveats.length ? T.landedWith : T.landed), el("p", "", landed.result),
+      ...(landed.caveats.length ? [caveats] : []), el("p", "same-model", T.sameModel));
     if (!landed.report) return;
     const doc = el("details", "doc");
     doc.append(el("summary", "", T.report), el("pre", "", landed.report));

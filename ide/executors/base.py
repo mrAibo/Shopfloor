@@ -32,6 +32,7 @@ class Task(NamedTuple):
     add_dir: str = None        # папка с навыком для сессии (`--add-dir`); читать её можно
     readable: tuple = ()       # ещё папки вне проекта, которые можно читать
     scratch: str = ""          # временная папка роли: писать можно; не внутри `~/.shopfloor` — там всё закрыто
+    round: int = 0             # ревью: сколько кругов приёмки ему отдано (`rights.Scene.round`)
 
 
 class Reply(NamedTuple):

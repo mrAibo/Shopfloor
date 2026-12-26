@@ -35,14 +35,23 @@ import web  # noqa: E402
 BRIEF = "# Бриф\n\nСделай пять файлов ЖЕЛАНИЕ-ЗАКАЗЧИКА.\n\n## Дополнения\n\nИ чтобы проверка была зелёной.\n"
 REPORT = "# Пять файлов готовы\n\n## Что не вошло\n\nВошло всё.\n"
 NOTE = "пустой адрес даёт ошибку 400 с текстом"
+# `past` — та же команда мимо хука: человек сказал «да» на обходную форму
 FAKE = planning.FAKE.replace('''    elif kind == "ap":
-''', '''    elif kind == "ap":
+''', '''    elif kind == "past":
+        import shlex
+        real = subprocess.run([sys.executable, "-B", ".shopfloor/ap.py", *shlex.split(value)], capture_output=True)
+        log(past=value, code=real.returncode, out=(real.stdout + real.stderr).decode("utf-8", "replace"))
+    elif kind == "ap":
         value = value.replace("@HEAD", subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip())
 ''')
 
 
 def ap(command):
     return {"ap": command + " --no-serve"}
+
+
+def past(command):
+    return {"past": command + " --no-serve"}
 
 
 def said(text="", status="DONE"):
@@ -70,6 +79,13 @@ LAND = [ap("blind checked=5 matched=5"), {"write": ["RUN/report.md", REPORT]}, {
 ASKED = [*LAND[:-1], ap('ask accept --note "принять сдачу"'), said()]
 
 
+def setUpModule():
+    """Проект с планом и с посаженными тасками строится один раз на процесс, тесты берут копии: посадка идёт секунды."""
+    global KEPT
+    KEPT = Path(tempfile.mkdtemp(prefix="ide review "))
+    unittest.addModuleCleanup(shutil.rmtree, KEPT, onerror=lab._writable)
+
+
 class Case(lab.Case):
     """Прогон из пяти тасков с утверждённым планом и окно. Точечное ревью — только у первого."""
 
@@ -82,15 +98,34 @@ class Case(lab.Case):
     def setUp(self):
         with mock.patch.object(ide_fakes, "FAKE_CLAUDE", FAKE):
             super().setUp()
+        plan.approve(self.project)
+        self.rules = dict(lab.Human.DEFAULT, **{"Продолжить ": "продолжить"})
+        self.open_window()
+
+    def once(self, stage, build):
+        """Папка проекта после `build` — из копии, если этот процесс её уже строил."""
+        kept = KEPT / ("%s %s" % (stage, self.MODE))
+        if kept.exists():
+            shutil.rmtree(self.project, onerror=lab._writable) if self.project.exists() else None
+            shutil.copytree(kept, self.project)
+        else:
+            build()
+            shutil.copytree(self.project, kept)
+
+    def make(self, name="проект один"):
+        self.project = self.top / name
+        self.base = self.project / ".shopfloor"
+        self.once("план", lambda: self.planned(name))
+        return self.project
+
+    def planned(self, name):
+        super().make(name)
         (self.run_folder() / "2026-01-01-brief.md").write_text(BRIEF, encoding="utf-8")
         self.ap("coverage", "found=0", "fixed=0", "deferred=0")
         with run_core.change(str(self.base)) as state:
             state["mode"], state["baseCommit"] = self.MODE, lab.git(self.project, "rev-parse", "HEAD")
         lab.git(self.project, "add", "-A")
         lab.git(self.project, "commit", "-qm", "бриф")
-        plan.approve(self.project)
-        self.rules = dict(lab.Human.DEFAULT, **{"Продолжить ": "продолжить"})
-        self.open_window()
 
     def ap(self, *args):
         r = subprocess.run([sys.executable, "-B", ".shopfloor/ap.py", *args], cwd=self.project, capture_output=True,
@@ -99,8 +134,15 @@ class Case(lab.Case):
         self.assertEqual(r.returncode, 0, text)
         return text
 
-    def built(self):
-        """Все таски посажены чатом раньше, точечное ревью было: дальше — сразу ветка."""
+    def built(self, point=False):
+        """Все таски посажены чатом раньше: дальше — сразу ветка, а с `point` — сначала точечное ревью первого."""
+        self.once("посажено", self.landed_by_chat)
+        plan.approve(self.project)
+        if not point:
+            engine.journal.Journal(home.folder(str(self.project))).add(
+                "reviewed", run=run_moves.run_id(self.state()), ticket="01")
+
+    def landed_by_chat(self):
         for n in range(1, self.COUNT + 1):
             ident = "%02d" % n
             run_moves.move_ticket(str(self.base), [ident], "start")
@@ -109,8 +151,6 @@ class Case(lab.Case):
             path.write_text("ok\n", encoding="utf-8")
             engine.run_land.land_ticket(str(self.base), ident, "T%s: таск" % ident)
         run_moves.move_stage(str(self.base), "build", "done")
-        engine.journal.Journal(home.folder(str(self.project))).add(
-            "reviewed", run=run_moves.run_id(self.state()), ticket="01")
 
     def turns(self, *turns, **tickets):
         self.claude.scenario(turns=list(turns), tickets={**{"%02d" % n: [lab.work(n)] for n in range(1, 6)}, **tickets})
@@ -164,7 +204,7 @@ class Way(Case):
         self.ap("doctor")
         self.assertEqual([w for w in state.get("waits") or [] if w["kind"] == "accept"], [])
         shown = self.app.state()
-        self.assertEqual(shown["landed"], {"result": "Пять файлов готовы", "report": REPORT.strip()})
+        self.assertEqual(shown["landed"], {"result": "Пять файлов готовы", "report": REPORT.strip(), "caveats": []})
         self.assertIn("той же моделью", self.output())
         self.assertIn("проверено той же моделью", (lab.ROOT / "ide/page/strings.ru.js").read_text(encoding="utf-8").lower())
         self.open_window()
@@ -224,6 +264,23 @@ class Fixes(Case):
         self.assertEqual([(b["id"], b["status"]) for b in self.state()["blockingFindings"]], [("B01", "resolved")])
         self.assertEqual((self.cards("План готов"), len(self.cards("Согласен"))), ([], 1))
         self.assertTrue(self.state()["finishedAt"])
+
+    def test_a_ticket_cut_short_leaves_nothing_in_the_records_of_the_review(self):
+        """Правки F-таска в docs/ не уходят коммитом «записи ревью», а записи самого ревью — уходят."""
+        notes = {"write": ["docs/review.md", "записи\n"]}
+        cut = [{"write": ["docs/left.md", "начато\n"]}, {"append": ["AGENTS.md", "начато\n"]},
+               {"result": {"result": "STATUS: BLOCKED\nBLOCKERS: нет доступа"}}]
+        self.turns([notes, *fix()], CLOSED, CLEAN, SEEN, LAND, F1=[cut])
+        self.rules["Агент не может продолжать"] = ""
+        for _ in range(2):
+            self.work("build")
+            self.app.shutdown(20)
+            self.open_window()
+        subjects = lambda path: lab.git(self.project, "log", "--format=%s", "--", path)
+        self.assertEqual(subjects("docs/review.md"), "Shopfloor: записи ревью")
+        self.assertEqual(subjects("docs/left.md"), "")
+        self.assertNotIn("записи ревью", subjects("AGENTS.md"))
+        self.assertIn("начато", (self.project / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_the_branch_and_the_acceptance_send_their_own(self):
         """F1 — от ревью ветки, F2 — от приёмки; второй круг спрашивает только о расхождении."""
@@ -323,6 +380,8 @@ class Broken(Case):
 
     def test_a_fresh_write_of_a_chat_only_shows_the_run(self):
         self.app.clock = time.time
+        with run_core.change(str(self.base)):
+            """Чат пишет прямо сейчас."""
         self.stopped(self.work("build"), "только что менял кто-то другой")
         self.assertEqual(self.claude.sessions(), [])
 
@@ -377,6 +436,108 @@ class Broken(Case):
         self.assertIsNone(self.state().get("finishedAt"))
 
 
+class Rounds(Case):
+    """Засчитывается только приёмка, вердикт которой ревью отдала IDE."""
+
+    def accepted_once(self):
+        """Приёмка настоящая, одна, и прогон сдан."""
+        self.done(self.work("build"))
+        self.assertEqual(len(self.said_to("Приёмка.")), 1)
+        state = self.state()
+        self.assertEqual((state["blindRounds"], state["gates"]["G4"]["ok"], bool(state["finishedAt"])), (1, True, True))
+
+    def test_a_round_written_by_the_review_itself_is_refused(self):
+        self.built()
+        blind = ap("blind checked=5 matched=5")
+        self.turns([blind, blind, *CLEAN], SEEN, [LAND[0], blind, *LAND[1:]])
+        self.accepted_once()
+        self.assertEqual([v for _, v, _ in self.refused()], ["deny"] * 3)
+
+    def test_a_round_written_past_the_rights_is_thrown_away(self):
+        self.built()
+        blind = past("blind checked=5 matched=5")
+        for turn in ([blind, *CLEAN], [blind, blind, *CLEAN]):
+            with self.subTest(len(turn)):
+                self.turns(turn, SEEN, LAND)
+                self.stopped(self.work("build"), "не засчитана")
+                state = self.state()
+                self.assertEqual((state["blindRounds"], state["blind"], "G4" in state["gates"]), (0, None, False))
+                self.assertEqual((self.said_to("Приёмка."), state.get("finishedAt")), ([], None))
+                if len(turn) == 2:
+                    self.app.shutdown(20)
+                    (home.side(str(self.project)) / "review.json").unlink()
+                    self.open_window()
+        self.accepted_once()
+
+    def test_a_second_round_past_the_rights_brings_the_first_back(self):
+        self.built()
+        red = 'blind checked=5 matched=4 --mismatch "проверка была зелёной"'
+        self.turns(CLEAN, SEEN, [ap(red), past("blind checked=1 matched=1"), *LAND[1:]], CLEAN, SEEN,
+                   [ap(red), *LAND[1:]], SEEN, [ap("blind checked=1 matched=1"), *LAND[1:]])
+        self.stopped(self.work("build"), "не засчитана")
+        self.assertEqual((self.state()["blindRounds"], self.state().get("finishedAt")), (0, None))
+        self.rules["не записало итог"] = "запиши"
+        self.claude.scenario(turns=[[ap(red), *LAND[1:]], SEEN, [ap("blind checked=1 matched=1"), *LAND[1:]]])
+        self.done(self.work("build"))
+        self.assertEqual((self.state()["blindRounds"], len(self.said_to("повторная проверка"))), (2, 1))
+
+    def test_a_point_review_does_not_accept_the_run(self):
+        self.built(point=True)
+        self.turns([past("blind checked=5 matched=5"), *CLEAN], CLEAN, SEEN, LAND)
+        self.stopped(self.work("build"), "не засчитана")
+        self.accepted_once()
+
+    def test_an_acceptance_of_the_chat_is_not_counted_either(self):
+        self.built()
+        self.ap("blind", "checked=5", "matched=5")
+        self.turns(CLEAN, SEEN, LAND)
+        self.accepted_once()
+        self.assertIn("прежняя приёмка", self.output())
+
+    def test_the_run_finished_by_the_session_is_not_a_landing(self):
+        self.built()
+        self.turns(CLEAN, SEEN, [*LAND[:-1], past("finish --result готово"), said()])
+        self.stopped(self.work("build"), "мимо окна")
+        self.not_landed()
+
+    def not_landed(self):
+        self.assertTrue(self.state()["finishedAt"])            # сдача правда прошла — но не этим окном
+        self.open_window()
+        self.app.wake()
+        self.assertFalse(self.app.running)
+        self.assertNotIn(review.LANDED, lab.git(self.project, "log", "--format=%s"))
+        self.assertIsNone(self.app.state()["landed"])
+        self.assertEqual((self.record(), self.record("acceptance")), (None, None))
+        self.assertNotIn("Прогон сдан.", self.output())
+
+    def test_caveats_are_shown_with_the_result(self):
+        self.built()
+        red = '--mismatch "проверка была зелёной"'
+        self.turns(CLEAN, SEEN, [ap("blind checked=5 matched=4 " + red), *LAND[1:]], SEEN,
+                   [ap("blind checked=1 matched=0 " + red), *LAND[1:]])
+        self.done(self.work("build"))
+        text = "\n".join(self.app.state()["landed"]["caveats"])
+        self.assertIn("расхождения остались после 2 кругов", text)
+        self.assertIn("проверка была зелёной", text)
+
+    def test_the_second_round_gets_no_words_of_the_plan(self):
+        self.built()
+        secret = "ghp_" + "Zz9Yy8Xx7W" * 4
+        for words, whole in (("T02.1 не сделан", True), ("в таске 03 нет файла", True), ("текст части 2 и ещё типовая задача критерии приёмки", True),
+                             ("проверка с ключом %s красная" % secret, False)):
+            with self.subTest(words):
+                state = {"dir": self.state()["dir"], "blind": {"mismatches": ["проверка была зелёной", words]}}
+                (self.run_folder() / "spec.md").write_text("текст части 2 и ещё типовая задача критерии приёмки", encoding="utf-8")
+                asked = review._second(self.engine_like(), state)
+                self.assertNotIn(secret, asked)
+                self.assertEqual(asked == review.WHOLE, whole, asked)
+                if not whole:
+                    self.assertIn("- проверка была зелёной\n- проверка с ключом", asked)
+
+    def engine_like(self):
+        return mock.Mock(base=str(self.base), project=str(self.project))
+
+
 class Killed(Case):
     MODE = "manual"
 
@@ -411,6 +572,34 @@ class Killed(Case):
         self.assertEqual((bool(state["finishedAt"]), state["waiting"], state["waits"][-1]["kind"]), (True, None, "accept"))
         self.ap("status")
         self.ap("doctor")
+
+    def test_a_run_finished_past_the_card_is_not_a_landing(self):
+        """`finish` дошёл до ap.py обходной формой: из самой сессии или пока карточка ждёт."""
+        self.turns(CLEAN, SEEN, [*LAND[:-1], past("finish --result готово"), said()])
+        self.stopped(self.work("build"), "мимо окна")
+        self.assertEqual(self.cards("Принять сдачу"), [])
+        Rounds.not_landed(self)
+
+    def test_a_run_finished_while_the_card_waits_is_not_a_landing(self):
+        self.turns(CLEAN, SEEN, ASKED)
+        self.assertIn("Принять сдачу?", self.work("build"))
+        self.killed()
+        self.ap("finish", "--result", "готово")
+        self.app.wake()
+        self.stopped(self.go(), "мимо окна")
+        Rounds.not_landed(self)
+
+    def test_a_landing_that_failed_is_accepted_again(self):
+        self.turns(CLEAN, SEEN, ASKED, ASKED[1:])
+        self.rules.update({"Принять сдачу?": review.ACCEPT, "Сдача не прошла": "исправь"})
+        with mock.patch.object(run_life, "finish_run", side_effect=[run_core.RunError("отказ"), run_life.finish_run]) as finish:
+            finish.side_effect = lambda *a, real=run_life.finish_run, **k: (_ for _ in ()).throw(run_core.RunError("отказ")) \
+                if finish.call_count == 1 else self.landing(*a, **k)
+            self.done(self.work("build"))
+        self.assertEqual(len(self.cards("Принять сдачу")), 2)
+        self.assertTrue(self.app.state()["landed"])
+
+    landing = staticmethod(run_life.finish_run)
 
     def test_the_accepted_landing_is_not_asked_twice(self):
         """IDE сняли между кнопкой и сдачей, потом между сдачей и коммитом."""
@@ -476,9 +665,11 @@ class Killed(Case):
 
 
 PAGE = window.DOM.replace("""  console.log(JSON.stringify(out));""", """
-  const landed = {result: "<b>готово</b>", report: "отчёт"};
+  const landed = {result: "<b>готово</b>", report: "отчёт", caveats: []};
   tab = await open([], {phase: "task", running: false, checks: [], landed});
   out.landed = {off: tab.get("landed").hidden, text: tab.get("landed").textContent};
+  tab = await open([], {phase: "task", running: false, checks: [], landed: {...landed, caveats: ["осталось <i>одно</i>"]}});
+  out.caveats = tab.get("landed").textContent;
   tab = await open([], {running: false, landed: null, tickets: [{...row, status: "done"}], limits: {runs: 9, minutes: 60, tokens: 100, usd: 5, hours: 24},
                         waiting: {kind: "accept", note: "принять", since: "t", here: true}});
   out.done = {launch: tab.get("launch").hidden, go: tab.get("go").textContent, landed: tab.get("landed").hidden, waiting: tab.get("waiting").textContent};
@@ -503,6 +694,9 @@ class Page(unittest.TestCase):
         self.assertFalse(seen["landed"]["off"])
         for part in ("Сборка сдана", "<b>готово</b>", "Проверено той же моделью", "отчёт"):
             self.assertIn(part, seen["landed"]["text"])
+        self.assertNotIn("оговорк", seen["landed"]["text"])
+        for part in ("Сборка сдана с оговорками", "осталось <i>одно</i>"):
+            self.assertIn(part, seen["caveats"])
         done = seen["done"]
         self.assertEqual((done["launch"], done["go"], done["landed"], done["card"]), (False, "Продолжить", True, True))
         self.assertIn("откроется здесь карточкой", done["waiting"])

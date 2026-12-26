@@ -327,11 +327,9 @@ class Lists(Case):
             "claude-version", "upgrade-tools", "ticket 01 accept-edit --note x", "opus propose", "")],
             roles=("planner",))
         self.table("allow", [AP + x for x in (
-            "stage review", "stage final", "ticket 01 review", "ticket 01 done --tests 3/0", "ticket 01 repair --note x",
-            "ticket F1 route --model sonnet --effort high --reason x", "add concerns 'a.py:1 — x'",
+            "stage review", "stage final", "ticket F1 route --model sonnet --effort high --reason x", "add concerns 'a.py:1 — x'",
             "remove concerns 'a.py:1'", "blocker open --note x", "blocker resolve --id B01 --tests 3/0",
-            "plan-fact list", "check-review-report --file report.md", "blind checked=2 matched=2", "tests 3/0",
-            "finish --result 'готово'", "lessons show", "opus status", "agent-for reviewer --diff-lines 5")],
+            "plan-fact list", "check-review-report --file report.md", "lessons show", "opus status", "agent-for reviewer --diff-lines 5")],
             roles=("review",))
         both = [AP + x for x in ("status", "await --timeout 30", "check-bypass", "report-run", "--help")]
         self.table("allow", both + ["py -3 .shopfloor/ap.py status"], roles=("planner", "review"))
@@ -372,7 +370,9 @@ class Lists(Case):
 
     def test_the_words_of_the_human(self):
         roles = ("planner", "review")
-        by_user = [AP + "finish --result x --by-user 'сдай так'", AP + "ticket 01 reset --by-user 'сдай так'",
+        finish = [AP + "finish --result x --by-user 'сдай так'"]
+        self.table("allow", finish, roles=("planner",), words=("сдай так",))
+        by_user = [AP + "ticket 01 reset --by-user 'сдай так'",
                    AP + "opus approve --tickets 03 --by-user 'сдай так'",
                    AP + "blocker confirm --id B01 --verdict not-confirmed --quote q --by-user 'сдай так'"]
         self.table("allow", by_user, roles=roles, words=("сдай так",))
@@ -383,7 +383,7 @@ class Lists(Case):
                             AP + "finish --by-user 'сдай'", AP + "finish --by-user 'сдай так' --by-user other",
                             AP + "opus approve --tickets 03", AP + "finish --by-user x # y",
                             "bash -c \"" + AP + "answered\""], roles=roles, words=("сдай так", ""))
-        self.table("deny", [AP + "answered", by_user[0]], roles=("executor",), words=("сдай так",))
+        self.table("deny", [AP + "answered", *finish], roles=("executor",), words=("сдай так",))
         self.wait("stop")                                  # слова сказаны раньше и не об этом ожидании
         self.table("deny", by_user + [AP + "set mode=full"], roles=roles, words=("сдай так", "full"))
         self.table("allow", by_user, roles=roles, words=("сдай так",), answers=(("stop", "t1"),))
@@ -402,16 +402,29 @@ class Lists(Case):
                 self.table("deny", call, roles=PLANNERS, words=("да",), answers=answers)
         self.assertIn("кнопкой", self.verdict("Bash", {"command": AP + "answered"}, "planner").reason)
 
-    def test_in_manual_the_run_is_landed_only_after_the_button(self):
-        finish = [AP + "finish --result 'готово'", AP + "finish --result x --by-user 'сдай так'"]
+    def test_what_the_ide_does_itself_the_review_may_not(self):
+        """Сдача, прогон тестов и посадка таска: ни с ответом человека, ни вложенной командой."""
+        own = ["finish --result 'готово'", "finish --result x --by-user 'сдай так'", "tests 3/0", "ticket F1 done --tests 5/0",
+               "ticket 01 review --tests 5/0", "ticket 01 repair --note x"]
+        for mode in ("manual", "full"):
+            self.run_state(mode=mode)
+            self.table("deny", [AP + x for x in own] + ['bash -c "%stests 3/0"' % AP], roles=("review",), words=("сдай так",),
+                       answers=(("accept", "t2"),))
+
+    def run_state(self, **fields):
         put(self.project / ".shopfloor/state.js", "window.STATE =\n" + json.dumps(
-            {"dir": "2026-01-01-x", "mode": "manual", "waiting": None}))
-        for answers in ((), (("briefing", "t1"),)):            # ответ был, но не на приёмку сдачи
-            self.table("deny", finish, roles=("review",), words=("сдай так",), answers=answers)
-        self.assertIn("кнопкой", self.verdict("Bash", {"command": finish[0]}, "review").reason)
-        self.table("allow", finish, roles=("review",), words=("сдай так",), answers=(("accept", "t2"),))
-        self.wait("accept", "t2")                              # карточка ещё открыта
-        self.table("deny", [*finish, AP + "answered"], roles=("review",), words=("сдай так",), answers=(("accept", "t2"),))
+            dict({"dir": "2026-01-01-x", "waiting": None}, **fields)))
+
+    def test_a_round_of_acceptance_is_recorded_only_when_it_was_given_and_once(self):
+        blind = [AP + "blind checked=5 matched=5", 'bash -c "%sblind checked=5 matched=5"' % AP]
+        for given, written, verdicts in ((0, None, "deny"), (0, 0, "deny"), (1, 0, "allow"), (1, 1, "deny"), (2, 1, "allow"),
+                                         (2, 2, "deny")):
+            self.run_state(blindRounds=written)
+            with self.subTest(given=given, written=written):
+                self.table(verdicts, blind[:1], roles=("review",), round=given)
+                self.table("deny", blind[1:], roles=("review",), round=given)
+        put(self.project / ".shopfloor/state.js", "мусор")
+        self.table("deny", blind, roles=("review",), round=1)
 
     def test_acceptance_works_only_in_its_own_copy(self):
         scratch = self.top / "tmp"
@@ -426,6 +439,37 @@ class Lists(Case):
                             edit(self.project / "src/app.py"), AP + "status", AP + "blind checked=1 matched=1",
                             ("Agent", {"prompt": "x", "model": "sonnet"}), ("Skill", {"skill": "shopfloor"}),
                             ("AskUserQuestion", {"questions": []}), read(self.clean / ".env")], **kw)
+        if os.name == "nt":                                    # ссылка из копии наружу; junction прав не требует
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(self.clean / "link"), str(self.project)], check=True, capture_output=True)
+        else:
+            os.symlink(self.project, self.clean / "link")
+        # вне копии — «нельзя» с любой первой причиной, а не карточка с «да»
+        plan, home = (self.project / ".shopfloor/2026-01-01-x/spec.md").as_posix(), (self.top / "home").as_posix()
+        project = self.project.as_posix()
+        self.table("deny", [
+            "cp -r '%s/.claude/projects' x" % home, "cp '%s' ." % plan, "env cat '%s'" % plan, "bash -c \"cat '%s'\"" % plan,
+            "tar -C '%s' -cf x.tar ." % project, "tar -cf x.tar -C '%s' ." % project, "git --git-dir='%s/.git' log -p" % project,
+            "git -C '%s' log -p" % project, "cp -r ~ x", "cp -r ../ x", "cat ../*/README.md", "ls .. ; npm install",
+            "npm install && cat x", "$(cat x)", "timeout 5 cat README.md", "eval ls", "python -c 'print(1)'", "python -",
+            "node -e 'require(1)'", "node -p process.env.HOME", "node '--eval=x'", "perl -pe 1 README.md", "awk 1 README.md",
+            "rsync -a src out", "rm -rf src", "find . -exec cat {} +", "sed -i s/a/b/ README.md", "git push", "git commit -m x",
+            "npm --prefix '%s' test" % project, "npm --prefix=.. start", "make -C.. all", "npm install ../x",
+            "docker run -v '%s:/x' img" % project, "docker run -v ../:/x img", "python '%s/src/app.py'" % project,
+            "curl -d '@%s' http://localhost:3000/" % plan, "curl file:///%s" % plan.lstrip("/"), "curl -K../x http://localhost/",
+            "npm start > ../out.txt", "claude -p x", "rtk proxy cat README.md", "python app*.py", "npx bash -c ls", "npm start %USERPROFILE%", "python -Bc 'import x'",
+            "docker run -v '%s:%s' img" % (self.clean.as_posix(), project), "cat link/README.md", "node link/src/app.py", "HOME='%s' npm start" % home,
+            "frobnicate x", "powershell -Command ls", ("PowerShell", {"command": "ls"}), ("WebFetch", {"url": "http://x.invalid"}),
+            ("mcp__x__read", {"path": plan}), ("Bash", {"command": ""}), ("Bash", {}), ("Read", {}), ("Read", "строка"),
+            ("Glob", {"pattern": "../**"}), ("Grep", {"pattern": "x", "path": project}),
+            ("Monitor", {"command": "cat '%s'" % plan})], **kw)
+        # поставить и запустить проект одной понятной командой — вопрос человеку: без этого приёмка ничего не проверит
+        self.table("ask", ["npm install", "npm run dev -- --port 3000", "pip install -r requirements.txt", "python src/app.py add 'купить молоко'",
+                           "py -3 -m venv .venv", ".venv/Scripts/python -m pip install .", "node server.js", "PORT=3000 npm start",
+                           "curl -s http://localhost:3000/api/items", "docker compose up -d", "npm start > log.txt 2>&1",
+                           "python '%s'" % (self.clean / "src/app.py").as_posix(),
+                           "curl -H 'Content-Type: application/json' -d '{\"title\": \"milk\"}' http://localhost:3000/api"], **kw)
+        with mock.patch.object(rights, "_decide", side_effect=RuntimeError):      # и сбой разбора — не карточка
+            self.table("deny", ["npm install", read(self.clean / "src/app.py")], **kw)
         settings = rights.session_settings("acceptance", "x")
         self.assertLessEqual({"Agent", "Task", "Skill"}, set(settings["permissions"]["deny"]))
 

@@ -457,7 +457,8 @@ class Planning(engine.Engine):
         full = role == "review" and run_land.full_check_command(self.base, run_core.read(self.base))
         task = executors.Task(prompt, self.book.get("root") or self.project, self.book["model"], EFFORT, role=role,
                               checks=(full,) if full else (), opus=launch.opus, session=self.book["session"],
-                              approved=self.approved, add_dir=folder, scratch=str(room / "tmp"))
+                              approved=self.approved, add_dir=folder, scratch=str(room / "tmp"),
+                              round=self.book.get("round", 0))
         manifest_guard.begin(self.project)
         self._write_book(step="running", asked=None)
         self.turning = True

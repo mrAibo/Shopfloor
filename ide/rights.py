@@ -40,6 +40,7 @@ class Scene(NamedTuple):
     answers: tuple = ()         # на какие ожидания он ответил: пары (вид, since)
     readable: tuple = ()        # папки вне проекта, которые можно читать (копия навыка)
     scratch: str = ""           # своя временная папка сессии вне проекта: читать и писать
+    round: int = 0              # сколько кругов приёмки IDE уже отдала этому ревью
 
 
 class Decision(NamedTuple):
@@ -149,12 +150,13 @@ _AP_BOTH = AP_READ + ("", "sync", "commits", "stage", "ticket", "add", "tickets"
 AP_LISTS = {
     "planner": frozenset(_AP_BOTH + ("git-check", "claude-version", "handoff", "budget", "set", "plan-models",
                                      "coverage", "reopen", "upgrade-tools")),
-    "review": frozenset(_AP_BOTH + ("remove", "blocker", "plan-fact", "check-review-report", "blind", "tests",
-                                    "finish", "lessons")),
+    "review": frozenset(_AP_BOTH + ("remove", "blocker", "plan-fact", "check-review-report", "blind", "lessons")),
 }
 STAGES = {"planner": ("manifest", "briefing", "spec", "plan", "build"), "review": ("review", "final")}
 TICKET_VERBS = {"planner": ("accept-edit", "route", "bundle"),
-                "review": ("review", "done", "repair", "route", "bundle")}
+                "review": ("route", "bundle")}
+REVIEW_NEVER = ("finish", "tests")                       # сдачу и прогон тестов делает IDE; таск закрывает тоже она:
+REVIEW_VERBS = ("review", "done", "repair")
 IDE_WAITS = ("spec", "plan", "accept")                   # эти ожидания закрывает только IDE по кнопке пользователя
 # куда пишут планировщик и ревью; остальное в проекте для них — чужой код
 ROLE_PATHS = (brand.FOLDER, "docs", "AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".gitignore", ".env.example")
@@ -233,12 +235,13 @@ def waiting(root):
     return (str(wait.get("kind")), str(wait.get("since"))) if isinstance(wait, dict) else ("?", "")
 
 
-def _manual(root):
-    """Прогон в режиме manual; state.js не читается — считаем, что да: сдачу лишний раз спросим."""
+def _round_open(ctx):
+    """Вердикт приёмки, который IDE отдала ревью, ещё не записан."""
     try:
-        return (run_core.read(os.path.join(root, brand.FOLDER)) or {}).get("mode") == "manual"
+        written = (run_core.read(os.path.join(ctx.root, brand.FOLDER)) or {}).get("blindRounds") or 0
     except run_core.RunError:
-        return True
+        return False
+    return written < ctx.scene.round
 
 
 # ── пути ────────────────────────────────────────────────────────────────────
@@ -1250,8 +1253,11 @@ def _ap(ctx, script, args, depth):
     if cmd == "ask" and ctx.wait and not ctx.waiting and ctx.wait[0] in pos[1:]:      # иначе since и ответ остались бы прежними
         return _deny("на прошлый такой вопрос уже ответили: сначала закрой его отдельной командой `ap.py answered`, "
                      "потом спрашивай заново")
-    if cmd == "finish" and _manual(ctx.root) and "accept" not in [a[0] for a in scene.answers]:
-        return _deny("в режиме manual сдачу принимает только пользователь кнопкой в окне: покажи отчёт и `ap.py ask accept`")
+    if scene.role == "review":
+        if cmd in REVIEW_NEVER or cmd == "ticket" and set(REVIEW_VERBS) & set(pos[1:]):
+            return _deny("сдачу, прогон тестов и состояние тасков записывает IDE: просто кончи ход")
+        if cmd == "blind" and not _round_open(ctx):
+            return _deny("итог приёмки записывается один раз и только после вердикта, который передала IDE")
     approve = cmd == "opus" and pos[1:2] == ["approve"]
     if approve and "by-user" not in opt:
         return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")
@@ -1433,27 +1439,87 @@ def _read_tool(ctx, tool, data):
     return _search(ctx, [path], _Filter(globs=tuple(globs), types=types))
 
 
+# чем приёмка ставит и запускает проект: только это она может спросить у человека
+STARTERS = frozenset("npm npx pnpm yarn bun node deno pip pip3 uv poetry pipenv pytest make go cargo dotnet mvn gradle docker "
+                     "docker-compose bundle ruby php java flask uvicorn curl".split())
+INTERPRETERS = ("node", "bun", "ruby", "php")               # и python: сразу за ними бывает код строкой
+CODE_FLAG = re.compile(r"-\w*[cepr]\w*|--(eval|print)(=.*)?")
+CODE = re.compile(r"[()$`;|&<>{}]|%\w+%")
+
+
+def _at_home(ctx, word):
+    """Слово — путь внутри копии или временной папки."""
+    real = _full(word, ctx.cwd)[1]
+    return _inside(ctx, real) or bool(ctx.scene.scratch) and not _network(real) and _under(real, ctx.scene.scratch)
+
+
+def _leads_out(ctx, word):
+    """Есть ли где-то в слове путь за пределы копии: и после `=`, `:`, `@`, и слитно с ключом. Лишнее «да» безопасно."""
+    text = re.sub(r"https?://[^\s'\"]*", "", word).replace("\\", "/")
+    for folder in filter(None, (ctx.root, ctx.scene.scratch)):      # своя папка полным путём: в нём бывают пробелы
+        drive, rest = os.path.splitdrive(folder.replace("\\", "/"))
+        start = "(?:%s|/%s)" % (drive, drive[0]) if re.fullmatch("[A-Za-z]:", drive) else re.escape(drive)
+        text = re.sub(start + re.escape(rest) + r"(?=[/:,;'\"]|$)", ".", text, flags=re.I if os.name == "nt" else 0)
+    if re.search(r"\.\.(/|$)|~|(?<![A-Za-z])[A-Za-z]:(?!/)\w*[A-Za-z]", text):
+        return True
+    parts = [p for part in re.split(r"[\s'\"=,;:@<>(){}\[\]|&]+", text) for p in (part, re.sub(r"^-+[A-Za-z]?", "", part)) if p]
+    return any(not _at_home(ctx, p) for p in parts)
+
+
+def _starts(ctx, command):
+    """Одна понятная команда, которая ставит или запускает проект в своей копии."""
+    links, substitutions = shell.scan(command)
+    if len(links) != 1 or substitutions or not _at_home(ctx, ctx.cwd):
+        return False
+    words = list(links[0].words)
+    if any(_leads_out(ctx, w) for w in words[1:] + [w for w in words[:1] if ASSIGN.match(w)]) or any(
+            _write(ctx, t) != ALLOW for t in links[0].targets):
+        return False
+    while words and ASSIGN.match(words[0]):
+        del words[0]
+    if not words:
+        return False
+    name, args, base = words[0], words[1:], _base(words[0])
+    if "/" in name or "\\" in name:                        # у `.venv/bin/python` цель ссылки снаружи: важно, где она сама
+        known = _under(_full(name, ctx.cwd)[0], ctx.root) and base not in (
+            WRAPPERS | READERS | set(SHELLS + CHANGERS + SEARCHERS))
+    else:
+        known = base in STARTERS or PYTHON.fullmatch(base)
+    if not known or base == "curl":
+        return bool(known)
+    flags = args[:next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))]
+    return not (any(a == "-" or CODE.search(a) or _base(a) in SHELLS for a in args)
+                or (base in INTERPRETERS or PYTHON.fullmatch(base)) and any(CODE_FLAG.fullmatch(f) for f in flags))
+
+
 def _blind(scene, tool, data):
-    """Слепая приёмка: права исполнителя, но в своей копии проекта; за её пределы не выпускает и человек — там план."""
+    """Слепая приёмка: права исполнителя, но в своей копии проекта. За её пределы не выпускает и человек — там план,
+    поэтому всё непонятное — «нельзя»; вопрос остаётся только запуску проекта."""
     if tool == "Skill":
         return _deny("приёмка навыки не вызывает")
-    got = _decide(scene._replace(role="executor"), tool, data)
-    return _deny("приёмка работает только в своей копии проекта") if got == _ask(OUTSIDE) else got
+    scene = scene._replace(role="executor")
+    got = _decide(scene, tool, data)
+    if got.verdict != "ask" or tool == "Bash" and _starts(_context(scene), data["command"]):
+        return got
+    return _deny("приёмка работает только в своей копии проекта; команда — одна, простая, без кода в строке: установка или "
+                 "запуск проекта. Файлы читай инструментом Read, пиши — Write")
 
 
-def _decide(scene, tool, data):
-    if scene.role == "acceptance" and isinstance(data, dict):
-        return _blind(scene, tool, data)
-    if scene.role not in ROLES or not isinstance(data, dict):
-        return _ask("неизвестная роль или запрос")
+def _context(scene):
     root = os.path.realpath(scene.root)
     scene = scene._replace(scratch=scene.scratch and os.path.realpath(scene.scratch),
                            readable=tuple(os.path.realpath(p) for p in scene.readable if p))
-    executor = scene.role == "executor"
-    wait = None if executor else waiting(root)
+    return _Ctx(scene, root, os.path.realpath(os.path.join(root, shell.native(scene.cwd))))
+
+
+def _decide(scene, tool, data):
+    if scene.role not in ROLES or not isinstance(data, dict):
+        return _ask("неизвестная роль или запрос")
+    ctx = _context(scene)
+    scene, executor = ctx.scene, scene.role == "executor"
+    wait = None if executor else waiting(ctx.root)
     answered = wait and wait[0] not in IDE_WAITS and wait in [tuple(a) for a in scene.answers]
-    ctx = _Ctx(scene, root, os.path.realpath(os.path.join(root, shell.native(scene.cwd))), wait,
-               bool(wait and not answered))
+    ctx = ctx._replace(wait=wait, waiting=bool(wait and not answered))
     if tool in SHELL_TOOLS:
         command = data.get("command")
         if not isinstance(command, str) or not command.strip():
@@ -1495,10 +1561,11 @@ def _decide(scene, tool, data):
 
 def decide(scene, tool, data):
     """Одно решение на запрос агента: `Decision(allow|ask|deny, причина словами)`."""
+    blind = scene.role == "acceptance"
     try:
-        return _decide(scene, tool, data)
+        return (_blind if blind else _decide)(scene, tool, data)
     except Exception:                                      # сбой разбора не разрешение
-        return _ask("запрос не разобран")
+        return (_deny if blind else _ask)("запрос не разобран")
 
 
 # ── второй слой: настройки сессии и правила проекта ─────────────────────────

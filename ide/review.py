@@ -8,6 +8,9 @@
 Что сделано, решают `state.js` и запись сессии: `at` — чем занят её последний ход (`point`, `branch`, `recheck`,
 `verdict`, `remark`), `seen` — таски, посаженные до него, `round` — круг приёмки, чей вердикт ей передан. Поэтому
 прерванный прогон идёт с того же места и оплаченный ход не повторяет.
+
+Записанному в `state.js` мимо IDE не верим (`_after`): круг приёмки без переданного вердикта убирается (`was` — что было до
+него), а сдача считается сдачей, только если её начала сама IDE (`landing`).
 """
 import hashlib
 import os
@@ -40,6 +43,9 @@ EXTRA = 2                           # ревью ветки и приёмка в
 REPORT = "report.md"
 ACCEPT = "Принять сдачу"
 LANDED = "Shopfloor: сборка сдана"  # по этой теме коммита сдачу находят следующий прогон и обычная сессия
+NO_ROUND = {"blind": None, "rounds": 0, "gate": None}
+# слова сборки, а не заказчика: номера требований, тасков и блокеров, названия её файлов
+PLAN_WORDS = re.compile(r"(?<!\w)[RTFBGСТРФ]-?\d{1,3}(?:\.\d+)?(?!\w)|\b(?:таск|тикет|ticket)\w*|\b\w+\.md\b|§", re.I)
 
 RULES = """Тебя запустила IDE: ты ревью этого прогона, код писали другие сессии. Правила IDE главнее навыка.
 - Прогон — `%(run)s`. Файлы навыка — в `%(skill)s`; другие установки Shopfloor не используй. Работаешь один: субагентов и
@@ -53,7 +59,8 @@ RULES = """Тебя запустила IDE: ты ревью этого прог�
   последней, ревью, модель, критерии), потом `ap.py tickets`. Сажает его IDE и вернётся к тебе с этой же сессией. Строку
   «Целевая проверка» в нём не пиши.
 - Не блокирующее — `ap.py add concerns "файл:строка — что"`.
-- Полную проверку, этапы, слепую приёмку, сдачу и коммит делает IDE: `stage`, `finish`, `answered`, `await` не зови.
+- Полную проверку, этапы, слепую приёмку, сдачу и коммит делает IDE: `stage`, `tests`, `finish`, `answered`, `await` не
+  зови. `blind` — один раз и только в ходе, где IDE передала вердикт приёмки.
 - Команды — по одной простой за раз, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`.
 - Кончил — первой строкой последнего сообщения `STATUS: DONE`. Не смог — `STATUS: BLOCKED` и `BLOCKERS:` с причиной.
 
@@ -101,7 +108,8 @@ BLIND = """Приёмка. Ниже — задача заказчика цели
 
 Ты в чистой копии репозитория: она уже склонирована, служебных папок сборки в ней нет, и искать их не надо. Наружу ничего не
 отправляй — ни писем, ни оплат, ни публикаций: дойдёт до этого — остановись на шаге перед отправкой и запиши, что дальше не
-проверял. Работаешь один: ни навыков, ни субагентов. Команды — по одной простой за раз; временное — в `%(scratch)s`.
+проверял. Работаешь один: ни навыков, ни субагентов. Команды — установка и запуск проекта, по одной простой за раз: без `&&`,
+`;`, `|`, `bash -c` и кода строкой (`python -c`); файлы — инструментами Read и Write; временное — в `%(scratch)s`.
 
 %(what)s
 Не оценивай качество кода, не предлагай улучшений, не ищи оправданий — только факт.
@@ -146,13 +154,17 @@ def defaults(state):
 
 
 def landed(project, run):
-    """Прогон (`run_core.status()["run"]`) сдало это окно: {result, report} для экрана итога; иначе None."""
+    """Прогон (`run_core.status()["run"]`) сдало это окно: {result, report, caveats} для экрана итога; иначе None."""
     ident = run_moves.run_id(run)
     if not run.get("finishedAt") or not any(r["event"] == "landed" and r.get("run") == ident
                                             for r in journal.Journal(home.folder(project)).read()):
         return None
     base = os.path.join(os.path.realpath(project), brand.FOLDER)
-    return {"result": run.get("result") or "", "report": _report_text(run_core.run_dir(base, run["dir"]))}
+    state = run_core.read(base)
+    caveats = (state.get("landedWith") or {}).get("problems") or []
+    return {"result": run.get("result") or "", "report": _report_text(run_core.run_dir(base, run["dir"])),
+            "caveats": [run_core.redact_secrets(str(x))[0] for x in (
+                *caveats, *((state.get("blind") or {}).get("mismatches") or [] if caveats else []))]}
 
 
 # ── прогон ──────────────────────────────────────────────────────────────────
@@ -230,8 +242,9 @@ def _rules(e, state, room):
 
 
 def _send(e, at, prompt, **more):
-    """Задание следующего хода той же сессии — сразу на диск."""
-    e._write_book(step="ready", prompt=prompt, ended=None, asked=None, at=at, seen=_done(_read(e)), **more)
+    """Задание следующего хода той же сессии — сразу на диск. Прежнее «принять» к нему не относится."""
+    e._write_book(step="ready", prompt=prompt, ended=None, asked=None, at=at, seen=_done(_read(e)), landing=False,
+                  accepted=None, **more)
 
 
 def _handed(text):
@@ -279,6 +292,65 @@ def _open_blockers(state):
 def _keep(e):
     """До F-таска дерево должно быть чистым: записи ревью в docs/ и памятке — отдельным коммитом."""
     e._commit_own("Shopfloor: записи ревью")
+    e._write_book(kept=True)
+
+
+def _back(e):
+    """Снова очередь ревью: что изменилось после его коммита — правки F-таска или человека, коммитить их не ему."""
+    if e.book.get("kept"):
+        e._write_book(kept=False, dirty=[path for _, path in aside.changed(e.project)])
+
+
+# ── чего ревью не решает ────────────────────────────────────────────────────
+
+def _round(state):
+    return {"blind": state.get("blind"), "rounds": state.get("blindRounds") or 0, "gate": (state.get("gates") or {}).get("G4")}
+
+
+def _put_back(base, was):
+    """Итог приёмки — каким он был до записи, которой IDE не ждала."""
+    with run_core.change(base) as state:
+        state["blind"], state["blindRounds"] = was["blind"], was["rounds"]
+        state.setdefault("gates", {}).pop("G4", None)
+        if was["gate"]:
+            state["gates"]["G4"] = was["gate"]
+
+
+def _fresh(e):
+    """Перед новой сессией ревью: приёмку, которую вела не IDE, она не засчитывает."""
+    if _round(_read(e))["rounds"]:
+        e.say("В прогоне уже записана прежняя приёмка, вердикта которой IDE не видела: она не засчитана, будет новая.")
+        e._core(_put_back, NO_ROUND)
+
+
+def _after(e):
+    """→ состояние после хода ревью. Круг приёмки считается, только если его вердикт передала IDE."""
+    state = _read(e)
+    if state.get("finishedAt"):
+        _past(e)
+    now = _round(state)
+    if now["rounds"] > e.book.get("round", 0):
+        e._core(_put_back, e.book.get("was") or NO_ROUND)
+        raise engine.Stop("ревью записало итог приёмки, которого IDE ему не передавала: запись убрана, приёмка не засчитана. "
+                          "«Продолжить» пойдёт дальше обычным порядком.")
+    if now != e.book.get("was"):
+        e._write_book(was=now)
+    return state
+
+
+def _past(e):
+    """Прогон сдан не этим окном. Сессии закрываются: иначе та же остановка встречала бы и следующую задачу."""
+    _drop_books(e)
+    raise engine.Stop("прогон сдан командой `ap.py finish` мимо окна: IDE его не сдавала, и принять сдачу здесь никто не "
+                      "нажимал. Сдачей окно это не считает и последний коммит не делает. Реши в чате проекта: оставить как "
+                      "есть или открыть прогон снова (`ap.py reopen`).")
+
+
+def _drop_books(e):
+    for role in ("acceptance", "review"):
+        e.book = plan.record(e.project, role)
+        if e.book:
+            e._close_book()
 
 
 # ── точечное ревью ──────────────────────────────────────────────────────────
@@ -290,17 +362,20 @@ def point(e):
         e.book = plan.current(e.project, state, "review")
         if e.book and not e.book.get("ticket"):
             return                                            # ревью ветки — дело `land_run`
-        if not e.book:
+        if e.book:
+            _back(e)
+        else:
             ident = _waiting_point(e, state)
             if not ident:
                 return
             tk = engine._ticket(state, ident)
             path, why = _file(e, state, ident)
+            _fresh(e)
             _start(e, "review", lambda room: _rules(e, state, room) + POINT % {
                 "ticket": ident, "why": why, "file": path, "commit": tk.get("commit"), "tests": _tests(tk)},
                 ticket=ident, at="point")
         _dialog(e)
-        state = _read(e)
+        state = _after(e)
         fixed = _fixed(state, e.book)
         if any(engine.is_fix(i) for i in _left(state)):
             return _keep(e)
@@ -367,6 +442,25 @@ def _copy(e, target):
     git("-C", target, "commit", "-qm", "Проект", "--allow-empty")
 
 
+def _second(e, state):
+    """Что проверить второму кругу. Расхождения записало ревью, а оно знает план: проговорилось — проверяется всё заново."""
+    found = [run_core.redact_secrets(str(m))[0] for m in state["blind"].get("mismatches") or []]
+    run = Path(run_core.run_dir(e.base, state["dir"]))
+    text = lambda paths: " ".join(Path(p).read_text(encoding="utf-8-sig", errors="replace").casefold() for p in paths)
+    brief = text(run.glob("*-brief.md"))                    # F-таски — не план: их пишут теми же словами, что расхождение
+    rest = text([*(p for p in (run / "spec.md", run / "interfaces.md") if p.is_file()),
+                 *(p for p in run_core.ticket_files(str(run), "*.md") if not plan._fix_file(p))])
+
+    def runs(text):
+        words = re.findall(r"\w+", text.casefold())
+        return {tuple(words[i:i + 5]) for i in range(len(words) - 4)}          # пять слов подряд — уже цитата
+    said = "\n".join(found)
+    if found and all(w.casefold() in brief for w in PLAN_WORDS.findall(said)) and not (runs(said) & runs(rest)) - runs(brief):
+        return AGAIN % "\n".join("- " + m for m in found)
+    e.say("Расхождения записаны словами плана, приёмке их видеть нельзя: второй круг проверит всё заново.")
+    return WHOLE
+
+
 def _blind(e, state, number):
     """Слепая приёмка, круг `number` → её ответ. Своя запись и своя сессия на каждый круг."""
     e.book = plan.current(e.project, state, "acceptance")
@@ -375,7 +469,7 @@ def _blind(e, state, number):
     if not e.book:
         brief = _briefs(e, state)
         _stage(e, "final")
-        what = WHOLE if number == 1 else AGAIN % "\n".join("- " + str(m) for m in state["blind"].get("mismatches") or [])
+        what = WHOLE if number == 1 else _second(e, state)
         _start(e, "acceptance", lambda room: BLIND % {
             "brief": brief, "what": what, "scratch": os.path.join(room, "tmp").replace("\\", "/")}, round=number)
         e._write_book(root=os.path.join(e.book["room"], "project"), first=e.book["prompt"])
@@ -440,6 +534,7 @@ def _accepted(e):
 
 def _finish(e):
     first = next((x.strip("#*` \t") for x in _report_text(e._run_folder()).splitlines() if x.strip("#*` \t")), "")
+    e._write_book(landing=True)                               # без этой пометки сданный прогон — не наша сдача
     try:
         lines = e._core(run_life.finish_run, result=run_core.redact_secrets(first)[0][:200])
     except run_core.RunError as exc:
@@ -461,10 +556,7 @@ def _close(e):
     except (OSError, run_core.RunError) as exc:
         failed = run_core.redact_secrets(str(exc))[0]
     e.journal.add("landed", run=e.book["run"])
-    for role in ("acceptance", "review"):
-        e.book = plan.record(e.project, role)
-        if e.book:
-            e._close_book()
+    _drop_books(e)
     e.say("Прогон сдан. Проверено той же моделью: код писала и проверяла Claude, второго семейства в этой сборке не было.")
     if failed:
         raise engine.Stop("прогон сдан, но последний коммит не вышел: %s\nЗакоммить .shopfloor/ и памятку сам." % failed)
@@ -477,6 +569,8 @@ def settle(e):
         return False
     e.book = plan.record(e.project, "review")
     e.run_id = e.book["run"]
+    if not e.book.get("landing"):
+        _past(e)
     _close(e)
     return True
 
@@ -488,15 +582,15 @@ def land_run(e):
         _full_check(e)
         state = _read(e)
     e.book = plan.current(e.project, state, "review")
-    if not e.book:
+    if e.book:
+        _back(e)
+    else:
+        _fresh(e)
         _stage(e, "review")
         _start(e, "review", lambda room: _rules(e, state, room) + BRANCH % {"base": _base_of(state)}, at="branch", round=0)
     while True:
         _dialog(e)
-        state = _read(e)
-        if state.get("finishedAt"):                           # вне manual сессия вправе сдать прогон сама
-            _close(e)
-            return False
+        state = _after(e)
         if _left(state):
             _keep(e)
             return True
