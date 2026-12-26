@@ -2,6 +2,7 @@
 
 Запуск:  python -m unittest discover -s tests -p test_ide_web.py
 """
+import ast
 import contextlib
 import http.client
 import io
@@ -28,6 +29,7 @@ import web  # noqa: E402
 
 SIGN = {"План готов": plan.APPROVE["plan"]}               # план из чата: без этой кнопки сборка не начинается
 BAIT = "ghp_" + "Zz9Yy8Xx7W" * 4
+KEYS = r"(?<![\w-])--(?:restore|return|project)\b"
 TOKEN = "test-token-0123456789"
 PAGE = ROOT / "ide" / "page"
 
@@ -510,6 +512,30 @@ class Window(t.Case):
         self.build(name="restore", ticket="01")
         self.assertEqual(self.finished()["code"], 0, self.output())
         self.assertEqual((self.project / "src" / "t1" / "a.txt").read_text(encoding="utf-8"), "моё\n")
+        self.assertIn("таск 01 снова в очереди — нажми «Начать сборку» или «Продолжить»", self.output())
+        self.assertNotRegex(self.output(), KEYS)
+
+    def test_the_window_names_buttons_and_not_the_keys_of_the_console(self):
+        """Каждая фраза модулей IDE, где назван ключ `run.py`, в окне говорит о кнопке; консоль — о ключе."""
+        phrases = {node.value for path in (ROOT / "ide").glob("*.py") if path.name not in ("run.py", "serve.py", "probe.py")
+                   for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                   if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                   and re.search(KEYS, node.value) and re.search("[а-я]", node.value) and not node.value.startswith("`--")}
+        self.assertGreaterEqual(len(phrases), 6)
+        window, console = self.app._engine(), t.engine.Engine(str(self.project), t.mock.Mock(), self.claude.find)
+        for phrase in phrases:
+            window.say(phrase)
+            self.assertNotRegex(self.hub.last, KEYS)
+            console.say(phrase)
+            self.assertRegex(console.human.say.call_args[0][0], KEYS)
+        strings = (PAGE / "strings.ru.js").read_text(encoding="utf-8")
+        for name in re.findall("«(.+?)»", " ".join(said for _, said in plan.BUTTONS)):
+            self.assertRegex(strings, r'(?m)^  \w+: "%s' % name)
+        t.git(self.project, "init", "-q", str(self.project / "sub"))                   # и первая проверка
+        self.app.project = str(self.project / "src")
+        (self.project / "src").mkdir(exist_ok=True)
+        self.app._check()
+        self.assertNotRegex(json.dumps(self.app.checks), KEYS)
 
     def test_no_piece_of_a_secret_survives_a_cut(self):
         """Текст, который режут по длине, сначала маскируется: обрезанный секрет маска уже не узнаёт."""
@@ -749,7 +775,7 @@ class Node {
   querySelector(q) { return this.querySelectorAll(q)[0] || null; }
   addEventListener(n, f) { this.on[n] = f; }
   requestSubmit() { return this.on.submit({preventDefault() {}}); }
-  setAttribute() {} focus() {}
+  setAttribute(n, v) { this["@" + n] = v; } getAttribute(n) { return this["@" + n] ?? null; } focus() { Node.active = this; }
   get classList() { return {toggle() {}}; }
   get childElementCount() { return this.kids.length; }
   get firstElementChild() { return this.kids[0]; }
@@ -764,7 +790,7 @@ const posts = [];
 async function open(events, more) {
   const ids = {}, sources = [];
   const document = {createElement: (t) => new Node(t), getElementById: (id) => (ids[id] ??= new Node(id)),
-                    querySelectorAll: () => [], body: {}, activeElement: null};
+                    querySelectorAll: () => [], body: {}, get activeElement() { return Node.active ?? null; }};
   const state = {boot: "b1", project: "p", title: "t", problem: null, running: true, stopping: false, last: null, tickets: [],
                  waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0},
                  phase: "build", checks: [], repo: true, planners: ["sonnet", "opus"], ...more};
@@ -858,8 +884,12 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
                         limits: {runs: 6, minutes: 60, tokens: 100, usd: 5, hours: 24}});
   const picksNow = tab.get("tickets").querySelectorAll("select");
   picksNow[1].value = "high";
+  picksNow[1].focus();
   await picksNow[1].on.change(); await wait();
   out.table = {text: tab.get("tickets").textContent.includes("Совет программы: Haiku · high"), route: posts.at(-1)};
+  await tab.again();                                   // событие движка перерисовало таблицу
+  const redrawn = tab.get("tickets").querySelectorAll("select");
+  out.table.focus = [redrawn[1] !== picksNow[1], redrawn.indexOf(Node.active)];
   const fields = tab.get("limits").querySelectorAll("input");
   const enter = (value) => { fields[3].value = value; fields[3].on.input({}); return Boolean(tab.get("go").disabled); };
   out.table.off = [Boolean(tab.get("go").disabled), enter(""), enter("0"), enter("2,5")];
@@ -902,7 +932,7 @@ class Drafts(unittest.TestCase):
 
     def test_the_plan_table_changes_a_row_and_starts_only_with_every_limit(self):
         self.assertEqual(self.seen["table"], {
-            "text": True, "route": {"name": "route", "ticket": "02", "model": "sonnet", "effort": "high"},
+            "text": True, "route": {"name": "route", "ticket": "02", "model": "sonnet", "effort": "high"}, "focus": [True, 1],
             "off": [False, True, True, False],
             "sent": {"name": "build", "limits": {"runs": 6, "minutes": 60, "tokens": 100, "usd": 2.5, "hours": 24}}})
 

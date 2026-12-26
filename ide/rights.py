@@ -152,11 +152,14 @@ AP_LISTS = {
                                      "coverage", "reopen", "upgrade-tools")),
     "review": frozenset(_AP_BOTH + ("remove", "blocker", "plan-fact", "check-review-report", "blind", "lessons")),
 }
-STAGES = {"planner": ("manifest", "briefing", "spec", "plan", "build"), "review": ("review", "final")}
+STAGES = {"planner": ("manifest", "briefing", "spec", "plan", "build"), "review": ("final",)}
 TICKET_VERBS = {"planner": ("accept-edit", "route", "bundle"),
                 "review": ("route", "bundle")}
-REVIEW_NEVER = ("finish", "tests")                       # сдачу и прогон тестов делает IDE; таск закрывает тоже она:
+REVIEW_NEVER = ("tests",)                                # прогон тестов делает IDE; таск закрывает тоже она:
 REVIEW_VERBS = ("review", "done", "repair")
+# исполняют строку из файлов прогона (`interfaces.md`, таски), а их пишут сами роли: только IDE, после своей сверки. Ещё так
+# делают `stage review` и `ticket NN land` (`_runs_line`); у `redproof|baseline` команда названа в самом вызове — вопрос
+RUNS_LINES = ("finish", "chore", "worktree")
 IDE_WAITS = ("spec", "plan", "accept")                   # эти ожидания закрывает только IDE по кнопке пользователя
 # куда пишут планировщик и ревью; остальное в проекте для них — чужой код
 ROLE_PATHS = (brand.FOLDER, "docs", "AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".gitignore", ".env.example")
@@ -215,6 +218,7 @@ UNKNOWN_AREA = "не понять, какие файлы попадут в по�
 WAITING = "сборка ждёт ответа пользователя: без вопроса проходят только чтение и await"
 NOT_YOURS = ("планировщик и ревью код проекта не меняют: пиши в .shopfloor/, docs/, памятку проекта, CONTEXT.md, .gitignore, "
              ".env.example или свою временную папку")
+BRIEF_KEPT = "бриф читает слепая приёмка: его пишет планировщик, а слова пользователя из окна дописывает сама IDE"
 ASK_ALONE = "`ap.py ask` — только отдельной простой командой: после неё сборка ждёт пользователя"
 
 
@@ -377,12 +381,19 @@ def _write(ctx, word, whole=False):
         return _deny(why)
     if ctx.scene.role == "executor" and any(set(brand.FOLDERS) & set(_segments(p)) for p in (lexical, real)):
         return _deny("исполнитель в папку прогона не пишет")
+    if ctx.scene.role == "review" and any(_brief(ctx, p) for p in (lexical, real)):
+        return _deny(BRIEF_KEPT)
     if whole and _under(ctx.root, real):
         return _deny("так удаляется или переносится весь проект вместе с .git/ и файлами прогона")
     if _inside(ctx, real):
         return _act(ctx) if ctx.scene.role == "executor" or _role_path(ctx, lexical, real) else _deny(NOT_YOURS)
     ours = ctx.scene.scratch and not _network(real) and _under(real, ctx.scene.scratch)
     return _act(ctx) if ours else _ask(OUTSIDE)
+
+
+def _brief(ctx, path):
+    parts = _segments(os.path.relpath(path, ctx.root)) if _under(path, ctx.root) else []
+    return len(parts) == 3 and parts[0] in brand.FOLDERS and parts[2].endswith("-brief.md")
 
 
 def _role_path(ctx, lexical, real):
@@ -1204,6 +1215,10 @@ def _chose(scene, mode):
                                       for w in scene.words)
 
 
+def _runs_line(cmd, pos):
+    return cmd in RUNS_LINES or cmd == "stage" and "review" in pos[1:2] or cmd == "ticket" and "land" in pos[1:]
+
+
 def _listed(role, cmd, pos, opt):
     if cmd not in AP_LISTS[role] or "check-update" in opt:
         return False
@@ -1242,6 +1257,8 @@ def _ap(ctx, script, args, depth):
     if pos is None:
         return _ask("ap.py не поймёт эту команду")
     cmd = pos[0] if pos else ""
+    if _runs_line(cmd, pos):
+        return _deny("эта команда выполняет строку из файлов прогона: этапы, посадку, проверки и сдачу ведёт IDE")
     if "by-user" in opt and not all(_said(scene, q) for q in multi.get("by-user") or [""]):
         return _deny("слова для --by-user должны дословно совпадать со словами человека")
     modes = [p[5:] for p in pos[1:] if p.startswith("mode=")] if cmd == "set" else []
@@ -1261,7 +1278,7 @@ def _ap(ctx, script, args, depth):
     approve = cmd == "opus" and pos[1:2] == ["approve"]
     if approve and "by-user" not in opt:
         return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")
-    takes_words = (cmd == "finish" or approve or (cmd == "ticket" and "reset" in pos)
+    takes_words = (approve or (cmd == "ticket" and "reset" in pos)
                    or (cmd == "blocker" and pos[1:2] == ["confirm"])
                    or (cmd == "agents" and pos[1:2] == ["install-user"]))
     decided = (cmd == "answered" or ("by-user" in opt and takes_words)

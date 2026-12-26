@@ -7,7 +7,6 @@ import contextlib
 import glob
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -54,6 +53,8 @@ FIELDS = (("runs", "Запусков модели", int, lambda n: max(3, 3 * n)
           ("tokens", "Токенов", int, lambda n: 3_000_000 * n),
           ("usd", "Долларов (оценка программы)", float, lambda n: 5 * n),
           ("hours", "Срок разрешения, часов", float, lambda n: 24))
+# выше — опечатка, а не намерение: разрешение с таким числом ничего не ограничивает, а бесконечность его портит
+CEILING = {"runs": 1000, "minutes": 100_000, "tokens": 10_000_000_000, "usd": 10_000, "hours": 8760}
 RULES = ("Ты исполнитель одного таска. Работай только в зоне таска. Команды — по одной простой команде за раз, без "
          "`&&`, `;`, `|` и перенаправлений: на составную спросят человека. Не коммить: коммит делает IDE после "
          "проверки. Файлы в `.shopfloor/` не меняй. Ответ — по договору ниже, первой строкой `STATUS: …`.")
@@ -734,11 +735,11 @@ class Engine:
                     raise Stop("без разрешения человека модель не запускается: ответь в консоли")
                 try:
                     values[key] = kind(text.strip().replace(" ", "").replace(",", ".") or defaults[key])
-                    if 0 < values[key] < math.inf:
+                    if 0 < values[key] <= CEILING[key]:
                         break
                 except ValueError:
                     pass
-                self.say("нужно число больше нуля")
+                self.say("нужно число больше нуля и не больше %d" % CEILING[key])
             else:
                 raise Stop("разрешение не выдано")
         return values

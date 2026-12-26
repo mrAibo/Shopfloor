@@ -55,6 +55,12 @@ PLANNERS = {"sonnet": "Claude Sonnet", "opus": "Claude Opus"}
 EFFORT = "high"
 LIMITS = {"runs": 10, "minutes": 90, "tokens": 10_000_000, "usd": 10.0, "hours": 24}       # предлагаются на план
 APPROVE = {"spec": "Утвердить спецификацию", "plan": "Утвердить план"}
+# чем фразы консоли о ключах `run.py` становятся в окне; названия кнопок — из `page/strings.ru.js`
+BUTTONS = ((re.compile(r"--restore (\S+)"), r"кнопка «Вернуть на место:» \1"),
+           (re.compile(r"--return (\S+)"), r"кнопка «Вернуть в очередь» у таска \1"),
+           (re.compile("запусти IDE без --return"), "нажми «Начать сборку» или «Продолжить»"),
+           (re.compile("укажи в --project корень"), "открой окно для корня"))
+SECRET = "Похоже на секрет внутри, в коммит IDE это не войдёт: %s. Убери значение (настоящие — в .env) и закоммить сам."
 AGREE = {"question": "", "options": [{"label": "ок", "description": "принять всё, что советует планировщик"}]}
 DECIDE = {"question": "", "options": [{"label": "да"}, {"label": "нет"}]}
 
@@ -97,9 +103,14 @@ def _fix_file(path):
     return engine.is_fix(re.split(r"[-_.]", os.path.basename(path))[0])
 
 
+def briefs(run):
+    """Файлы брифа в папке прогона — задача, с которой сверяет сборку слепая приёмка."""
+    return sorted(p for p in Path(run).iterdir() if p.name.casefold().endswith("-brief.md"))
+
+
 def digest(project):
-    """Отпечаток того, что утверждает человек: исходные таски, `spec.md`, строки проверки. F-таски ревью и записи о
-    построенном в `interfaces.md` в него не входят."""
+    """Отпечаток того, что утверждает человек: бриф, исходные таски, `spec.md`, строки проверки. F-таски ревью и записи
+    о построенном в `interfaces.md` в него не входят."""
     base, state = _read(project)
     run = run_core.run_dir(base, state.get("dir"))
     tickets = {os.path.basename(p): state_io.ticket_fingerprint(Path(p).read_bytes())
@@ -109,7 +120,8 @@ def digest(project):
     spec = Path(run, "spec.md")
     planned = [t for t in state.get("tickets") or [] if not engine.is_fix(t.get("id"))]
     parts = [sorted(tickets.items()), state_io.ticket_fingerprint(spec.read_bytes()) if spec.is_file() else None,
-             watch.check_lines(base, dict(state, tickets=planned))]
+             watch.check_lines(base, dict(state, tickets=planned)),
+             [(p.name, state_io.ticket_fingerprint(p.read_bytes())) for p in briefs(run)]]
     return hashlib.sha256(json.dumps(parts).encode("ascii")).hexdigest()
 
 
@@ -194,6 +206,28 @@ def _hidden(text):
     return run_core.mask_secrets(text) != text
 
 
+def _secret(project, name):
+    """Похоже ли, что в файле или его имени секрет. Нулевые байты убираются: так виден и текст в UTF-16."""
+    path = os.path.join(project, name)
+    if _hidden(name):
+        return True
+    if os.path.islink(path) or not os.path.isfile(path):      # в коммит идёт сама ссылка; удалённого нет
+        return False
+    with open(path, "rb") as f:
+        tail = b""
+        while chunk := f.read(1 << 22):                       # частями: в папке бывают и гигабайтные файлы
+            if _hidden((tail + chunk).decode("utf-8", "replace").replace("\0", "")):
+                return True
+            tail = chunk[-4096:]
+    return False
+
+
+def button_words(text):
+    for key, said in BUTTONS:
+        text = key.sub(said, text)
+    return text
+
+
 # ── ход сессии ────────────────────────────────────────────────────────
 
 class Planning(engine.Engine):
@@ -209,6 +243,9 @@ class Planning(engine.Engine):
     @property
     def refusals(self):                                       # свойство: `manifest_guard` сам импортирует этот модуль
         return engine.Engine.refusals + (PlanError, manifest_guard.GuardError)
+
+    def say(self, text):
+        super().say(button_words(str(text)))
 
     def _act(self, plan=None, repo=False, **action):
         if repo:
@@ -242,8 +279,8 @@ class Planning(engine.Engine):
 
     def _still_approved(self):
         if not approved(self.project):
-            raise engine.Stop("план, спецификация или строки проверки изменились после утверждения: запусти снова — "
-                              "покажу план для утверждения")
+            raise engine.Stop("бриф, план, спецификация или строки проверки изменились после утверждения. Правка не твоя — "
+                              "верни файлы из git; твоя — запусти снова: покажу план для утверждения")
 
     def _reconsent(self):
         self._still_approved()
@@ -260,9 +297,12 @@ class Planning(engine.Engine):
         return super()._work_left(state) or review.due(self, state)
 
     def _allow(self, state):
-        """Прерванную сессию начинаем с её карточки: согласие и разрешение — перед первым запуском."""
+        """Прерванную сессию начинаем с её карточки: согласие и разрешение — перед первым запуском. Пределы, набранные у
+        кнопки, действуют и тогда."""
         if not review.opened(self.project, state):
             return super()._allow(state)
+        if self.limits:
+            return self._permit()
         self.permits = permits.Permits(self.home, self.run_id, self.clock)
         self._count_left()
 
@@ -289,26 +329,49 @@ class Planning(engine.Engine):
             raise engine.Stop("git init не вышел: " + run_land.last_line(made.stderr.decode("utf-8", "replace")))
         self.repo_made()                                      # до слов: по ним страница перечитывает состояние
         self.say("Репозиторий создан.")
+        self._first_commit()
+
+    def _first_files(self):
+        """Что лежит в папке до первого коммита → (файлы ключей, файлы с секретом, остальные)."""
         files = [path for _, path in aside.changed(self.project)]
-        if not files:
-            return
         keys = [f for f in files if rights._key_name(f.rsplit("/", 1)[-1].casefold())]
-        rest = [f for f in files if f not in keys]
-        self.say("В папке уже есть файлы (%d):\n%s" % (len(rest), "\n".join("  " + f for f in rest[:40])
-                                                      + ("\n  …" if len(rest) > 40 else "")))
-        if keys:
-            self.say("Файлы ключей в коммит не войдут, впишу их в .gitignore: " + ", ".join(keys))
-        if self.human.ask("Сохранить эти файлы первым коммитом? Без него сборка не начнётся.", ["да", "нет"]) != "да":
-            self.say("Файлы не закоммичены: сделай это сам до сборки.")
-            return
+        secret = [f for f in files if f not in keys and _secret(self.project, f)]
+        out = {*keys, *secret}
+        return keys, secret, [f for f in files if f not in out]
+
+    def _first_commit(self):
+        """Первый коммит — ровно тот список, который человек видел целиком."""
+        found = self._first_files()
+        while True:
+            keys, secret, rest = found
+            if keys:
+                self.say("Файлы ключей в коммит не войдут, впишу их в .gitignore: " + ", ".join(keys))
+            if secret:
+                self.say(SECRET % ", ".join(secret))
+            files = sorted({*rest, *([".gitignore"] if keys and ".gitignore" not in secret else [])})
+            if not files:
+                return
+            shown = _doc("Файлы первого коммита: %d" % len(files), "\n".join(
+                f + (" — впишу сюда файлы ключей" if keys and f == ".gitignore" else "") for f in files), shown=True)
+            if self.human.ask("Сохранить эти файлы первым коммитом? Без него сборка не начнётся.", ["да", "нет"],
+                              [shown]) != "да":
+                self.say("Файлы не закоммичены: сделай это сам до сборки.")
+                return
+            again = self._first_files()
+            if again == found:
+                break
+            self.say("Пока ты читал, файлы в папке изменились: посмотри ещё раз.")
+            found = again
         if keys:
             with open(os.path.join(self.project, ".gitignore"), "a+", encoding="utf-8", newline="\n") as f:
                 f.seek(0)
                 text = f.read()
                 f.write(("\n" if text and not text.endswith("\n") else "")
                         + "".join("/%s\n" % re.sub(r"([\\\[\]*?!# ])", r"\\\1", k) for k in keys))
-        for args in (["add", "-A"], ["commit", "-qm", "Начало проекта"]):
-            done = subprocess.run(["git", "-C", self.project, *args], capture_output=True, timeout=600)
+        for args, data in ((["add", "--pathspec-from-file=-", "--pathspec-file-nul"], b"\0".join(map(os.fsencode, files))),
+                           (["commit", "-qm", "Начало проекта"], None)):
+            done = subprocess.run(["git", "--literal-pathspecs", "-C", self.project, *args], input=data, capture_output=True,
+                                  timeout=600)
             if done.returncode:
                 raise engine.Stop("первый коммит не вышел: " + run_core.redact_secrets(
                     run_land.last_line(done.stderr.decode("utf-8", "replace")))[0])
@@ -670,7 +733,17 @@ class Planning(engine.Engine):
         names = [Path(p).relative_to(run).as_posix() for p in sorted(run_core.ticket_files(str(run), "*.md"))
                  if not _fix_file(p)]
         return [self._rows_doc(), _doc("Команды проверки", "\n".join(watch.check_lines(self.base, state)) or "нет"),
-                *self._files([*names, "spec.md"])]
+                *self._brief_docs(run), *self._files([*names, "spec.md"])]
+
+    def _brief_docs(self, run):
+        """Бриф — тоже утверждаемое. Разошёлся с последним коммитом — показан сразу: переписать его могла и сессия."""
+        docs, name = [], lambda path: path.relative_to(self.project).as_posix()
+        known = self._git("--literal-pathspecs", "log", "-1", "--format=%h", "--", name(run))
+        for path in briefs(run):
+            changed = bool(known and self._git("--literal-pathspecs", "status", "--porcelain", "--", name(path)))
+            docs.append(_doc(path.name + (" — изменён с последнего коммита" if changed else ""),
+                             path.read_text(encoding="utf-8-sig", errors="replace"), shown=changed))
+        return docs
 
     def _sign(self, wait):
         """Карточка плана: утверждён → None, возвращён → задание. План из чата возвращают в чате."""
@@ -719,14 +792,25 @@ class Planning(engine.Engine):
             self.say("Осталось незакоммиченным — закоммить или убери до сборки: " + ", ".join(left[:20]))
 
     def _commit_own(self, message, *paths):
-        """Коммит `paths` и того, что сессия поменяла рядом с прогоном; незакоммиченное до неё — не её. Нечего — None."""
+        """Коммит `paths` и того, что сессия поменяла рядом с прогоном; незакоммиченное до неё — не её. Нечего — None.
+        Файл с секретом в коммит не идёт: человеку назван его путь."""
         state = run_core.read(self.base)
         beside = [path for _, path in aside.changed(self.project) if path not in self.book["dirty"]
                   and any(path == p or path.startswith(p + "/") for p in rights.ROLE_PATHS)]
-        if not (paths or beside):
+        paths, changed = [*paths, *beside], run_land.porcelain(self.base)
+        if changed is None:
+            raise OSError("git status не ответил: коммита нет")
+        mine = {path: codes for path, (codes, _) in changed.items() if run_land.covers(paths, path)}
+        secret = [path for path in mine if _secret(self.project, path)]
+        if secret:
+            self.say(SECRET % ", ".join(secret))
+            # папка целиком взяла бы и его. shortcut: файлы — по одному в командной строке git, на сотнях путей Windows
+            # упрётся в её длину; тогда звать `run_land.commit_paths` частями
+            paths = [path for path, codes in mine.items() if path not in secret and codes != "D "]
+        if not paths:
             return None
         env, _ = land_guard.check_env(self.base, state)
-        return run_land.commit_paths(self.base, [*paths, *beside], message,
+        return run_land.commit_paths(self.base, paths, message,
                                      ["Shopfloor-Run: " + run_land.run_key(state["dir"])], env=env)
 
     @staticmethod

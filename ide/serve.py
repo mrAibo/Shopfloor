@@ -6,7 +6,6 @@ if sys.version_info < (3, 11):
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
-import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import secrets  # noqa: E402
@@ -39,9 +38,9 @@ STOP_WAIT = 20                # сек.: вежливая остановка м�
 
 
 def _limits(value):
-    """Пределы с кнопки запуска: все поля, числа больше нуля, где нужно — целые."""
+    """Пределы с кнопки запуска: все поля, числа больше нуля и не выше потолка, где нужно — целые."""
     return (isinstance(value, dict) and set(value) == {key for key, *_ in engine.FIELDS}
-            and all(type(value[key]) in ((int,) if kind is int else (int, float)) and 0 < value[key] < math.inf
+            and all(type(value[key]) in ((int,) if kind is int else (int, float)) and 0 < value[key] <= engine.CEILING[key]
                     for key, _, kind, _ in engine.FIELDS))
 
 
@@ -214,7 +213,8 @@ class App:
         return {"ok": True}
 
     def _check(self):
-        self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]
+        self.checks = [{"name": n, "ok": ok, "todo": plan.button_words(todo)}
+                       for n, ok, todo in firstrun.check(self.project, self.find)]
 
     def wake(self):
         """Сессию прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""

@@ -367,6 +367,10 @@ class Dropped(Case):
         self.assertEqual(self.rows_of()["R02"], {"id": "R02", "quote": "«нужно 2»", "status": "dropped", "why": "пользователь: «%s»" % WORDS})
         self.assertEqual((self.cards("Требование"), self.record(), self.gates()), ([], None, {"G1": True, "G2": True, "G3": True, "G4": False}))
         self.assertIn("R02 снято твоими словами", self.output())
+        brief, = self.run_folder().glob("*-brief.md")           # в бриф слова дописала IDE, утверждение плана в силе
+        self.assertEqual(brief.read_text(encoding="utf-8"), reviewing.BRIEF + "\nО требовании «нужно 2»: %s\n" % WORDS)
+        self.assertTrue(plan.approved(self.project))
+        self.assertIn("файл брифа не трогай", prompt)
         self.assertIn("уже снято", self.say("drop", "R02", WORDS)["reason"])
         self.assertIn("не найдено", self.say("drop", "R77", WORDS)["reason"])
         self.assertEqual(len(self.claude.sessions()), 1)
@@ -496,6 +500,8 @@ class Dropped(Case):
         self.done(self.work("build"))
         self.assertIn(WORDS, self.said_to()[0])
         self.assertEqual((self.rows_of()["R02"]["status"], bool(self.state()["finishedAt"])), ("dropped", True))
+        blind, = self.said_to("Приёмка.")
+        self.assertEqual((blind.count(WORDS), blind.count("## Дополнения")), (1, 1))
 
 
 class Planned(planning.Case):

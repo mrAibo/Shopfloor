@@ -263,10 +263,28 @@ def dropping(project, ident, words):
     _save(project, data)
 
 
+def _add_to_brief(project, quote, words):
+    """Слова снятия — в «## Дополнения» последнего файла брифа: сессия ревью бриф не правит, а приёмка сверяет с ним."""
+    base = _base(project)
+    found = plan.briefs(run_core.run_dir(base, run_core.read(base)["dir"]))
+    if not found:
+        return
+    text, line = found[-1].read_bytes().decode("utf-8", "surrogateescape"), "О требовании %s: %s" % (quote, words)
+    if line in text:                                          # прошлый раз оборвался после записи
+        return
+    eol = "\r\n" if "\r\n" in text else "\n"
+    heads = re.findall(r"(?m)^## +(.*?)\s*$", text)
+    text = text.rstrip() + eol * 2 + ("" if heads[-1:] == ["Дополнения"] else "## Дополнения" + eol * 2)
+    watch.write_file(str(found[-1]), (text + line + eol).encode("utf-8", "surrogateescape"))
+
+
 def left(project):
-    """Ход кончился: снятые строки из начатых снятий уходят → номера оставшихся."""
+    """Ход кончился: снятые строки из начатых снятий уходят, их слова IDE дописывает в бриф → номера оставшихся."""
     data = _load(project)
-    gone = {r["id"] for r in rows(_base(project)) if r["status"] == "dropped"}
+    gone = {r["id"]: r["quote"] for r in rows(_base(project)) if r["status"] == "dropped"}
+    for drop in data["drops"]:
+        if drop["id"] in gone:
+            _add_to_brief(project, gone[drop["id"]], drop["words"])
     data["drops"] = [d for d in data["drops"] if d["id"] not in gone]
     _save(project, data)
     return list(dict.fromkeys(d["id"] for d in data["drops"]))

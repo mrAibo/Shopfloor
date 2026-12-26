@@ -127,6 +127,25 @@ class Table(t.Case):
         self.assertEqual(self.launched("02"), ["haiku"])
         self.assertNotIn("routing", self.ticket("02"))
 
+    def test_limits_over_the_ceiling_do_not_reach_the_permit(self):
+        self.settle()
+        self.permit_file().parent.mkdir(parents=True, exist_ok=True)
+        self.permit_file().write_text("{}", encoding="utf-8")
+        for key, top in engine.CEILING.items():
+            for value in (10 ** 400, 1e308, top + 1):
+                if value == 1e308 and key in ("runs", "tokens"):
+                    value = int(value)
+                status, reply = self.client.post("/api/action", name="build", limits=dict(LIMITS, **{key: value}))
+                self.assertEqual((status, reply["error"]), (409, "bad-request"), (key, value))
+            self.assertTrue(w.serve._limits(dict(LIMITS, **{key: top})), key)
+        self.assertEqual((self.permit_file().read_text(encoding="utf-8"), self.app.running), ("{}", False))
+        asked = mock.Mock()                                       # и набранное на вопросы
+        asked.human.text.side_effect = ["1001", "1" + "0" * 400, "1000", "1e308", "", "", "", ""]
+        self.assertEqual(engine.Engine._numbers(asked, LIMITS), dict(LIMITS, runs=1000))
+        text = (w.PAGE / "strings.ru.js").read_text(encoding="utf-8")
+        for top in engine.CEILING.values():                       # потолок назван и на экране
+            self.assertIn("{:,}".format(top).replace(",", " "), text)
+
     def test_the_button_with_limits_is_the_permit_and_bad_limits_are_refused(self):
         self.settle()
         for bad in ({}, dict(LIMITS, runs=0), dict(LIMITS, usd="3"), dict(LIMITS, tokens=1.5),

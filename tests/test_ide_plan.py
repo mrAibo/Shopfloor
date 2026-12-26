@@ -453,6 +453,23 @@ class Consent(Case):
         self.assertIn("Осталось незакоммиченным — закоммить или убери до сборки: docs/моё.md", self.output())
 
 
+    def test_a_file_with_a_secret_is_not_in_the_plan_commit(self):
+        """`.md` прогона с секретом план не утвердит и так; остальное — не коммитится, путь назван."""
+        self.turns([{"write": ["docs/adr.md", "ключ %s\n" % BAIT]}, {"write": ["CONTEXT.md", "слова\n"]},
+                    {"write": [".env.example", "API=%s\n" % BAIT]}, *SPEC_TURN[:-2], {"write": ["RUN/sample.txt", BAIT]},
+                    *SPEC_TURN[-2:]], PLAN_TURN)
+        self.done(self.begin())
+        files = lab.git(self.project, "show", "--name-only", "--format=", "HEAD").splitlines()
+        self.assertIn("CONTEXT.md", files)
+        run = ".shopfloor/%s/" % self.state()["dir"]
+        self.assertIn(run + "spec.md", files)
+        for name in ("docs/adr.md", ".env.example", run + "sample.txt"):
+            self.assertNotIn(name, files)
+            self.assertIn(name, self.output())
+        self.assertNotIn(BAIT, lab.git(self.project, "log", "--all", "-p"))
+        self.assertNotIn(BAIT[:10], self.output())
+
+
 class Rows(Case):
     """Планировщик меняет требования сам."""
 
@@ -552,7 +569,8 @@ class Killed(Case):
         self.rules.update({"Как запускать": "Команда", "На каком языке": "Русский, с датами"})
         self.begin()
         window.wait_for(lambda: self.hub.answer(self.cards("На каком языке")[0]["card"], "Русский, с датами"))
-        window.wait_for(lambda: (self.record()["asked"]["answers"][3]))
+        # None — чтение попало на замену файла записи: ждём дальше
+        self.assertTrue(window.wait_for(lambda: (self.record() or {"asked": {"answers": [None] * 4}})["asked"]["answers"][3]))
         self.killed()
         self.assertEqual(self.record()["step"], "running")
         self.app.wake()
@@ -758,6 +776,42 @@ class First(Case):
         self.done(self.work(task=TASK))
         self.assertTrue(plan.approved(self.project))
         self.assertEqual(self.work("repo")["code"], 1)
+
+    def folder_without_git(self, **files):
+        self.project = self.top / "папка"
+        self.project.mkdir()
+        for name, text in files.items():
+            (self.project / name).write_text(text, encoding="utf-8")
+        self.base = self.project / ".shopfloor"
+        self.open_window()
+
+    def test_the_first_commit_is_exactly_the_list_that_was_shown(self):
+        many = {"файл%02d.txt" % n: "x\n" for n in range(60)}
+        self.folder_without_git(**many, **{"settings.py": "TOKEN = '%s'\n" % BAIT, ".env": "A=1\n"})
+        (self.project / ".shopfloor").mkdir()
+        (self.project / ".shopfloor" / "old.md").write_text("x\n", encoding="utf-8")
+        shown = lambda: self.cards("первым коммитом")[-1]["docs"][0]
+
+        def late():
+            (self.project / "позже.txt").write_text("x\n", encoding="utf-8")
+            self.rules["первым коммитом"] = "да"
+            return "да"
+        self.rules["первым коммитом"] = late
+        self.done(self.work("repo"))
+        self.assertEqual(len(self.cards("первым коммитом")), 2)                # список успел измениться — показан снова
+        self.assertTrue(shown()["open"])
+        files = lab.git(self.project, "-c", "core.quotepath=false", "ls-files").splitlines()
+        self.assertEqual(sorted(files), sorted([*many, "позже.txt", ".gitignore"]))
+        self.assertEqual(sorted(x.split(" — ")[0] for x in shown()["text"].splitlines()), sorted(files))
+        self.assertIn("settings.py", self.output())
+        self.assertNotIn(BAIT[:10], self.output())
+        self.assertIn("settings.py", lab.git(self.project, "status", "--porcelain"))
+
+    def test_a_folder_with_nothing_but_a_secret_asks_nothing(self):
+        self.folder_without_git(**{"settings.py": "TOKEN = '%s'\n" % BAIT})
+        self.done(self.work("repo"))
+        self.assertEqual((self.cards(), lab.git(self.project, "status", "--porcelain")), ([], "?? settings.py"))
+        self.assertIn("settings.py", self.output())
 
     def test_an_empty_folder_without_a_first_commit_can_be_planned(self):
         self.project = self.top / "пусто"

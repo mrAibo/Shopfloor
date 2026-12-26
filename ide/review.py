@@ -46,6 +46,7 @@ MODEL = "sonnet"
 EXTRA = 2                           # ревью ветки и приёмка в пределах сборки — как ещё два таска
 REPORT = "report.md"
 ACCEPT = "Принять сдачу"
+KEPT = "Shopfloor: записи ревью"    # по этой теме коммита правки самого ревью не попадают в копию для приёмки
 LANDED = "Shopfloor: сборка сдана"  # по этой теме коммита сдачу находят следующий прогон и обычная сессия
 NO_ROUND = {"blind": None, "rounds": 0, "gate": None}
 # слова сборки, а не заказчика: номера требований, тасков и блокеров, названия её файлов
@@ -56,7 +57,8 @@ RULES = """Тебя запустила IDE: ты ревью этого прог�
   навыки не зови.
 - Код проекта не меняй и не коммить: изменённый код остановит прогон. Пиши в `.shopfloor/`, `docs/`, памятку проекта,
   CONTEXT.md, .env.example; временное — в `%(scratch)s`.
-- Исходные таски, spec.md и строки проверки не правь: это отменит утверждение плана. В manifest.md `dropped` и `deferred`
+- Бриф, исходные таски, spec.md и строки проверки не правь: это отменит утверждение плана. Слепая приёмка видит только
+  бриф и код: твоих правок в `docs/`, памятке, CONTEXT.md, .env.example ей не показывают — нужное ей чини F-таском. В manifest.md `dropped` и `deferred`
   ставятся только словами пользователя.
 - Блокирующее замечание — `ap.py blocker open --note "<условие>"` без `--ticket`. Все такие замечания хода — один таск
   `tickets/F<свободный номер>-<имя>.md` по образцу `phases/6-review.md` (требования, зависит от —, зона, волна после
@@ -299,7 +301,7 @@ def _open_blockers(state):
 
 def _keep(e):
     """До F-таска дерево должно быть чистым: записи ревью в docs/ и памятке — отдельным коммитом."""
-    e._commit_own("Shopfloor: записи ревью")
+    e._commit_own(KEPT)
     e._write_book(kept=True)
 
 
@@ -376,6 +378,7 @@ def drop(e, ident="", words="", prompt=""):
     if _read(e).get("finishedAt"):
         _past(e)
     if e.book and e.book["at"] == "drop":
+        e._commit_own(KEPT)
         e._close_book()
 
 
@@ -393,7 +396,10 @@ def _dropped(e):
         e._core(_put_back, NO_ROUND)
         if e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
             e._write_book(at="branch", round=0)
-    kept = manifest_guard.left(e.project)
+    signed = plan.approved(e.project)
+    kept = manifest_guard.left(e.project)                     # слова человека дописаны в бриф
+    if signed:                                                # больше ничего не менялось: утверждение то же
+        plan.approve(e.project)
     manifest_guard.forget(e.project)
     e._write_book(dropping=None, was=_round(_read(e)))
     for ident in idents:
@@ -438,6 +444,7 @@ def point(e):
         elif _blockers(state):
             _stuck(e, _open_blockers(state))
         else:
+            e._commit_own(KEPT)                               # иначе следующий таск упрётся в чужие правки
             e.journal.add("reviewed", run=e.run_id, ticket=e.book["ticket"])
             e._close_book()
 
@@ -464,17 +471,20 @@ def _base_of(state):
 
 
 def _briefs(e, state):
-    run = Path(run_core.run_dir(e.base, state["dir"]))
-    found = sorted(p for p in run.iterdir() if p.name.endswith("-brief.md"))
+    """Задача для приёмки — та, что в утверждённом плане; слова из окна дописала IDE."""
+    found = plan.briefs(run_core.run_dir(e.base, state["dir"]))
     if not found:
         raise engine.Stop("в папке прогона нет брифа (*-brief.md): слепой приёмке не с чем сверять сборку. Положи туда задачу, "
                           "как она была поставлена, и нажми «Продолжить»")
-    return "\n\n".join("<<< %s\n%s\n>>>" % (p.name, run_core.redact_secrets(p.read_text(encoding="utf-8-sig"))[0].strip())
+    text = "\n\n".join("<<< %s\n%s\n>>>" % (p.name, run_core.redact_secrets(p.read_text(encoding="utf-8-sig"))[0].strip())
                        for p in found)
+    e._still_approved()                                       # после чтения: отдаётся то, что сверено
+    return text
 
 
 def _copy(e, target):
-    """Чистая копия HEAD: без папок прогона и без истории — в ней виден план. git — новый, с одним коммитом."""
+    """Чистая копия HEAD: без папок прогона и без истории — в ней виден план; без правок самого ревью (`KEPT`) — памятка и
+    docs/ не должны подсказывать приёмке ответ. git — новый, с одним коммитом."""
     plan.drop_room(target)
     quiet = ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "user.name=ide", "-c", "user.email=ide@localhost",
              "-c", "commit.gpgsign=false"]
@@ -484,7 +494,19 @@ def _copy(e, target):
         if done.returncode:
             raise engine.Stop("копия проекта для приёмки не вышла: " + run_core.redact_secrets(
                 run_land.last_line(done.stderr.decode("utf-8", "replace")))[0])
+        return os.fsdecode(done.stdout)
     git("clone", "-q", "--no-hardlinks", e.project, target)
+    inside, base = ("--literal-pathspecs", "-C", target), _base_of(_read(e))
+    only, span = ("--fixed-strings", "--grep=" + KEPT), base + "..HEAD"
+    notes = {path for sha in git(*inside, "log", "--format=%H", *only, span).split()
+             for path in git(*inside, "diff-tree", "-r", "-z", "--root", "--no-renames", "--no-commit-id", "--name-only",
+                             sha).split("\0") if path}
+    # файл — каким его оставил последний коммит не ревью. shortcut: правка F-таска поверх записи ревью несёт её с собой;
+    # понадобится строже — складывать чужие коммиты заново без записей
+    for path in sorted(notes):
+        before = git(*inside, "log", "-1", "--format=%H", "--invert-grep", *only, span, "--", path).strip() or base
+        there = git(*inside, "ls-tree", "--name-only", "-z", before, "--", path)
+        git(*inside, *(("checkout", "-q", before) if there else ("rm", "-q", "-f", "--ignore-unmatch")), "--", path)
     for name in (".git", *brand.FOLDERS):
         plan.drop_room(os.path.join(target, name))
     left = [n for n in (".git", *brand.FOLDERS) if os.path.lexists(os.path.join(target, n))]
@@ -501,7 +523,7 @@ def _second(e, state):
     found = [run_core.redact_secrets(str(m))[0] for m in state["blind"].get("mismatches") or []]
     run = Path(run_core.run_dir(e.base, state["dir"]))
     text = lambda paths: " ".join(Path(p).read_text(encoding="utf-8-sig", errors="replace").casefold() for p in paths)
-    brief = text(run.glob("*-brief.md"))                    # F-таски — не план: их пишут теми же словами, что расхождение
+    brief = text(plan.briefs(run))                          # F-таски — не план: их пишут теми же словами, что расхождение
     rest = text([*(p for p in (run / "spec.md", run / "interfaces.md") if p.is_file()),
                  *(p for p in run_core.ticket_files(str(run), "*.md") if not plan._fix_file(p))])
 

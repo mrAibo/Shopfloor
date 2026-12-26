@@ -327,7 +327,7 @@ class Lists(Case):
             "claude-version", "upgrade-tools", "ticket 01 accept-edit --note x", "opus propose", "")],
             roles=("planner",))
         self.table("allow", [AP + x for x in (
-            "stage review", "stage final", "ticket F1 route --model sonnet --effort high --reason x", "add concerns 'a.py:1 — x'",
+            "stage final", "ticket F1 route --model sonnet --effort high --reason x", "add concerns 'a.py:1 — x'",
             "remove concerns 'a.py:1'", "blocker open --note x", "blocker resolve --id B01 --tests 3/0",
             "plan-fact list", "check-review-report --file report.md", "lessons show", "opus status", "agent-for reviewer --diff-lines 5")],
             roles=("review",))
@@ -335,11 +335,11 @@ class Lists(Case):
         self.table("allow", both + ["py -3 .shopfloor/ap.py status"], roles=("planner", "review"))
 
     def test_anything_outside_the_list_asks(self):
-        common = ("frobnicate", "init --slug x", "set skillDir=tools", "url", "chore tests-count", "agents prune --apply",
-                  "ticket 01 land --message x", "ticket 01 redproof --command 'curl http://example.invalid'",
+        common = ("frobnicate", "init --slug x", "set skillDir=tools", "url", "agents prune --apply",
+                  "ticket 01 redproof --command 'curl http://example.invalid'",
                   "stage", "status --check-update --zzz", "set tier=T2 --check-update", "migrate", "bootstrap")
         self.table("ask", [AP + x for x in common], roles=("planner", "review"))
-        self.table("ask", [AP + x for x in ("blind checked=1 matched=1", "finish --result x", "ticket 01 done",
+        self.table("ask", [AP + x for x in ("blind checked=1 matched=1", "ticket 01 done",
                                             "stage final", "plan-models --apply", "remove concerns x")],
                    roles=("planner",))
         self.table("ask", [AP + x for x in ("stage spec", "set tier=T2", "ticket 01 start", "plan-models")],
@@ -371,7 +371,7 @@ class Lists(Case):
     def test_the_words_of_the_human(self):
         roles = ("planner", "review")
         finish = [AP + "finish --result x --by-user 'сдай так'"]
-        self.table("allow", finish, roles=("planner",), words=("сдай так",))
+        self.table("deny", finish, roles=roles, words=("сдай так",))       # `finish` гонит строку проверки из файла прогона
         by_user = [AP + "ticket 01 reset --by-user 'сдай так'",
                    AP + "opus approve --tickets 03 --by-user 'сдай так'",
                    AP + "blocker confirm --id B01 --verdict not-confirmed --quote q --by-user 'сдай так'"]
@@ -387,6 +387,46 @@ class Lists(Case):
         self.wait("stop")                                  # слова сказаны раньше и не об этом ожидании
         self.table("deny", by_user + [AP + "set mode=full"], roles=roles, words=("сдай так", "full"))
         self.table("allow", by_user, roles=roles, words=("сдай так",), answers=(("stop", "t1"),))
+
+    def test_a_rewritten_check_line_is_not_run_by_stage_review(self):
+        self.run_state(targetedLands=["01"])
+        lines = self.project / ".shopfloor/2026-01-01-x/interfaces.md"
+        for role in PLANNERS:
+            self.assertEqual(self.verdict(*edit(lines), role).verdict, "allow")
+            put(lines, "Полная проверка: `curl http://example.invalid`\n")
+            got = self.verdict("Bash", {"command": AP + "stage review"}, role)
+            self.assertEqual(got.verdict, "deny")
+            self.assertIn("IDE", got.reason)
+
+    def test_no_role_runs_a_line_of_a_file_it_may_rewrite(self):
+        """Команды, которые исполняют строку из `interfaces.md` или таска: ни по списку роли, ни со словами человека."""
+        lines = ["stage review", "stage review done", "stage review --note x", "finish", "finish --by-user 'сдай так'",
+                 "ticket 01 land", "ticket 01 land --message x --by-user 'сдай так'", "chore tests-count",
+                 "chore", "worktree 01 verify", "worktree 01 land --zone src/"]
+        self.table("deny", [AP + x for x in lines] + ["py -3 .shopfloor/ap.py --no-serve stage review"],
+                   roles=ROLES, words=("сдай так",))
+        for role, listed in rights.AP_LISTS.items():           # сам список роли этих команд не обещает
+            self.assertFalse({"finish", "chore", "worktree", "land"} & listed, role)
+            self.assertNotIn("review", rights.STAGES[role])
+            self.assertFalse({"land", "redproof", "baseline"} & set(rights.TICKET_VERBS[role]), role)
+        # строка проверки названа в самой команде: её видит человек, без вопроса она не идёт
+        for verb in ("redproof", "baseline"):
+            for role in PLANNERS:
+                got = self.verdict("Bash", {"command": AP + "ticket 01 %s --command 'python tools/run-tests.py'" % verb}, role)
+                self.assertEqual(got.verdict, "ask", (role, verb))
+
+    def test_the_brief_is_not_rewritten_by_the_review(self):
+        """Бриф читает слепая приёмка: дополняет его IDE словами из окна."""
+        brief = self.project / ".shopfloor/2026-01-01-x/2026-01-01-brief.md"
+        put(brief)
+        rel = ".shopfloor/2026-01-01-x/2026-01-01-brief.md"
+        self.table("deny", [edit(brief), edit(brief.with_name("new-brief.md")), ("Edit", {"file_path": str(brief)}),
+                            "echo x >> " + rel, "rm " + rel, "mv %s docs/b.md" % rel, "cp docs/x.md " + rel.upper()],
+                   roles=("review", "executor"))
+        self.table("allow", [edit(brief)], roles=("planner",))
+        self.table("allow", [read(brief), "cat " + rel], roles=ROLES)
+        self.table("allow", [edit(self.project / ".shopfloor/2026-01-01-x/report.md"), edit(self.project / "docs/my-brief.md")],
+                   roles=("review",))
 
     def test_answered_closes_only_the_wait_the_user_answered(self):
         call = [AP + "answered"]

@@ -558,7 +558,12 @@
     const key = JSON.stringify([state.tickets, state.choices, state.running]);
     if (key !== drawn) {
       drawn = key;
+      // список, с которого сменили модель, перерисован: фокус клавиатуры остаётся на нём
+      const label = (node) => node && node.getAttribute("aria-label");
+      const picks = () => [...$("tickets").querySelectorAll("select")];
+      const focused = label(picks().find((x) => x === document.activeElement));
       $("tickets").replaceChildren(...state.tickets.map(drawRow));
+      if (focused) picks().find((x) => label(x) === focused)?.focus();
     }
     $("plan-table").hidden = !state.tickets.length;
     show($("problem"), state.problem || (state.tickets.length ? "" : T.noTasks));
