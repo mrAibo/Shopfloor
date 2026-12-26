@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -59,6 +60,7 @@ RULES = ("Ты исполнитель одного таска. Работай т
 FOLLOWUP = ("Ответ не разобран. Ничего не переделывай: верни отчёт по договору — строки `STATUS:`, `FILES:`, `TESTS:`, "
             "`INTERFACES:`, `REQUIREMENTS:`, `CONCERNS:`, `BLOCKERS:`.")
 PAID = " «продолжить» — это новый платный запуск модели."
+CHOSEN = "выбрано в окне"    # `reason` маршрута, смененного из таблицы плана
 REPLY = "reply.json"         # в `.run`: ответ модели, ещё не прошедший сверку, — обрыв не оплачивается второй раз
 CONTINUE = "Запуск прервался до ответа. Проверь, что уже сделано в дереве, доделай и верни ответ по договору."
 LIMITS = ("Пределы: один запуск может превысить остаток минут, токенов и долларов — предел программы мягкий; сумма в "
@@ -85,6 +87,31 @@ def _ticket(state, ident):
     return next((t for t in state.get("tickets") or [] if t["id"] == ident), None)
 
 
+def advice(text):
+    """Что советует программа по файлу таска → (модель, усилие)."""
+    chosen = model_router.choose_route("anthropic", model_router.assess_ticket(text))
+    return chosen["model"], chosen["effort"]
+
+
+def route(state, tk, text):
+    """Что возьмёт исполнитель таска → (модель, усилие, Opus подтверждён): маршрут таска, иначе оценка планировщика.
+    `text()` — файл таска. Одна функция для движка и таблицы плана."""
+    routing = tk.get("routing") or {}
+    model, effort = routing.get("model"), routing.get("effort")
+    if not (model and effort) or routing.get("provider") not in (None, "anthropic"):
+        model, effort = advice(text())
+    opus = model_router.is_opus_model(model) and tk["id"] in (run_moves.opus_approval(state).get("tickets") or [])
+    return model, effort, opus
+
+
+class Routes:
+    """Смены модели из окна, ещё не записанные: {(прогон, таск): (модель, усилие)}. Пишет их только движок. Замок
+    держится и на «записать смену и взять таск»: правка из окна либо успевает до старта, либо видит начатый таск."""
+
+    def __init__(self):
+        self.lock, self.pending = threading.RLock(), {}
+
+
 def _sections(spec, ticket):
     """Разделы spec.md, названные в таске (`§N`, «название»); не нашёлся хоть один — вся спецификация."""
     block = re.search(r"(?ms)^## Разделы спецификации[ \t]*$(.*?)(?=^## |\Z)", ticket)
@@ -105,6 +132,12 @@ def _sections(spec, ticket):
     return "\n\n".join(picked) or spec
 
 
+def defaults(state):
+    """Пределы на сборку, которые предлагаются: по числу тасков, что ещё не посажены."""
+    count = max(1, sum(t["status"] != "done" for t in state.get("tickets") or []))
+    return {key: default(count) for key, _, _, default in FIELDS}
+
+
 class Engine:
     refusals = (run_core.RunError, watch.WatchError, aside.AsideError, permits.PermitError, executors.ExecutorError,
                 OSError, ValueError, subprocess.SubprocessError)
@@ -122,6 +155,7 @@ class Engine:
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
         self.before = []                         # state.sha, каким его оставил прошлый запуск IDE
         self.concerns, self.spent, self.why = [], [], {}
+        self.routes, self.limits = Routes(), None  # из окна: смены модели и пределы с кнопки запуска
         self.kind = "build"                      # из какого разрешения берутся запуски
         self.stopped = "Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним делать."
         self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
@@ -345,6 +379,35 @@ class Engine:
             with contextlib.suppress(OSError):
                 os.unlink(path)
 
+    def _apply_routes(self):
+        """Записать смены модели из окна. Под снимком не пишется; при открытом вопросе прогона — тоже: любая запись
+        ядра закрыла бы его без ответа человека."""
+        with self.routes.lock:
+            if self.armed or not self.routes.pending:
+                return
+            state = run_core.read(self.base)
+            if not state or state.get("waiting"):
+                return
+            run = run_moves.run_id(state)
+            for key, (model, effort) in list(self.routes.pending.items()):
+                if key[0] == run:
+                    try:
+                        self._core(run_moves.route_ticket, [key[1]], model=model, effort=effort, reason=CHOSEN,
+                                   planned=True)
+                    except run_core.RunError as exc:
+                        if exc.code == "busy":
+                            raise
+                        self.say("таск %s: модель не сменена — %s" % (key[1], exc))
+                del self.routes.pending[key]
+
+    def write_routes(self):
+        """Прогон стоит: записать смены сейчас — под тем же замком и с той же проверкой чужой записи, что и запуск.
+        Снимок не сверён — они дождутся сверки."""
+        with contextlib.ExitStack() as held:
+            self._enter(held)
+            if not (self.side / "armed.json").exists():
+                self._apply_routes()
+
     # ── снимок и сверка ─────────────────────────────────────────────────────
 
     def _arm(self, ident, phase):
@@ -556,14 +619,8 @@ class Engine:
         return run, found[0], Path(found[0]).read_text(encoding="utf-8-sig")
 
     def _route(self, state, tk):
-        """Модель и усилие: маршрут таска, иначе оценка планировщика. Opus — только по подтверждению пользователя."""
-        route = tk.get("routing") or {}
-        model, effort = route.get("model"), route.get("effort")
-        if not (model and effort) or route.get("provider") not in (None, "anthropic"):
-            chosen = model_router.choose_route("anthropic",
-                                               model_router.assess_ticket(self._file(state, tk["id"])[2]))
-            model, effort = chosen["model"], chosen["effort"]
-        opus = model_router.is_opus_model(model) and tk["id"] in (run_moves.opus_approval(state).get("tickets") or [])
+        """`route`, но модель, которую так не запустить, — стоп."""
+        model, effort, opus = route(state, tk, lambda: self._file(state, tk["id"])[2])
         if not model_router.is_allowed_subagent_model(model, premium_ok=opus):
             raise Stop("таск %s: модель %s так не запускается — смени маршрут в чате" % (tk["id"], model))
         return model, effort, opus
@@ -629,17 +686,20 @@ class Engine:
             answer = self.human.ask("Разрешение на сборку уже есть. Что делать?",
                                     ["использовать остаток", "выдать новое", "остановить"])
             if answer == "использовать остаток":
+                self.limits = None
                 return
             if answer != "выдать новое":
                 raise Stop("остановлено: разрешение не тронуто")
         self._grant()
 
     def _grant(self):
-        """Новое разрешение — только из ответов человека."""
-        count = max(1, sum(t["status"] != "done" for t in run_core.read(self.base)["tickets"]))
-        values = self._numbers({key: default(count) for key, _, _, default in FIELDS})
-        if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
-            raise Stop("без разрешения модель не запускается")
+        """Новое разрешение — только из ответов человека: пределы с кнопки запуска (один раз) или набранные на
+        вопросы."""
+        values, self.limits = self.limits, None
+        if not values:
+            values = self._numbers(defaults(run_core.read(self.base)))
+            if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
+                raise Stop("без разрешения модель не запускается")
         self.permits.grant("build", **values)
         self._count_left()
 
@@ -681,6 +741,8 @@ class Engine:
         if self.journal.unfinished():
             self.say("Прошлый запуск модели оборван: в разрешении он уже засчитан потраченным.")
         self._built_notes()
+        self._apply_routes()
+        state = run_core.read(self.base)
         if self._next(run_core.read(self.base), set()):
             self._consent(state)
             self._permit()
@@ -710,6 +772,7 @@ class Engine:
         if self._next(run_core.read(self.base), skipped):
             self._stage("start")
         while True:
+            self._apply_routes()
             tk = self._next(run_core.read(self.base), skipped)
             if not tk:
                 break
@@ -757,7 +820,9 @@ class Engine:
                            + "\n".join("  %s %s" % row for row in dirty[:20]))
             self._leftovers(ident, dirty)
         try:
-            self._core(run_moves.move_ticket, [ident], "start")
+            with self.routes.lock:                             # смена модели не вклинится между записью и стартом
+                self._apply_routes()
+                self._core(run_moves.move_ticket, [ident], "start")
         except run_core.RunError as exc:
             self.say("таск %s не взят: %s" % (ident, exc))
             self.why[ident] = str(exc)
@@ -864,6 +929,7 @@ class Engine:
             self._end(ident, launch, outcome, verdict)
         if verdict == "stop" and outcome.ended != "stopped":
             raise Stop("сборка остановлена после сверки")
+        self._apply_routes()                           # сверено: отложенные из окна смены можно писать
         return outcome, verdict
 
     def _replied(self, outcome):
@@ -1024,7 +1090,9 @@ class Engine:
         except BaseException:
             self._quiet()
             raise
-        return None, self._judge(), lines           # и после записей ядра: хуки и проверка уже отработали
+        verdict = self._judge()                     # и после записей ядра: хуки и проверка уже отработали
+        self._apply_routes()
+        return None, verdict, lines
 
     def _land(self, ident, note):
         """Посадка через ядро (spec §6.6–6.7) → "done", "held" или текст, с которым таск уходит исполнителю."""

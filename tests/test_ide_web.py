@@ -850,6 +850,20 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   out.approve.none = flags();
   await tab.get("start").on.click();
   out.approve.resume = [tab.get("start").textContent, posts.at(-1)];
+  // таблица плана: смена модели и запуск только со всеми пределами
+  const row = {id: "02", title: "<b>т</b>", status: "pending", why: "", difficulty: "normal", model: "sonnet", effort: "medium",
+               advised_model: "haiku", advised_effort: "high", reviewer: "", reason: "потому", pending: null};
+  tab = await open([], {running: false, tickets: [row], choices: {models: ["haiku", "sonnet"], efforts: ["medium", "high"]},
+                        limits: {runs: 6, minutes: 60, tokens: 100, usd: 5, hours: 24}});
+  const picksNow = tab.get("tickets").querySelectorAll("select");
+  picksNow[1].value = "high";
+  await picksNow[1].on.change(); await wait();
+  out.table = {text: tab.get("tickets").textContent.includes("Совет программы: Haiku · high"), route: posts.at(-1)};
+  const fields = tab.get("limits").querySelectorAll("input");
+  const enter = (value) => { fields[3].value = value; fields[3].on.input({}); return Boolean(tab.get("go").disabled); };
+  out.table.off = [Boolean(tab.get("go").disabled), enter(""), enter("0"), enter("2,5")];
+  await tab.get("launch").on.submit({preventDefault() {}});
+  out.table.sent = posts.at(-1);
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -868,7 +882,7 @@ class Drafts(unittest.TestCase):
         cls.seen = json.loads(r.stdout)
 
     def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
-        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve")}, {
+        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve", "table")}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
 
@@ -884,6 +898,12 @@ class Drafts(unittest.TestCase):
             "open": [True, False, True], "doc": "spec.md<b>x</b>", "clean": [["Утвердить план", False], ["Вернуть с замечанием", True]],
             "typed": [["Утвердить план", True], ["Вернуть с замечанием", False]], "sent": "поправь",
             "none": [["Вернуть с замечанием", True]], "resume": ["Продолжить планирование", {"name": "plan"}]})
+
+    def test_the_plan_table_changes_a_row_and_starts_only_with_every_limit(self):
+        self.assertEqual(self.seen["table"], {
+            "text": True, "route": {"name": "route", "ticket": "02", "model": "sonnet", "effort": "high"},
+            "off": [False, True, True, False],
+            "sent": {"name": "build", "limits": {"runs": 6, "minutes": 60, "tokens": 100, "usd": 2.5, "hours": 24}}})
 
 
 class PageFiles(unittest.TestCase):

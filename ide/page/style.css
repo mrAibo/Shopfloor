@@ -54,10 +54,20 @@ fieldset { border: 0; margin: 0; padding: 0; }
 textarea { display: block; width: 100%; margin-top: .3rem; padding: .5rem; font: inherit; color: inherit; background: var(--back);
   border: 1px solid var(--line); border-radius: .4rem; resize: vertical; }
 ol { list-style: none; margin: 0; padding: 0; }
-.ticket { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: baseline; padding: .5rem 0; border-top: 1px solid var(--line); }
-.ticket:first-child { border-top: 0; }
-.ticket .name { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
-.ticket p { flex-basis: 100%; margin: 0; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
+thead th { border-top: 0; color: var(--quiet); font-weight: 600; }
+tbody th { font-weight: 400; min-width: 9rem; }
+.ticket .num { margin-right: .4rem; }
+.ticket .badge { display: block; }
+.ticket p { margin: .2rem 0 0; }
+.waits { color: var(--accent); }
+select, input:not([type]) { font: inherit; color: inherit; background: var(--back); border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .4rem; }
+select { display: block; margin-bottom: .3rem; }
+.limit { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: .2rem 0; }
+.limit input { width: 10rem; text-align: right; }
+#launch button { margin-top: .6rem; }
 .num { font-variant-numeric: tabular-nums; color: var(--quiet); }
 .badge { font-size: .9rem; }
 .done .badge { color: var(--good); }

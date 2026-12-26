@@ -379,6 +379,26 @@ class PlanAndLand(Harness):
         self.assertEqual(run_land.check_run(h.a), [])
         run_moves.move_stage(h.a, "review")
 
+    def test_a_planned_ticket_takes_a_route_only_before_its_start(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        fields = {"model": "sonnet", "effort": "high", "reason": "выбрано", "planned": True}
+        run_moves.route_ticket(h.a, "01", **fields)
+        self.assertEqual(h.state()["tickets"][0]["routing"],
+                         {"provider": "anthropic", "model": "sonnet", "effort": "high", "reason": "выбрано"})
+        for model in ("opus", "fable"):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(fields, model=model))
+        run_moves.move_ticket(h.a, "01", "start")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **fields)))
+        run_moves.move_ticket(h.a, "02", "fail", note="нет")
+        self.refused(run_moves.route_ticket, h.a, "02", **fields)
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"] = "done"
+        self.refused(run_moves.route_ticket, h.a, "01", **fields)
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"], state["strictRouting"] = "pending", True
+        self.assertIn("строг", str(self.refused(run_moves.route_ticket, h.a, "01", **fields)))
+
     def test_route_is_checked_and_seen_in_status(self):
         h = self.project()
         h.write("tickets/F1-fix.md", test_ap.ticket("F1", "Ремонт", "R01", "—", ["src/core/"], 1))

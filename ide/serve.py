@@ -6,6 +6,7 @@ if sys.version_info < (3, 11):
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
+import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import secrets  # noqa: E402
@@ -21,14 +22,25 @@ for _folder in (str(IDE), str(IDE.parent / "skills" / "shopfloor" / "tools")):
 
 import brand  # noqa: E402
 import claude_stream  # noqa: E402
+import engine  # noqa: E402
+import executors  # noqa: E402
 import firstrun  # noqa: E402
 import home  # noqa: E402
 import plan  # noqa: E402
 import run_core  # noqa: E402
+import run_moves  # noqa: E402
+import views  # noqa: E402
 import web  # noqa: E402
 
-ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore")
+ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route")
 STOP_WAIT = 20                # сек.: вежливая остановка модели — до 5 с на итог и 10 с на выход
+
+
+def _limits(value):
+    """Пределы с кнопки запуска: все поля, числа больше нуля, где нужно — целые."""
+    return (isinstance(value, dict) and set(value) == {key for key, *_ in engine.FIELDS}
+            and all(type(value[key]) in ((int,) if kind is int else (int, float)) and 0 < value[key] < math.inf
+                    for key, _, kind, _ in engine.FIELDS))
 
 
 class App:
@@ -39,7 +51,8 @@ class App:
         self.base = os.path.join(self.project, brand.FOLDER)
         self.boot = secrets.token_hex(8)         # страница отличает по нему черновики прошлого запуска
         self.lock = threading.Lock()
-        self.engine = self.thread = self.last = self.checks = None
+        self.engine = self.thread = self.last = self.checks = self.choices = None
+        self.routes = engine.Routes()            # смены модели из таблицы плана, ещё не записанные движком
         self.running, self.spent = False, []
 
     def state(self):
@@ -58,18 +71,75 @@ class App:
                              else sum(getattr(u, key) or 0 for u in self.spent))       # нет данных — не ноль
         why, left = (self.engine.why, self.engine.left) if self.engine else ({}, None)
         waiting = (run or {}).get("waiting")
+        rows = self._table(run) if run else []
+        build = phase == "build" and bool(rows)                   # менять и запускать есть что только тогда
         return {
+            "choices": self._choices() if build else None, "limits": engine.defaults(run) if build else None,
             "boot": self.boot, "project": self.project, "problem": problem, "phase": phase,
             "checks": self.checks, "repo": firstrun.repo(self.project), "planners": list(plan.PLANNERS),
             "title": run and (run["run"]["title"] or run["run"]["slug"]),
             "running": self.running, "stopping": self.running and self.hub.stop.is_set(), "last": self.last,
-            "tickets": [{"id": tk["id"], "title": tk["title"], "status": tk["status"], "why": why.get(tk["id"], "")}
-                        for tk in run["tickets"]] if run else [],
+            "tickets": [dict(tk, why=why.get(tk["id"], "")) for tk in rows],
             "waiting": waiting and {k: waiting.get(k) for k in ("kind", "note", "since")},
             "aside": self._aside(),
             "spend": {"runs": len(self.spent), "tokens": spent("tokens"), "usd": spent("usd"),
                       "no_data": sum(u.tokens is None for u in self.spent)},
             "left": left}
+
+    def _table(self, run):
+        """Строки таблицы плана. План не читается — строки без маршрута: прогон виден всё равно."""
+        try:
+            rows = views.plan_rows(self.project)
+        except Exception:
+            rows = [dict.fromkeys(views.COLUMNS, "") | {k: tk[k] for k in ("id", "title", "status")}
+                    for tk in run["tickets"]]
+        key = run_moves.run_id(run["run"])
+        waiting = dict(self.routes.pending)                        # копия: движок в это время убирает записанные
+        for row in rows:
+            chosen = waiting.get((key, row["id"]))
+            row["pending"] = chosen and {"model": chosen[0], "effort": chosen[1]}
+        return rows
+
+    def _choices(self):
+        """Что можно выбрать в таблице — из `probe()` программы; спрашивается один раз."""
+        if not self.choices:
+            probe = executors.get("claude", self.find).probe(self.project)
+            self.choices = {"models": list(probe.models), "efforts": list(probe.efforts)}
+        return self.choices
+
+    def _route(self, ticket, model, effort):
+        """Смена модели у неначатого таска; зовётся под `self.lock`."""
+        with self.routes.lock:                                     # после него движок таск уже взял или ещё нет
+            state = run_core.read(self.base)
+            tk = next((x for x in (state or {}).get("tickets") or [] if x["id"] == ticket), None)
+            if state and plan.current(self.project, state):          # план ещё не готов
+                return {"ok": False, "error": "bad-request"}
+            if not tk or tk["status"] != "pending" or state.get("finishedAt"):
+                return {"ok": False, "error": "started"}
+            key = (run_moves.run_id(state), ticket)
+            self.routes.pending[key] = (model, effort)
+        if not self.running:
+            error = self._flush()
+            if error:
+                self.routes.pending.pop(key, None)
+                return {"ok": False, "error": error}
+        return {"ok": True}
+
+    def _flush(self):
+        """Прогон стоит: записать отложенные смены через движок → "" или причина отказа."""
+        if not self.routes.pending:
+            return ""
+        writer = self._engine()
+        try:
+            writer.write_routes()
+        except (engine.Stop, *writer.refusals) as exc:
+            return run_core.redact_secrets(str(exc))[0]
+        return ""
+
+    def _engine(self):
+        built = plan.Planning(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
+        built.routes = self.routes
+        return built
 
     def _aside(self):
         try:
@@ -80,9 +150,12 @@ class App:
     def action(self, name, data):
         """Кнопка страницы → {"ok", "error"?}."""
         ticket, task, model = data.get("ticket"), data.get("task", ""), data.get("model", "sonnet")
-        if name not in ACTIONS or name in ("return", "restore") and not (
+        effort, limits = data.get("effort"), data.get("limits")
+        if name not in ACTIONS or name in ("return", "restore", "route") and not (
                 isinstance(ticket, str) and re.fullmatch(r"[A-Za-z0-9]{1,10}(\.[0-9]{1,3})?", ticket)) or not (
-                isinstance(task, str) and isinstance(model, str) and model in plan.PLANNERS):
+                isinstance(task, str) and isinstance(model, str)) or name == "plan" and model not in plan.PLANNERS or (
+                name == "route" and not (model in self._choices()["models"] and effort in self._choices()["efforts"])) or (
+                "limits" in data and not _limits(limits)):
             return {"ok": False, "error": "bad-request"}
         if name == "check":                                    # модель не вызывается, прогон не нужен
             self._check()
@@ -94,6 +167,8 @@ class App:
                 self.hub.close()
                 self.hub.emit("run", {"state": "stopping", "code": None, "reason": ""})
                 return {"ok": True}
+            if name == "route":                                # и по ходу сборки
+                return self._route(ticket, model, effort)
             if self.running:
                 return {"ok": False, "error": "running"}
             self.running, self.last = True, None
@@ -101,7 +176,8 @@ class App:
             self.hub.emit("run", {"state": "started", "code": None, "reason": ""})
             call = {"return": {"return_ticket": ticket}, "restore": {"restore": ticket}, "repo": {"repo": True},
                     "plan": {"plan": {"task": task, "model": model}}}.get(name, {})
-            self.thread = threading.Thread(target=self._run, args=(call,), daemon=True)
+            self.thread = threading.Thread(target=self._run, args=(call, limits if name == "build" else None),
+                                           daemon=True)
             self.thread.start()
             return {"ok": True}
 
@@ -113,10 +189,11 @@ class App:
         if self.state()["phase"] == "planning":
             self.action("plan", {})
 
-    def _run(self, call):
+    def _run(self, call, limits=None):
         code = 1
         try:
-            self.engine = plan.Planning(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
+            self.engine = self._engine()
+            self.engine.limits = limits
             self.engine.spent = self.spent                     # расход — за всё время окна
             self.engine.repo_made = self._check
             code = self.engine.run(**call)
@@ -126,6 +203,12 @@ class App:
             with self.lock:                                    # причина остановки — последнее, что сказал движок
                 self.last = {"code": code, "reason": self.hub.last if code == 1 else ""}
                 self.running = False
+                try:                                           # смены, которые движок не успел записать
+                    error = self._flush()
+                except Exception as exc:
+                    error = type(exc).__name__
+                if error:
+                    self.hub.say("смена модели пока не записана: %s" % error)
                 self.hub.emit("run", dict(self.last, state="finished"))
 
     def shutdown(self, wait=STOP_WAIT):

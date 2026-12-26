@@ -9,6 +9,11 @@
   let boot = "", seen = 0, state = null, timer = 0;
   // лента внизу: новые строки прокручивают её, пока человек не ушёл выше
   let follow = true;
+  // по чему нарисована таблица плана
+  let drawn = "";
+  const LIMITS = ["runs", "minutes", "tokens", "usd", "hours"], WHOLE = ["runs", "tokens"];
+  // поле предела по имени
+  const limits = {};
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -295,16 +300,15 @@
     drawTop();
     $("title").textContent = state.title || T.title;
     $("project").textContent = state.project;
-    const begun = state.tickets.some((x) => !["pending", "done", "failed"].includes(x.status));
-    const planning = state.phase === "planning";
-    $("start").textContent = planning ? T.resumePlan : begun ? T.resume : T.start;
-    $("start").hidden = state.running || !planning && state.tickets.every((x) => x.status === "done");
+    $("start").textContent = T.resumePlan;
+    $("start").hidden = state.running || state.phase !== "planning";
     $("stop").hidden = !state.running;
     $("stop").disabled = state.stopping;
     drawFirst();
     drawOutcome();
     drawWaiting();
     drawTickets();
+    drawLaunch();
     drawSpend();
     scrollFeed();
   }
@@ -376,19 +380,112 @@
     return button;
   }
 
+  const word = (words, key) => (Object.hasOwn(words, key) ? words[key] : key || "");
+
+  function drawRow(x) {
+    const row = el("tr", "ticket " + x.status);
+    const task = el("th");
+    task.scope = "row";
+    task.append(el("span", "num", x.id), el("span", "name", x.title || ""),
+      el("span", "badge", T.statuses[x.status] || x.status));
+    if (x.why) task.append(el("p", "quiet", x.why));
+    if (x.status === "failed") task.append(actionButton(T.returnTicket, { name: "return", ticket: x.id }));
+    const does = el("td");
+    const now = x.pending || x;
+    if (x.status === "pending" && state.choices) {
+      const pick = (values, value, words, label) => {
+        const select = el("select");
+        select.setAttribute("aria-label", label + " " + x.id);
+        // нынешнее значение видно, даже если выбрать его заново нельзя
+        for (const name of values.includes(value) ? values : [value, ...values]) {
+          const option = el("option", "", word(words, name));
+          option.value = name;
+          option.disabled = !values.includes(name);
+          select.append(option);
+        }
+        select.value = value;
+        does.append(select);
+        return select;
+      };
+      const model = pick(state.choices.models, now.model, T.models, T.model);
+      const effort = pick(state.choices.efforts, now.effort, {}, T.effort);
+      const change = async () => {
+        await act({ name: "route", ticket: x.id, model: model.value, effort: effort.value });
+        // при отказе список вернётся к тому, что есть
+        drawn = "";
+      };
+      model.addEventListener("change", change);
+      effort.addEventListener("change", change);
+    } else if (now.model) does.append(el("span", "", word(T.models, now.model) + " · " + now.effort));
+    if (x.pending) does.append(el("p", "waits", T.pendingChange));
+    if (x.advised_model) does.append(el("p", "quiet", T.advised + " " + word(T.models, x.advised_model) + " · " + x.advised_effort));
+    row.append(task, el("td", "", word(T.difficulties, x.difficulty)), does,
+      el("td", "", x.reviewer ? word(T.models, x.reviewer) + " " + T.afterLanding : T.checkOnly), el("td", "", x.reason || ""));
+    return row;
+  }
+
   function drawTickets() {
-    $("tickets").replaceChildren(...state.tickets.map((x) => {
-      const line = el("li", "ticket " + x.status);
-      line.append(el("span", "num", x.id), el("span", "name", x.title || ""),
-        el("span", "badge", T.statuses[x.status] || x.status));
-      if (x.why) line.append(el("p", "quiet", x.why));
-      if (x.status === "failed") line.append(actionButton(T.returnTicket, { name: "return", ticket: x.id }));
-      return line;
-    }));
+    // только по изменению: перерисовка закрывала бы открытый список выбора
+    const key = JSON.stringify([state.tickets, state.choices, state.running]);
+    if (key !== drawn) {
+      drawn = key;
+      $("tickets").replaceChildren(...state.tickets.map(drawRow));
+    }
+    $("plan-table").hidden = !state.tickets.length;
     show($("problem"), state.problem || (state.tickets.length ? "" : T.noTasks));
     $("aside").hidden = !state.aside.length;
     $("aside").replaceChildren(el("h3", "", T.asideTitle),
       ...state.aside.map((x) => actionButton(T.restore + " " + x, { name: "restore", ticket: x })));
+  }
+
+  // ── пределы и запуск ──
+
+  const limitsKey = () => "sf-ide:" + boot + ":limits";
+
+  // набранное в полях переживает перезагрузку, как задача и черновики
+  function typed(value) {
+    try {
+      if (value === undefined) return JSON.parse(localStorage.getItem(limitsKey())) || {};
+      localStorage.setItem(limitsKey(), JSON.stringify(value));
+    } catch { /* хранилище выключено */ }
+    return {};
+  }
+
+  // → пределы числами или null, пока не все названы
+  function limitValues() {
+    const values = {};
+    for (const name of LIMITS) {
+      const text = limits[name].value.trim().replace(",", "."), value = Number(text);
+      if (!text || !(value > 0) || !Number.isFinite(value) || WHOLE.includes(name) && !Number.isInteger(value)) return null;
+      values[name] = value;
+    }
+    return values;
+  }
+
+  function drawLaunch() {
+    const open = state.phase === "build" && !state.running && Boolean(state.limits)
+      && state.tickets.some((x) => x.status !== "done");
+    $("launch").hidden = !open;
+    if (!open) return;
+    const saved = typed();
+    for (const name of LIMITS) {
+      if (!limits[name]) {
+        const label = el("label", "limit"), input = el("input");
+        input.inputMode = "decimal";
+        input.addEventListener("input", () => {
+          typed({ ...typed(), [name]: input.value });
+          $("go").disabled = !limitValues();
+        });
+        label.append(el("span", "", T.limitNames[name]), input);
+        limits[name] = input;
+        $("limits").append(label);
+      }
+      const value = name in saved ? saved[name] : String(state.limits[name]);
+      if (limits[name].value !== value) limits[name].value = value;
+    }
+    const begun = state.tickets.some((x) => !["pending", "done", "failed"].includes(x.status));
+    $("go").textContent = begun ? T.resume : T.start;
+    $("go").disabled = !limitValues();
   }
 
   function drawSpend() {
@@ -431,7 +528,12 @@
       const feed = $("feed");
       follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     });
-    $("start").addEventListener("click", () => act({ name: state.phase === "planning" ? "plan" : "build" }));
+    $("start").addEventListener("click", () => act({ name: "plan" }));
+    $("launch").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const values = limitValues();
+      if (values) act({ name: "build", limits: values });
+    });
     $("check").addEventListener("click", () => act({ name: "check" }));
     $("repo").addEventListener("click", () => act({ name: "repo" }));
     $("task").addEventListener("input", () => {

@@ -819,8 +819,9 @@ def opus_repair_entry(base, name):
 
 
 def route_to(base, state, ids, provider=None, model=None, effort=None, reason=None, capabilities=None, policy=None,
-             scores=None):
-    """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON."""
+             scores=None, planned=False):
+    """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON.
+    `planned` — смена модели у неначатого таска обычного прогона: маршрут без профиля."""
     scores_arg = scores
     cap = capabilities or os.path.join(base, "model-capabilities.json")
     known = {t["id"]: t for t in state.get("tickets") or []}
@@ -830,6 +831,13 @@ def route_to(base, state, ids, provider=None, model=None, effort=None, reason=No
             raise RunError("таска %s нет — сначала `ap.py tickets`" % i)
         if state.get("sequentialHost"):
             raise RunError("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
+        if planned:
+            if state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"):
+                raise RunError("route: в строгом прогоне модель так не меняется")
+            if tk.get("status") != "pending":
+                raise RunError("route: таск %s уже взят: модель меняется, только пока он не начат" % i)
+            if provider not in (None, "anthropic"):
+                raise RunError("route: у неначатого таска обычного прогона только модели Claude")
         policy_path = None
         policy_relative = None
         policy_digest = None
@@ -871,13 +879,14 @@ def route_to(base, state, ids, provider=None, model=None, effort=None, reason=No
                 raise RunError("route: профиль агента ремонта отсутствует или изменён")
             tk.pop("plannedRouting", None)
             continue
-        if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
-            # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
+        if planned or (not state.get("strictRouting") and re.fullmatch(r"F\d+", i)
+                       and provider in (None, "anthropic")):
+            # Fix-таск обычного прогона и `planned`: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
             # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
             import model_router
             if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
                        for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
-                raise RunError("route: fix-таск %s требует --model --effort --reason" % i)
+                raise RunError("route: таск %s требует --model --effort --reason" % i)
             if not model_router.is_allowed_subagent_model(
                     model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
                 raise RunError("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "

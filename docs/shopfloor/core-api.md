@@ -165,6 +165,7 @@ stays due.
 
 ```python
 run_moves.route_ticket(base, "F1", model="sonnet", effort="high", reason="repair after review")
+run_moves.route_ticket(base, "03", model="sonnet", effort="high", reason="chosen", planned=True)
 run_land.move_tree(base, "03", "prepare")                    # a worktree for the ticket; its path is worktree.cwd in status
 run_land.move_tree(base, "03", "verify", suite="test_calc.py", seconds=90)
 run_land.move_tree(base, "03", "land")                       # finalize and land need tests="34/0" outside strict and sequential runs
@@ -173,6 +174,9 @@ run_land.move_tree(base, "03", "land")                       # finalize and land
 `route_ticket` takes the options of `ap.py ticket NN route`: `provider`, `capabilities`, `policy` and `scores` are for the
 planned tickets of a strict run and write an agent profile into the project. Opus needs the approval of the user, Fable is
 always refused. The program starts the agent itself, with `route` from `status`.
+
+`planned=True` changes the model of a `pending` ticket in an ordinary run: the route is written without an agent profile. A
+ticket in any other status and a strict run are `RunError`. `ap.py ticket NN route` does not pass it.
 
 `move_tree` takes the steps of `ap.py worktree`: `prepare`, `status`, `verify`, `finalize`, `land`, `release`, `recover`. The order
 is prepare, `move_ticket` start, the agent works in `cwd`, verify, finalize, land, `move_ticket` done with the commit, release.

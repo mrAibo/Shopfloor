@@ -44,9 +44,22 @@
     </form>
     <section id="work">
       <h2 data-t="tasks"></h2>
-      <ol id="tickets"></ol>
+      <div class="scroll">
+        <table id="plan-table" hidden>
+          <thead><tr><th scope="col" data-t="colTask"></th><th scope="col" data-t="colDifficulty"></th>
+            <th scope="col" data-t="colDoes"></th><th scope="col" data-t="colChecks"></th>
+            <th scope="col" data-t="colWhy"></th></tr></thead>
+          <tbody id="tickets"></tbody>
+        </table>
+      </div>
       <p id="problem" class="quiet" hidden></p>
       <div id="aside" hidden></div>
+      <form id="launch" novalidate hidden>
+        <h3 data-t="limits"></h3>
+        <div id="limits"></div>
+        <p class="quiet" data-t="limitsNote"></p>
+        <button id="go" type="submit" class="main"></button>
+      </form>
     </section>
     <section>
       <h2 data-t="spend"></h2>
