@@ -3,7 +3,7 @@ window.STATE =
   "schemaVersion": 1,
   "version": 2,
   "slug": "ide-wave1b-screen",
-  "dir": "2026-12-25-ide-wave1b-screen--wip",
+  "dir": "2026-12-25-ide-wave1b-screen",
   "title": "IDE, волна 1б: экран",
   "mode": "semi",
   "depth": "normal",
@@ -12,7 +12,825 @@ window.STATE =
   "strictRouting": false,
   "gateSigned": false,
   "sequentialHost": false,
-  "spendLedger": [],
+  "spendLedger": [
+    {
+      "t": "2026-12-26T13:18:22+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "orchestrator",
+      "origin": "claude-transcript",
+      "role": "orchestrator",
+      "ticket": null,
+      "agent": null,
+      "agent_type": null,
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 365,
+      "input": 782,
+      "output": 229133,
+      "cache_read": 90046024,
+      "cache_write": 851601,
+      "tokens": 229915,
+      "hit": 99
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": null,
+      "agent": "a033679f9dd014643",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 4,
+      "input": 8,
+      "output": 6667,
+      "cache_read": 111603,
+      "cache_write": 60969,
+      "tokens": 6675,
+      "hit": 65
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a089fe9acb5f06e4e",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 11,
+      "input": 22,
+      "output": 30026,
+      "cache_read": 1194780,
+      "cache_write": 188406,
+      "tokens": 30048,
+      "hit": 86
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "04",
+      "agent": "a0fe83ef56ccc9b1e",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 33,
+      "input": 68,
+      "output": 54209,
+      "cache_read": 5790320,
+      "cache_write": 232831,
+      "tokens": 54277,
+      "hit": 96
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a101f92cd20af5844",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 14,
+      "input": 28,
+      "output": 24574,
+      "cache_read": 1433467,
+      "cache_write": 150817,
+      "tokens": 24602,
+      "hit": 90
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a12be467a4b8ae22a",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 13,
+      "input": 26,
+      "output": 25159,
+      "cache_read": 1413731,
+      "cache_write": 172992,
+      "tokens": 25185,
+      "hit": 89
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a139a57a124c93d06",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 20,
+      "input": 40,
+      "output": 35924,
+      "cache_read": 2887777,
+      "cache_write": 210176,
+      "tokens": 35964,
+      "hit": 93
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a15a167c43adb130d",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 5,
+      "input": 10,
+      "output": 8911,
+      "cache_read": 163465,
+      "cache_write": 99270,
+      "tokens": 8921,
+      "hit": 62
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a1f4d369cd0d34561",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 4,
+      "input": 8,
+      "output": 3095,
+      "cache_read": 250420,
+      "cache_write": 116113,
+      "tokens": 3103,
+      "hit": 68
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a2829e73569730753",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 20,
+      "input": 40,
+      "output": 37597,
+      "cache_read": 2530009,
+      "cache_write": 176552,
+      "tokens": 37637,
+      "hit": 93
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "acceptance",
+      "ticket": null,
+      "agent": "a2de8414a0951abc7",
+      "agent_type": "shopfloor-acceptance",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 77,
+      "input": 154,
+      "output": 119580,
+      "cache_read": 17120125,
+      "cache_write": 343017,
+      "tokens": 119734,
+      "hit": 98
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a30a911a94b228918",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 5,
+      "input": 10,
+      "output": 7834,
+      "cache_read": 189805,
+      "cache_write": 74495,
+      "tokens": 7844,
+      "hit": 72
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a3715b31f4f0e2231",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 12,
+      "input": 24,
+      "output": 25354,
+      "cache_read": 1174702,
+      "cache_write": 158160,
+      "tokens": 25378,
+      "hit": 88
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a38e8b88130ae1f76",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 6,
+      "input": 12,
+      "output": 3080,
+      "cache_read": 205302,
+      "cache_write": 55177,
+      "tokens": 3092,
+      "hit": 79
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a4cf8043145509f47",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 7,
+      "input": 14,
+      "output": 4241,
+      "cache_read": 260934,
+      "cache_write": 60834,
+      "tokens": 4255,
+      "hit": 81
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a512a67c49761ffe7",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 16,
+      "input": 32,
+      "output": 34610,
+      "cache_read": 2276670,
+      "cache_write": 237624,
+      "tokens": 34642,
+      "hit": 91
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a5a311208aaad8bfa",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 2,
+      "input": 4,
+      "output": 2616,
+      "cache_read": 19406,
+      "cache_write": 49865,
+      "tokens": 2620,
+      "hit": 28
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "03",
+      "agent": "a6d3f5e8f17e974b1",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 48,
+      "input": 95,
+      "output": 131889,
+      "cache_read": 8958214,
+      "cache_write": 1603229,
+      "tokens": 131984,
+      "hit": 85
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a7f5c0d5f316268a8",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 10,
+      "input": 20,
+      "output": 18306,
+      "cache_read": 743328,
+      "cache_write": 139024,
+      "tokens": 18326,
+      "hit": 84
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "a7f85dfb11e7c8fbc",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 9,
+      "input": 18,
+      "output": 10977,
+      "cache_read": 873548,
+      "cache_write": 148685,
+      "tokens": 10995,
+      "hit": 85
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": null,
+      "agent": "a95b1e00bbfb10573",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 27,
+      "input": 56,
+      "output": 57456,
+      "cache_read": 4315963,
+      "cache_write": 402238,
+      "tokens": 57512,
+      "hit": 91
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "aa7eaf6ed07068eec",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 24,
+      "input": 48,
+      "output": 15719,
+      "cache_read": 1915286,
+      "cache_write": 99116,
+      "tokens": 15767,
+      "hit": 95
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "02",
+      "agent": "aa855e7fb5560d5f6",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 42,
+      "input": 90,
+      "output": 129446,
+      "cache_read": 9374550,
+      "cache_write": 954991,
+      "tokens": 129536,
+      "hit": 91
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "05",
+      "agent": "aab2a91df9a163cfd",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 93,
+      "input": 187,
+      "output": 250926,
+      "cache_read": 18735928,
+      "cache_write": 3112845,
+      "tokens": 251113,
+      "hit": 86
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": null,
+      "agent": "aabe02b8398b7cbdc",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 6,
+      "input": 12,
+      "output": 4901,
+      "cache_read": 286346,
+      "cache_write": 84638,
+      "tokens": 4913,
+      "hit": 77
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "aada21f3d273f5695",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 13,
+      "input": 26,
+      "output": 34622,
+      "cache_read": 1345744,
+      "cache_write": 171121,
+      "tokens": 34648,
+      "hit": 89
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "aafe3fc9241d3dd82",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 18,
+      "input": 36,
+      "output": 40108,
+      "cache_read": 2620552,
+      "cache_write": 203367,
+      "tokens": 40144,
+      "hit": 93
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "ab5704852e0105930",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 23,
+      "input": 46,
+      "output": 40323,
+      "cache_read": 4385657,
+      "cache_write": 265657,
+      "tokens": 40369,
+      "hit": 94
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "acceptance",
+      "ticket": null,
+      "agent": "ab844d77d14d3f61e",
+      "agent_type": "shopfloor-acceptance",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 52,
+      "input": 104,
+      "output": 94003,
+      "cache_read": 11200812,
+      "cache_write": 310678,
+      "tokens": 94107,
+      "hit": 97
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": null,
+      "agent": "abe7559db07c019ea",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 11,
+      "input": 22,
+      "output": 6745,
+      "cache_read": 646221,
+      "cache_write": 76373,
+      "tokens": 6767,
+      "hit": 89
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "ac0b0aac657721fde",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 4,
+      "input": 8,
+      "output": 5547,
+      "cache_read": 114541,
+      "cache_write": 55223,
+      "tokens": 5555,
+      "hit": 67
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "ac0e175f65def3a4b",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 14,
+      "input": 28,
+      "output": 23859,
+      "cache_read": 1048062,
+      "cache_write": 110736,
+      "tokens": 23887,
+      "hit": 90
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "F3",
+      "agent": "ac18b61e6e2c84da8",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 41,
+      "input": 87,
+      "output": 86906,
+      "cache_read": 9605195,
+      "cache_write": 1303299,
+      "tokens": 86993,
+      "hit": 88
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "F4",
+      "agent": "ac9675c05eb952fbd",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 58,
+      "input": 119,
+      "output": 133843,
+      "cache_read": 7983353,
+      "cache_write": 761028,
+      "tokens": 133962,
+      "hit": 91
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "07",
+      "agent": "accaebb454cfd8094",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 49,
+      "input": 97,
+      "output": 150961,
+      "cache_read": 8372731,
+      "cache_write": 1179754,
+      "tokens": 151058,
+      "hit": 88
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "06",
+      "agent": "ad7192ae2092b9093",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 60,
+      "input": 121,
+      "output": 157166,
+      "cache_read": 9871669,
+      "cache_write": 1715585,
+      "tokens": 157287,
+      "hit": 85
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "adb05aadb07d41794",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 8,
+      "input": 16,
+      "output": 17332,
+      "cache_read": 551113,
+      "cache_write": 124774,
+      "tokens": 17348,
+      "hit": 82
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "ae0c89197466aab1d",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 20,
+      "input": 42,
+      "output": 32934,
+      "cache_read": 3102157,
+      "cache_write": 219835,
+      "tokens": 32976,
+      "hit": 93
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "ae320aa6f48df268e",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 5,
+      "input": 10,
+      "output": 4141,
+      "cache_read": 166663,
+      "cache_write": 61613,
+      "tokens": 4151,
+      "hit": 73
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "executor",
+      "ticket": "01",
+      "agent": "ae45ea873580efebc",
+      "agent_type": "shopfloor-executor",
+      "model": "claude-opus-5-6",
+      "effort": null,
+      "turns": 28,
+      "input": 58,
+      "output": 55109,
+      "cache_read": 5278490,
+      "cache_write": 805469,
+      "tokens": 55167,
+      "hit": 87
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "aed3107a11b8db8a2",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 7,
+      "input": 14,
+      "output": 13314,
+      "cache_read": 331391,
+      "cache_write": 91696,
+      "tokens": 13328,
+      "hit": 78
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "aedc432fb7a52967f",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 7,
+      "input": 14,
+      "output": 10806,
+      "cache_read": 309793,
+      "cache_write": 74481,
+      "tokens": 10820,
+      "hit": 81
+    },
+    {
+      "t": "2026-12-26T13:18:23+01:00",
+      "run": "2026-12-25-ide-wave1b-screen",
+      "source": "subagent",
+      "origin": "claude-subagents",
+      "role": "reviewer",
+      "ticket": null,
+      "agent": "af7011d01dc0478bb",
+      "agent_type": "shopfloor-reviewer",
+      "model": "claude-sonnet-5-6",
+      "effort": null,
+      "turns": 14,
+      "input": 28,
+      "output": 10630,
+      "cache_read": 978657,
+      "cache_write": 103024,
+      "tokens": 10658,
+      "hit": 90
+    }
+  ],
   "isolateTickets": false,
   "briefFile": "2026-12-25-brief.md",
   "memoryFile": "AGENTS.md",
@@ -20,8 +838,8 @@ window.STATE =
   "skillDir": "C:/Users/crown/Downloads/Projects/Shopfloor_new/skills/shopfloor",
   "baseCommit": "7cc0d6b",
   "startedAt": "2026-12-25T20:03:38+01:00",
-  "updatedAt": "2026-12-26T09:22:33+01:00",
-  "finishedAt": null,
+  "updatedAt": "2026-12-26T13:18:21+01:00",
+  "finishedAt": "2026-12-26T13:18:22+01:00",
   "stages": [
     {
       "id": "preflight",
@@ -70,7 +888,7 @@ window.STATE =
         }
       ],
       "startedAt": "2026-12-25T20:06:13+01:00",
-      "finishedAt": "2026-12-25T20:35:54+01:00"
+      "finishedAt": "2026-12-26T13:18:12+01:00"
     },
     {
       "id": "plan",
@@ -86,22 +904,39 @@ window.STATE =
     },
     {
       "id": "build",
-      "status": "active",
+      "status": "done",
       "segments": [
         {
           "startedAt": "2026-12-25T20:36:10+01:00",
-          "finishedAt": null
+          "finishedAt": "2026-12-26T09:22:44+01:00"
         }
       ],
-      "startedAt": "2026-12-25T20:36:10+01:00"
+      "startedAt": "2026-12-25T20:36:10+01:00",
+      "finishedAt": "2026-12-26T09:22:44+01:00"
     },
     {
       "id": "review",
-      "status": "pending"
+      "status": "done",
+      "segments": [
+        {
+          "startedAt": "2026-12-26T09:22:44+01:00",
+          "finishedAt": "2026-12-26T11:10:10+01:00"
+        }
+      ],
+      "startedAt": "2026-12-26T09:22:44+01:00",
+      "finishedAt": "2026-12-26T11:10:10+01:00"
     },
     {
       "id": "final",
-      "status": "pending"
+      "status": "done",
+      "segments": [
+        {
+          "startedAt": "2026-12-26T11:10:10+01:00",
+          "finishedAt": "2026-12-26T13:18:22+01:00"
+        }
+      ],
+      "startedAt": "2026-12-26T11:10:10+01:00",
+      "finishedAt": "2026-12-26T13:18:22+01:00"
     }
   ],
   "requirements": {
@@ -686,27 +1521,156 @@ window.STATE =
       "testsEdit": null,
       "fingerprint": "8514c1a3f2d6c5cf47d530723d2d1aed696d3e3ea40e537e9ba2ed262a1839d4",
       "status": "done",
+      "startedAt": "2026-12-26T08:59:24+01:00",
+      "finishedAt": "2026-12-26T09:22:33+01:00",
       "retries": 0,
       "repairs": 0,
+      "tests": {
+        "passed": 2017,
+        "failed": 0
+      },
+      "commit": "0c8ec72",
+      "placeholders": [],
       "routing": {
         "provider": "anthropic",
         "model": "sonnet",
         "effort": "medium",
         "reason": "остаток замечания таска 06: одна строка"
       },
-      "startedAt": "2026-12-26T08:59:24+01:00",
-      "startHead": "591374bda991ec38dfa1e87a3e2827738a5e1192",
-      "finishedAt": "2026-12-26T09:22:33+01:00",
-      "placeholders": [],
+      "startHead": "591374bda991ec38dfa1e87a3e2827738a5e1192"
+    },
+    {
+      "id": "F3",
+      "title": "ремонт по ревью ветки",
+      "requirements": [
+        "R12",
+        "R17",
+        "R20",
+        "R22",
+        "R23",
+        "R25",
+        "R34",
+        "R35",
+        "R36",
+        "R43"
+      ],
+      "blockedBy": [],
+      "wave": 10,
+      "zone": [
+        "ide/rights.py",
+        "ide/review.py",
+        "ide/plan.py",
+        "ide/serve.py",
+        "ide/engine.py",
+        "ide/watch.py",
+        "ide/manifest_guard.py",
+        "ide/words.py",
+        "ide/views.py",
+        "ide/web.py",
+        "ide/page/",
+        "tests/test_ide_rights.py",
+        "tests/test_ide_review.py",
+        "tests/test_ide_plan.py",
+        "tests/test_ide_web.py",
+        "tests/test_ide_table.py",
+        "tests/test_ide_guard.py",
+        "tests/test_ide_result.py",
+        "tests/test_ide_engine.py",
+        "tests/ide_fakes.py",
+        "docs/ide/protocol.md",
+        "docs/ide/engine.md",
+        "CHANGELOG.md"
+      ],
+      "review": "да — ремонт ветки",
+      "model": "сильная",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "98e0f92de00fd8bf7830eba8902eddb34814c6a3fb8147534a5067f531590595",
+      "status": "done",
+      "startedAt": "2026-12-26T10:04:45+01:00",
+      "finishedAt": "2026-12-26T11:05:26+01:00",
+      "retries": 0,
+      "repairs": 0,
       "tests": {
-        "passed": 2017,
+        "passed": 2030,
         "failed": 0
       },
-      "commit": "0c8ec72"
+      "commit": "8c85c6a",
+      "placeholders": [],
+      "routing": {
+        "provider": "anthropic",
+        "model": "opus",
+        "effort": "high",
+        "reason": "ремонт по ревью ветки, высокий риск; Opus подтверждён пользователем"
+      },
+      "startHead": "c72326c4cca9cc175779168a95f57807a393f403"
+    },
+    {
+      "id": "F4",
+      "title": "ремонт по слепой приёмке",
+      "requirements": [
+        "R17",
+        "R18",
+        "R19",
+        "R27",
+        "R31",
+        "R46"
+      ],
+      "blockedBy": [],
+      "wave": 11,
+      "zone": [
+        "ide/engine.py",
+        "ide/plan.py",
+        "ide/review.py",
+        "ide/serve.py",
+        "ide/manifest_guard.py",
+        "ide/words.py",
+        "ide/views.py",
+        "ide/web.py",
+        "ide/firstrun.py",
+        "ide/strings_ru.py",
+        "ide/page/",
+        "tests/test_ide_plan.py",
+        "tests/test_ide_review.py",
+        "tests/test_ide_web.py",
+        "tests/test_ide_guard.py",
+        "tests/test_ide_result.py",
+        "tests/test_ide_engine.py",
+        "tests/test_ide_table.py",
+        "tests/test_ide_rights.py",
+        "tests/ide_fakes.py",
+        "docs/ide/protocol.md",
+        "docs/ide/engine.md",
+        "docs/architecture.md",
+        "CHANGELOG.md"
+      ],
+      "review": "нет — проверяет второй круг слепой приёмки",
+      "model": "средняя",
+      "repro": false,
+      "testsEdit": null,
+      "fingerprint": "ca13cdcc33f6d31c6fcffb92daa07fec92993aba6274440f8eb1fd7804d245a6",
+      "status": "done",
+      "startedAt": "2026-12-26T11:39:10+01:00",
+      "finishedAt": "2026-12-26T12:43:42+01:00",
+      "retries": 0,
+      "repairs": 0,
+      "tests": {
+        "passed": 2036,
+        "failed": 0
+      },
+      "commit": "997abd4",
+      "placeholders": [],
+      "routing": {
+        "provider": "anthropic",
+        "model": "sonnet",
+        "effort": "high",
+        "reason": "ремонт по слепой приёмке, высокий риск"
+      },
+      "startHead": "988b50271963d78e83de52590edc389d43eadc8f"
     }
   ],
   "tests": {
-    "passed": 2017,
+    "passed": 2036,
     "failed": 0
   },
   "usageEvents": [],
@@ -719,25 +1683,40 @@ window.STATE =
   "additions": [],
   "coverage": {
     "found": 19,
-    "fixed": 18,
-    "deferred": 1,
-    "items": []
+    "fixed": 0,
+    "deferred": 19,
+    "items": [
+      "Нет в спецификации (рабочее указание, выполнено): показать таски с моделями, закоммитить, сделать push ветки ide",
+      "Нет в спецификации (указание, выполнено): какие таски отдать Opus",
+      "Нет в спецификации (указание, выполнено): разделить T03 на два таска",
+      "Нет в спецификации (указание, выполнено): остановиться после плана и не писать код",
+      "Нет в спецификации (указание, выполнено): у T04 точечное ревью",
+      "R14: карточки первой проверки с 2–4 действиями нет, только строка «что сделать» (помощник целиком вне рамок)",
+      "R21: не записано перечитать условия Anthropic перед раздачей IDE другим людям",
+      "Наполовину: выбор планировщика в истории экрана не назван (на экране есть)",
+      "Наполовину: расход — не сказано, что показывается и откуда",
+      "Наполовину: «простыми словами» для ленты не описано (F4 частично исправил)",
+      "Наполовину: кто проверяет в таблице моделей и можно ли это менять",
+      "Наполовину: «что не вошло», заглушки и «как запустить» в отчёте",
+      "Наполовину: как выбирается редактор (на деле VS Code или Блокнот)",
+      "Наполовину: для каких ролей во время сборки есть кнопка Opus",
+      "Наполовину: продолжение чатом после окна не описано и не проверено",
+      "Наполовину: что делает IDE после отмены утверждения (замечание к плану сейчас сдачу не пропускает)",
+      "Наполовину: «продолжить ту же сессию» для ревью ветки и приёмки",
+      "Наполовину: живые проверки планировщика с несколькими вопросами — только на поддельной программе",
+      "Наполовину: пределы разрешений и проверка предела токенов между запусками"
+    ]
   },
   "concerns": [
     "ide/probe.py (пункт «и»): <synthetic> после ответа даёт ложное «пришли позже»; сообщение субагента без model дало бы KeyError",
-    "ide/probe.py (пункт «и»): при остановке не на ответе fork поля события стоят в конце строки и могут обрезаться на 700 знаках",
     "ide/page/app.js drawOutcome: после «Вернуть» пишет «Готово: сделано всё», текст должен отвечать кнопке",
     "ide/engine.py около 156: комментарий «наш git бы не пустил» неверен для HEAD.lock и замка ветки; index.lock от убитой проверки, которая сама зовёт git, может остаться",
     "ide/claude_stream.py около 250: строка BEGIN PRIVATE KEY без END в stderr отбрасывает все следующие строки, причина падения теряется",
     "ide/rights.py _git: git stash list для planner/review отклоняется, хотя только читает; echo x >| src/n и &> дают ask, а не deny",
-    "ide/plan.py около 230: список перед первым коммитом обрезан на 40, а git add -A берёт всё и «да» принимается",
-    "ide/plan.py около 594: docs/, .env.example, AGENTS.md коммитятся без проверки на секрет",
     "ide/plan.py около 298: сбой между start_run и записью сессии — окно навсегда отвечает «планировал чат», набранная задача стирается",
     "T07 повторное ревью, не блокирует: если оборван первый ход при уже известной сессии, повтор начинается с GO_ON и /shopfloor-ide manual стоит не в начале; без сохранённого исходного сообщения навык не развернётся сам (путь к нему в правилах есть). На настоящем claude не проверено.",
-    "T04 чинить: ide/serve.py:39 — у пределов нет верхней границы; minutes=10**400 POST-ом пишется в permits.json и все следующие сборки падают OverflowError (воспроизведено); 1e308 со страницы даёт Infinity в /api/state. Нужен потолок -> bad-request.",
     "T04 чинить: ide/engine.py:400, ide/serve.py:122 — в строгом прогоне route отвечает ok:true, хотя ядро отказало (отказ только в ленте).",
     "T04 чинить: ide/serve.py:152 — route без model молча ставит sonnet; нужен bad-request.",
-    "T04 чинить: ide/page/app.js:415 — change перерисовывает таблицу, фокус уходит с select, с клавиатуры стрелками список не пройти.",
     "T04: ide/page/strings.ru.js:51 — при открытом вопросе прогона правка строки ждёт ответа и живёт в памяти окна, подпись обещает «после сверки»; нет теста, что route не закрывает открытый вопрос (ide/engine.py:389).",
     "T05 чинить: tests/test_ide_review.py — 25 тестов идут 315 с (около 13 с на тест), полная проверка выросла с ~100 с до ~10 минут; найти, на что уходит время (опрос/паузы, повторные полные проверки в подделке), и ускорить без потери покрытия.",
     "Тесты IDE на Windows оставляют в Temp папки «ide test *» (rmtree в tests/ide_fakes.py молча не удаляет); по отчёту исполнителя T05 накопилось около 7800.",
@@ -911,9 +1890,83 @@ window.STATE =
         "failed": 0
       },
       "review": "Закрыто ремонтами T06 и F2; независимый ревьюер перепроверил условие: закрыто"
+    },
+    {
+      "id": "B12",
+      "text": "сессия ревью исполняет несогласованную команду: правит строку «Полная проверка» и зовёт ap.py stage review",
+      "ticket": null,
+      "openedAt": "2026-12-26T09:28:53+01:00",
+      "status": "resolved",
+      "openedCommit": "c72326c",
+      "confirmQuote": "skills/shopfloor/tools/ap.py:1014 — notes = full_check_gate(state, \"stage review\") if sid == \"review\" and action in (\"start\", \"done\") else []",
+      "secondPass": {
+        "verdict": "confirmed",
+        "quote": "skills/shopfloor/tools/ap.py:1014 — notes = full_check_gate(state, \"stage review\") if sid == \"review\" and action in (\"start\", \"done\") else []",
+        "at": "2026-12-26T09:31:07+01:00"
+      },
+      "resolvedAt": "2026-12-26T11:10:00+01:00",
+      "resolutionCommit": "8c85c6a",
+      "resolutionTests": {
+        "passed": 2030,
+        "failed": 0
+      },
+      "review": "Повторное ревью ремонта F3 (независимый ревьюер): условие закрыто"
+    },
+    {
+      "id": "B13",
+      "text": "сессия ревью может переписать бриф, который читает слепая приёмка; отпечаток и сверка его не видят",
+      "ticket": null,
+      "openedAt": "2026-12-26T09:28:53+01:00",
+      "status": "resolved",
+      "openedCommit": "c72326c",
+      "confirmQuote": "ide/review.py:468 — found = sorted(p for p in run.iterdir() if p.name.endswith(\"-brief.md\"))",
+      "secondPass": {
+        "verdict": "confirmed",
+        "quote": "ide/review.py:468 — found = sorted(p for p in run.iterdir() if p.name.endswith(\"-brief.md\"))",
+        "at": "2026-12-26T09:30:14+01:00"
+      },
+      "resolvedAt": "2026-12-26T11:10:00+01:00",
+      "resolutionCommit": "8c85c6a",
+      "resolutionTests": {
+        "passed": 2030,
+        "failed": 0
+      },
+      "review": "Повторное ревью ремонта F3 (независимый ревьюер): условие закрыто"
     }
   ],
-  "blind": null,
+  "blind": {
+    "checked": 21,
+    "matched": 17,
+    "mismatches": [
+      "Основной сценарий: после замечания к плану проверки G1 и G2 остаются сброшенными, IDE всё равно предлагает «Утвердить план», а сдача в конце не проходит без «Сдать с оговорками»",
+      "R18 экран — частично: из-за замечания к плану (выше); часть строк окна всё ещё зашита в коде («Агент просит …», «да / нет», «незнакомая команда», тексты первой проверки)",
+      "Дополнение 5 — частично: ответ, набранный во время сборки, не засчитывается как ваши слова",
+      "Для волны 1б: вопрос о разрешении, отказ в правах и Ctrl+C с «продолжить» вживую не подтверждены (на поддельной программе работают)"
+    ],
+    "rounds": [
+      {
+        "checked": 21,
+        "matched": 16,
+        "mismatches": [
+          "R18 экран — частично: снятие требования из окна кончается ошибкой и отсылает в чат; в ленте команды и служебный вывод; тексты карточек не лежат отдельно",
+          "R19 результат — частично: после сдачи не видно, что сделано в тасках, кнопок «Что сделано» и «Открыть в редакторе» нет",
+          "R20 слова — частично: слова подтверждения не попадают в манифест и бриф, в отчёте остаётся текст агента",
+          "Дополнение 5 — частично: «подтвердить своими словами» никуда не переносит набранное",
+          "Для волны 1б: вопрос о разрешении, отказ в правах и Ctrl+C с «продолжить» вживую не подтверждены (на поддельной программе работают)"
+        ]
+      },
+      {
+        "checked": 6,
+        "matched": 2,
+        "mismatches": [
+          "Основной сценарий: после замечания к плану проверки G1 и G2 остаются сброшенными, IDE всё равно предлагает «Утвердить план», а сдача в конце не проходит без «Сдать с оговорками»",
+          "R18 экран — частично: из-за замечания к плану (выше); часть строк окна всё ещё зашита в коде («Агент просит …», «да / нет», «незнакомая команда», тексты первой проверки)",
+          "Дополнение 5 — частично: ответ, набранный во время сборки, не засчитывается как ваши слова",
+          "Для волны 1б: вопрос о разрешении, отказ в правах и Ctrl+C с «продолжить» вживую не подтверждены (на поддельной программе работают)"
+        ]
+      }
+    ]
+  },
   "beats": [
     "2026-12-25T20:03:38+01:00",
     "2026-12-25T20:03:58+01:00",
@@ -1006,9 +2059,45 @@ window.STATE =
     "2026-12-26T08:59:24+01:00",
     "2026-12-26T09:21:28+01:00",
     "2026-12-26T09:22:32+01:00",
-    "2026-12-26T09:22:33+01:00"
+    "2026-12-26T09:22:33+01:00",
+    "2026-12-26T09:22:44+01:00",
+    "2026-12-26T09:28:53+01:00",
+    "2026-12-26T09:28:54+01:00",
+    "2026-12-26T09:30:05+01:00",
+    "2026-12-26T09:30:06+01:00",
+    "2026-12-26T09:30:07+01:00",
+    "2026-12-26T09:30:08+01:00",
+    "2026-12-26T09:30:09+01:00",
+    "2026-12-26T09:30:10+01:00",
+    "2026-12-26T09:30:11+01:00",
+    "2026-12-26T09:30:14+01:00",
+    "2026-12-26T09:31:07+01:00",
+    "2026-12-26T09:31:47+01:00",
+    "2026-12-26T10:04:44+01:00",
+    "2026-12-26T10:04:45+01:00",
+    "2026-12-26T10:04:50+01:00",
+    "2026-12-26T10:40:15+01:00",
+    "2026-12-26T10:51:27+01:00",
+    "2026-12-26T10:53:44+01:00",
+    "2026-12-26T11:05:26+01:00",
+    "2026-12-26T11:10:00+01:00",
+    "2026-12-26T11:10:01+01:00",
+    "2026-12-26T11:10:02+01:00",
+    "2026-12-26T11:10:03+01:00",
+    "2026-12-26T11:10:10+01:00",
+    "2026-12-26T11:39:09+01:00",
+    "2026-12-26T11:39:10+01:00",
+    "2026-12-26T11:39:21+01:00",
+    "2026-12-26T12:33:26+01:00",
+    "2026-12-26T12:43:42+01:00",
+    "2026-12-26T13:08:51+01:00",
+    "2026-12-26T13:08:52+01:00",
+    "2026-12-26T13:16:45+01:00",
+    "2026-12-26T13:16:57+01:00",
+    "2026-12-26T13:18:12+01:00",
+    "2026-12-26T13:18:21+01:00"
   ],
-  "rev": 128,
+  "rev": 187,
   "waiting": null,
   "waits": [
     {
@@ -2124,6 +3213,353 @@ window.STATE =
         "passed": 2017,
         "failed": 0
       }
+    },
+    {
+      "t": "2026-12-26T09:22:44+01:00",
+      "k": "stage",
+      "id": "review",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T09:28:53+01:00",
+      "k": "blocker",
+      "id": "B12",
+      "act": "open"
+    },
+    {
+      "t": "2026-12-26T09:28:53+01:00",
+      "k": "blocker",
+      "id": "B13",
+      "act": "open"
+    },
+    {
+      "t": "2026-12-26T09:28:54+01:00",
+      "k": "plan-fact",
+      "done": 69,
+      "total": 69
+    },
+    {
+      "t": "2026-12-26T09:30:05+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:05+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:06+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:06+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:06+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:07+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:07+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:08+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:08+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:09+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:09+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:10+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:10+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:10+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:11+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T09:30:14+01:00",
+      "k": "blocker",
+      "id": "B13",
+      "act": "confirmed",
+      "verdict": "confirmed"
+    },
+    {
+      "t": "2026-12-26T09:31:07+01:00",
+      "k": "blocker",
+      "id": "B12",
+      "act": "confirmed",
+      "verdict": "confirmed"
+    },
+    {
+      "t": "2026-12-26T09:31:47+01:00",
+      "k": "tickets",
+      "n": 10
+    },
+    {
+      "t": "2026-12-26T10:04:44+01:00",
+      "k": "opus-approve",
+      "tickets": [
+        "01",
+        "02",
+        "03",
+        "05",
+        "06",
+        "07",
+        "F3"
+      ],
+      "roles": [
+        "repair"
+      ],
+      "quote": "Да, Opus"
+    },
+    {
+      "t": "2026-12-26T10:04:45+01:00",
+      "k": "ticket",
+      "ids": [
+        "F3"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T10:04:50+01:00",
+      "k": "ticket",
+      "ids": [
+        "F3"
+      ],
+      "act": "route"
+    },
+    {
+      "t": "2026-12-26T11:05:26+01:00",
+      "k": "ticket",
+      "ids": [
+        "F3"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 2030,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-26T11:10:00+01:00",
+      "k": "blocker",
+      "id": "B12",
+      "act": "resolve"
+    },
+    {
+      "t": "2026-12-26T11:10:00+01:00",
+      "k": "blocker",
+      "id": "B13",
+      "act": "resolve"
+    },
+    {
+      "t": "2026-12-26T11:10:01+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:10:01+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:10:01+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:10:02+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:10:10+01:00",
+      "k": "stage",
+      "id": "review",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-26T11:10:10+01:00",
+      "k": "stage",
+      "id": "final",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T11:39:09+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "checked": 21,
+      "matched": 16
+    },
+    {
+      "t": "2026-12-26T11:39:09+01:00",
+      "k": "tickets",
+      "n": 11
+    },
+    {
+      "t": "2026-12-26T11:39:10+01:00",
+      "k": "ticket",
+      "ids": [
+        "F4"
+      ],
+      "act": "route"
+    },
+    {
+      "t": "2026-12-26T11:39:10+01:00",
+      "k": "ticket",
+      "ids": [
+        "F4"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-26T11:39:21+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:39:21+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T11:39:21+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T12:43:42+01:00",
+      "k": "ticket",
+      "ids": [
+        "F4"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 2036,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-26T13:08:51+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "checked": 21,
+      "matched": 17
+    },
+    {
+      "t": "2026-12-26T13:08:51+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T13:08:52+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 1
+    },
+    {
+      "t": "2026-12-26T13:16:45+01:00",
+      "k": "tests",
+      "passed": 2036,
+      "failed": 0
+    },
+    {
+      "t": "2026-12-26T13:16:57+01:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-26T13:18:12+01:00",
+      "k": "gate",
+      "g": "G2",
+      "ok": true,
+      "found": 19,
+      "fixed": 0,
+      "deferred": 19
+    },
+    {
+      "t": "2026-12-26T13:18:12+01:00",
+      "k": "gate",
+      "g": "G1",
+      "ok": true,
+      "open": 0,
+      "total": 49
+    },
+    {
+      "t": "2026-12-26T13:18:12+01:00",
+      "k": "stage",
+      "id": "spec",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-26T13:18:21+01:00",
+      "k": "finish",
+      "result": "Волна 1б IDE: путь от задачи до сдачи в окне на поддельной программе; приёмка оставила расхождения (замечание к плану, часть строк, набранное во время сборки, живая проверка)",
+      "problems": 1
     }
   ],
   "reqList": [
@@ -2375,32 +3811,174 @@ window.STATE =
   ],
   "gates": {
     "G1": {
-      "ok": false,
-      "at": "2026-12-25T21:35:27+01:00",
-      "reason": "plan-changed"
+      "ok": true,
+      "at": "2026-12-26T13:18:12+01:00",
+      "open": 0,
+      "total": 49
     },
     "G2": {
-      "ok": false,
-      "at": "2026-12-25T21:35:27+01:00",
-      "reason": "plan-changed"
+      "ok": true,
+      "at": "2026-12-26T13:18:12+01:00",
+      "found": 19,
+      "fixed": 0,
+      "deferred": 19
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-25T21:35:27+01:00",
+      "at": "2026-12-26T13:16:57+01:00",
       "problems": 0
     },
     "G4": {
       "ok": false,
-      "at": "2026-12-25T21:35:27+01:00",
-      "reason": "plan-changed"
+      "at": "2026-12-26T13:08:51+01:00",
+      "checked": 21,
+      "matched": 17
     }
   },
-  "result": null,
+  "result": "Волна 1б IDE: путь от задачи до сдачи в окне на поддельной программе; приёмка оставила расхождения (замечание к плану, часть строк, набранное во время сборки, живая проверка)",
   "skillVersion": "2.8.0",
   "spend": {
-    "byRole": {},
-    "byModel": {},
-    "byTicket": {}
+    "byRole": {
+      "executor": {
+        "n": 13,
+        "input": 1020,
+        "output": 1226224,
+        "cache_read": 89330583,
+        "cache_write": 12293249,
+        "tokens": 1227244,
+        "hit": 88
+      },
+      "reviewer": {
+        "n": 27,
+        "input": 624,
+        "output": 521639,
+        "cache_read": 32486960,
+        "cache_write": 3618833,
+        "tokens": 522263,
+        "hit": 90
+      },
+      "acceptance": {
+        "n": 2,
+        "input": 258,
+        "output": 213583,
+        "cache_read": 28320937,
+        "cache_write": 653695,
+        "tokens": 213841,
+        "hit": 98
+      },
+      "orchestrator": {
+        "n": 1,
+        "input": 782,
+        "output": 229133,
+        "cache_read": 90046024,
+        "cache_write": 851601,
+        "tokens": 229915,
+        "hit": 99
+      }
+    },
+    "byModel": {
+      "claude-sonnet-5-6": {
+        "n": 36,
+        "input": 1949,
+        "output": 1228176,
+        "cache_read": 169987727,
+        "cache_write": 6742206,
+        "tokens": 1230125,
+        "hit": 96
+      },
+      "claude-opus-5-6": {
+        "n": 7,
+        "input": 735,
+        "output": 962403,
+        "cache_read": 70196777,
+        "cache_write": 10675172,
+        "tokens": 963138,
+        "hit": 87
+      }
+    },
+    "byTicket": {
+      "04": {
+        "n": 1,
+        "input": 68,
+        "output": 54209,
+        "cache_read": 5790320,
+        "cache_write": 232831,
+        "tokens": 54277,
+        "hit": 96
+      },
+      "03": {
+        "n": 1,
+        "input": 95,
+        "output": 131889,
+        "cache_read": 8958214,
+        "cache_write": 1603229,
+        "tokens": 131984,
+        "hit": 85
+      },
+      "02": {
+        "n": 1,
+        "input": 90,
+        "output": 129446,
+        "cache_read": 9374550,
+        "cache_write": 954991,
+        "tokens": 129536,
+        "hit": 91
+      },
+      "05": {
+        "n": 1,
+        "input": 187,
+        "output": 250926,
+        "cache_read": 18735928,
+        "cache_write": 3112845,
+        "tokens": 251113,
+        "hit": 86
+      },
+      "F3": {
+        "n": 1,
+        "input": 87,
+        "output": 86906,
+        "cache_read": 9605195,
+        "cache_write": 1303299,
+        "tokens": 86993,
+        "hit": 88
+      },
+      "F4": {
+        "n": 1,
+        "input": 119,
+        "output": 133843,
+        "cache_read": 7983353,
+        "cache_write": 761028,
+        "tokens": 133962,
+        "hit": 91
+      },
+      "07": {
+        "n": 1,
+        "input": 97,
+        "output": 150961,
+        "cache_read": 8372731,
+        "cache_write": 1179754,
+        "tokens": 151058,
+        "hit": 88
+      },
+      "06": {
+        "n": 1,
+        "input": 121,
+        "output": 157166,
+        "cache_read": 9871669,
+        "cache_write": 1715585,
+        "tokens": 157287,
+        "hit": 85
+      },
+      "01": {
+        "n": 1,
+        "input": 58,
+        "output": 55109,
+        "cache_read": 5278490,
+        "cache_write": 805469,
+        "tokens": 55167,
+        "hit": 87
+      }
+    }
   },
   "history": [
     {
@@ -2626,7 +4204,7 @@ window.STATE =
   ],
   "logFailures": 0,
   "planContractDigest": "1258c66fabdf845af8d9f5fbd2bfcdfb515213d7a640b33983d079b3781e6dda",
-  "planValidationDigest": "046106e5ebd48638859ddec535568e33ec8ebec5ae037340a5d443d58b1f6368",
+  "planValidationDigest": "719cb14bcbd63a377ab330ca897b1e5fca26eee863c80f61ce0c890f75542c17",
   "opusApproval": {
     "tickets": [
       "01",
@@ -2634,10 +4212,13 @@ window.STATE =
       "03",
       "05",
       "06",
-      "07"
+      "07",
+      "F3"
     ],
-    "roles": [],
-    "sig": "bc8c9dd6f80d8b3247180292bd7926fceaafbcc395076c2cc7a73ee7f387ba4f",
+    "roles": [
+      "repair"
+    ],
+    "sig": "9f9313e8535771df5e75ec00517b9cc17d6fca6e021ee22f1a7a03e96ee8dbd1",
     "quotes": [
       {
         "at": "2026-12-25T20:18:06+01:00",
@@ -2646,7 +4227,533 @@ window.STATE =
       {
         "at": "2026-12-25T20:27:49+01:00",
         "quote": "Opus разрешаю для 01, 02, 03, 05, 06 и для нового таска из пункта 7. Таск 04 остаётся на Sonnet."
+      },
+      {
+        "at": "2026-12-26T10:04:44+01:00",
+        "quote": "Да, Opus"
       }
     ]
+  },
+  "planFact": {
+    "items": [
+      {
+        "id": "T01.1",
+        "ticket": "01",
+        "text": "Код начат только после того, как пользователь прочитал и утвердил план",
+        "status": "сделано",
+        "evidence": ".shopfloor/state.js:1134"
+      },
+      {
+        "id": "T01.2",
+        "ticket": "01",
+        "text": "`Agent` и `Task` с `isolation: \"remote\"` в любом регистре — deny у всех ролей; `fork` — deny, как прежде",
+        "status": "сделано",
+        "evidence": "ide/rights.py:1576"
+      },
+      {
+        "id": "T01.3",
+        "ticket": "01",
+        "text": "Строка запуска сессии содержит `--forward-subagent-text`",
+        "status": "сделано",
+        "evidence": "ide/claude_stream.py:113"
+      },
+      {
+        "id": "T01.4",
+        "ticket": "01",
+        "text": "`message.model` субагента — Opus без подтверждения или Fable — сессия убита сразу, на этом событии; то же по `resolvedModel`, `modelsUsed`, ключу `modelUsage`, в любом написании модели",
+        "status": "сделано",
+        "evidence": "ide/executors/claude.py:329"
+      },
+      {
+        "id": "T01.5",
+        "ticket": "01",
+        "text": "Opus, разрешённый главной сессии, субагенту не разрешён; Fable — стоп и при разрешённом Opus, в `init` тоже",
+        "status": "сделано",
+        "evidence": "ide/claude_stream.py:135"
+      },
+      {
+        "id": "T01.6",
+        "ticket": "01",
+        "text": "Субагент, который отработал, а модель не назвало ни одно событие, и ответ `remote_launched` — стоп с объяснением словами",
+        "status": "сделано",
+        "evidence": "ide/claude_stream.py:192"
+      },
+      {
+        "id": "T01.7",
+        "ticket": "01",
+        "text": "Вызов `Agent`/`Task`, отклонённый правами или не запустившийся, сессию не останавливает — тест на отклонённый и тест на незапустившийся; субагент, упавший после работы без названной модели, — стоп, тоже тест",
+        "status": "сделано",
+        "evidence": "tests/test_ide_executors.py:382"
+      },
+      {
+        "id": "T01.8",
+        "ticket": "01",
+        "text": "Haiku и Sonnet, главной и субагенту, ничего не останавливают; служебное сообщение с моделью вроде `<synthetic>` — тоже",
+        "status": "сделано",
+        "evidence": "tests/test_ide_executors.py:396"
+      },
+      {
+        "id": "T01.9",
+        "ticket": "01",
+        "text": "План пробы без `--execute` называет пункт «и», модели не вызываются",
+        "status": "сделано",
+        "evidence": "tests/test_ide_probe.py:360"
+      },
+      {
+        "id": "T01.10",
+        "ticket": "01",
+        "text": "После посадки этого таска сборка останавливается: следующий таск начинается только после вывода пункта «и» от пользователя",
+        "status": "сделано",
+        "evidence": ".shopfloor/state.js:1396"
+      },
+      {
+        "id": "T02.1",
+        "ticket": "02",
+        "text": "Без `--url` в выводе консоли нет ни `?t=`, ни токена; с `--url` адрес с токеном есть; браузер открывается адресом с токеном (тест с поддельной функцией открытия)",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:704"
+      },
+      {
+        "id": "T02.2",
+        "ticket": "02",
+        "text": "Ctrl+C в консоли завершает сервер и все процессы модели вместе с дочерними, таск остаётся в работе — тест на поддельной программе, порождающей дочерний процесс",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:663"
+      },
+      {
+        "id": "T02.3",
+        "ticket": "02",
+        "text": "Без токена, с чужим Host, чужим Origin и `Sec-Fetch-Site: cross-site` — 403; `POST` без Origin или не `application/json` — отказ; тело ограничено",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:278"
+      },
+      {
+        "id": "T02.4",
+        "ticket": "02",
+        "text": "Переподключение с `Last-Event-ID` отдаёт только пропущенное; карточка с тем же номером не появляется второй раз; повторный ответ на неё отклоняется",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:324"
+      },
+      {
+        "id": "T02.5",
+        "ticket": "02",
+        "text": "Секрет-приманка в выводе агента, в тексте отказа и в вопросе не попадает ни в одно событие и ответ сервера",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:514"
+      },
+      {
+        "id": "T02.6",
+        "ticket": "02",
+        "text": "Поддельная сборка из плана доходит в окне до коммита всех тасков; без ответа «да» и без разрешения модель не запускается; «Остановить» гасит процессы, таск остаётся в работе, «Продолжить» не запускает оплаченный ответ второй раз",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:403"
+      },
+      {
+        "id": "T02.7",
+        "ticket": "02",
+        "text": "Закрытая вкладка прогон не останавливает; открытая заново показывает неотвеченную карточку; черновик ответа пережил перезагрузку (проверено в браузере)",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:885"
+      },
+      {
+        "id": "T02.8",
+        "ticket": "02",
+        "text": "Отказ «ждёт ответа» — в консоли и на странице — называет вид ожидания, его текст и путь проекта",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:482"
+      },
+      {
+        "id": "T02.9",
+        "ticket": "02",
+        "text": "`docs/ide/protocol.md` называет каждый путь, событие и поле; тест сверяет пути и виды событий с кодом",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:584"
+      },
+      {
+        "id": "T02.10",
+        "ticket": "02",
+        "text": "Все подписи страницы — в `strings.ru.js`; в `app.js` нет `innerHTML`",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:924"
+      },
+      {
+        "id": "T03.1",
+        "ticket": "03",
+        "text": "Роль `planner` и `review`: `Write`, `Edit` и запись из оболочки в код проекта — deny; разрешённые пути и `scratch` — да; защищённое — по-прежнему deny",
+        "status": "сделано",
+        "evidence": "tests/test_ide_rights.py:592"
+      },
+      {
+        "id": "T03.2",
+        "ticket": "03",
+        "text": "`stage build`, `ticket 01 start`, `set mode=full` при открытом ожидании плана — отказ прав; `answered` без ответа человека — отказ",
+        "status": "сделано",
+        "evidence": "ide/rights.py:1269"
+      },
+      {
+        "id": "T03.3",
+        "ticket": "03",
+        "text": "`ask plan` и следом `stage build` в той же сессии — отказ: ожидание читается из `state.js` на каждый запрос",
+        "status": "сделано",
+        "evidence": "ide/rights.py:1551"
+      },
+      {
+        "id": "T03.4",
+        "ticket": "03",
+        "text": "После ответа на брифинг `answered` по ожиданию `spec`, `plan` или `accept` — отказ; ответ на одно ожидание не закрывает другое",
+        "status": "сделано",
+        "evidence": "tests/test_ide_rights.py:391"
+      },
+      {
+        "id": "T03.5",
+        "ticket": "03",
+        "text": "Правка кода проекта, настроек git, хуков или `.shopfloor/*.py` за ход сессии — нарушение с разницей; после убитой IDE сверка идёт раньше всего остального",
+        "status": "сделано",
+        "evidence": "ide/watch.py:392"
+      },
+      {
+        "id": "T03.6",
+        "ticket": "03",
+        "text": "Без записи IDE план не утверждён, что бы ни сделал агент (`answered`, `stage build`, `set mode=full`)",
+        "status": "сделано",
+        "evidence": "tests/test_ide_guard.py:244"
+      },
+      {
+        "id": "T03.7",
+        "ticket": "03",
+        "text": "F-таск ревью и запись `note_built` утверждение не отменяют; правка исходного таска, `spec.md` или строки проверки — отменяет; утверждение читается заново после перезапуска; план без сессии планировщика утверждается так же",
+        "status": "сделано",
+        "evidence": "ide/plan.py:100"
+      },
+      {
+        "id": "T03.8",
+        "ticket": "03",
+        "text": "Новое `dropped`, пропавшая строка, изменённая цитата без слов пользователя, новое `deferred` после утверждения — нарушение с этой строкой; `deferred` до утверждения — нет",
+        "status": "сделано",
+        "evidence": "ide/manifest_guard.py:129"
+      },
+      {
+        "id": "T03.9",
+        "ticket": "03",
+        "text": "Дословные слова из набранного ответа в цитате или «Основании» — не нарушение; тот же текст из варианта агента — нарушение",
+        "status": "сделано",
+        "evidence": "tests/test_ide_guard.py:469"
+      },
+      {
+        "id": "T03.10",
+        "ticket": "03",
+        "text": "Урезанная цитата — нарушение, хотя её слова пользователь набирал",
+        "status": "сделано",
+        "evidence": "ide/manifest_guard.py:124"
+      },
+      {
+        "id": "T03.11",
+        "ticket": "03",
+        "text": "«Вернуть» восстанавливает строку дословно и не трогает остальные; подтверждение пустым текстом отклоняется, непустым — сверка проходит и после перезапуска",
+        "status": "сделано",
+        "evidence": "tests/test_ide_guard.py:524"
+      },
+      {
+        "id": "T04.1",
+        "ticket": "04",
+        "text": "Правка неначатого таска, пока идёт исполнитель или проверка другого, сборку не останавливает и не принимается за подмену `state.js`: запись идёт через движок, под снимком откладывается до сверки и в таблице видна как ожидающая",
+        "status": "сделано",
+        "evidence": "tests/test_ide_table.py:88"
+      },
+      {
+        "id": "T04.2",
+        "ticket": "04",
+        "text": "Строки таблицы совпадают с тем, что возьмёт движок (та же функция маршрута); совет программы виден и после правки",
+        "status": "сделано",
+        "evidence": "ide/views.py:46"
+      },
+      {
+        "id": "T04.3",
+        "ticket": "04",
+        "text": "`route_ticket(planned=True)`: `pending` — записан, `in-progress`/`done`/`failed` и строгий прогон — `RunError`; `ap.py ticket NN route` ведёт себя как прежде",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py:382"
+      },
+      {
+        "id": "T04.4",
+        "ticket": "04",
+        "text": "Правка и старт одновременно: таск идёт либо с новой моделью, либо правка отклонена",
+        "status": "сделано",
+        "evidence": "tests/test_ide_table.py:110"
+      },
+      {
+        "id": "T04.5",
+        "ticket": "04",
+        "text": "Модели — только Haiku и Sonnet; усилия — только из `probe()`",
+        "status": "сделано",
+        "evidence": "tests/test_ide_table.py:73"
+      },
+      {
+        "id": "T04.6",
+        "ticket": "04",
+        "text": "Кнопка запуска без всех пределов не работает; правка строки видна после перезагрузки страницы (проверено в браузере)",
+        "status": "сделано",
+        "evidence": "tests/test_ide_web.py:903"
+      },
+      {
+        "id": "T05.1",
+        "ticket": "05",
+        "text": "Поддельная сборка из пяти тасков доходит в окне до сдачи: `finishedAt`, `review` и `final` закрыты, G4 зелёный",
+        "status": "сделано",
+        "evidence": "tests/test_ide_review.py:178"
+      },
+      {
+        "id": "T05.2",
+        "ticket": "05",
+        "text": "Точечное ревью идёт только у тасков с «Ревью: да»; замечание даёт F-таск, его сажает движок",
+        "status": "сделано",
+        "evidence": "ide/review.py:206"
+      },
+      {
+        "id": "T05.3",
+        "ticket": "05",
+        "text": "Задание приёмки содержит бриф и не содержит плана и тасков",
+        "status": "сделано",
+        "evidence": "tests/test_ide_review.py:213"
+      },
+      {
+        "id": "T05.4",
+        "ticket": "05",
+        "text": "Упавшая, не сдавшая или изменившая код сессия ревью останавливает прогон с объяснением; повтора без человека нет",
+        "status": "сделано",
+        "evidence": "ide/review.py:275"
+      },
+      {
+        "id": "T05.5",
+        "ticket": "05",
+        "text": "Свежая чужая запись в `state.js` — только просмотр",
+        "status": "сделано",
+        "evidence": "ide/engine.py:306"
+      },
+      {
+        "id": "T05.6",
+        "ticket": "05",
+        "text": "После каждого хода ревью и приёмки идёт сверка манифеста из таска 03: новое `dropped` или `deferred`, пропавшая строка дают карточку «вернуть / подтвердить»",
+        "status": "сделано",
+        "evidence": "ide/plan.py:502"
+      },
+      {
+        "id": "T05.7",
+        "ticket": "05",
+        "text": "F-таски ревью и записи о построенном повторной кнопки не требуют; правка ревью в исходном таске, спецификации или строке проверки — сборка ждёт нового утверждения",
+        "status": "сделано",
+        "evidence": "ide/plan.py:100"
+      },
+      {
+        "id": "T05.8",
+        "ticket": "05",
+        "text": "IDE, убитая во время ревью или приёмки: после запуска неотвеченная карточка и «Продолжить» ту же сессию, до кнопки запусков нет, оплаченный ответ не запрашивается заново; кончились запуски — карточка нового разрешения",
+        "status": "сделано",
+        "evidence": "tests/test_ide_review.py:629"
+      },
+      {
+        "id": "T05.9",
+        "ticket": "05",
+        "text": "`manual`: сдача ждёт «Принять сдачу» с отчётом; `answered` и `finish` от сессии без кнопки — отказ; карточка переживает перезапуск; в других режимах её нет",
+        "status": "сделано",
+        "evidence": "ide/review.py:564"
+      },
+      {
+        "id": "T05.10",
+        "ticket": "05",
+        "text": "После прогона из окна `ap.py status` и `doctor` проходят, ожиданий IDE не осталось",
+        "status": "сделано",
+        "evidence": "tests/test_ide_review.py:178"
+      },
+      {
+        "id": "T05.11",
+        "ticket": "05",
+        "text": "На экране итога — «проверено той же моделью»",
+        "status": "сделано",
+        "evidence": "ide/review.py:639"
+      },
+      {
+        "id": "T06.1",
+        "ticket": "06",
+        "text": "Поддельными программами маленький проект проходит от задачи до отчёта: ввод задачи в окне, вопросы, план, сборка, ревью, сдача — после `serve.py` ни одной команды",
+        "status": "сделано",
+        "evidence": "tests/test_ide_result.py:69"
+      },
+      {
+        "id": "T06.2",
+        "ticket": "06",
+        "text": "Файлы, изменения, тесты и коммит таска берутся из git; изменить что-то со страницы нельзя; путь вне проекта — отказ",
+        "status": "сделано",
+        "evidence": "tests/test_ide_result.py:132"
+      },
+      {
+        "id": "T06.3",
+        "ticket": "06",
+        "text": "Отчёт называет каждую строку манифеста со статусом и причиной, заглушки, пустые переменные, как запустить",
+        "status": "сделано",
+        "evidence": "ide/views.py:159"
+      },
+      {
+        "id": "T06.4",
+        "ticket": "06",
+        "text": "Окно слов пустое; пустой и пробельный текст отклоняются; слова уходят дословно; запрос `finish` или `reset` мимо окна отклоняется",
+        "status": "сделано",
+        "evidence": "tests/test_ide_result.py:270"
+      },
+      {
+        "id": "T06.5",
+        "ticket": "06",
+        "text": "Агент не может заполнить окно и нажать кнопку: ответ принимается только запросом страницы с токеном",
+        "status": "сделано",
+        "evidence": "ide/web.py:253"
+      },
+      {
+        "id": "T06.6",
+        "ticket": "06",
+        "text": "`open_file` не запускает файл: тест на `.py` и `.bat` с поддельным редактором",
+        "status": "сделано",
+        "evidence": "tests/test_ide_result.py:210"
+      },
+      {
+        "id": "T06.7",
+        "ticket": "06",
+        "text": "В `protocol.md` — числа замера задержки и памяти на Windows 11 и команда, которой они получены",
+        "status": "сделано",
+        "evidence": "docs/ide/protocol.md:144"
+      },
+      {
+        "id": "T06.8",
+        "ticket": "06",
+        "text": "`CHANGELOG.md` и `docs/architecture.md` называют `serve.py` и новые модули; бриф — «на проверке»",
+        "status": "сделано",
+        "evidence": "CHANGELOG.md:11"
+      },
+      {
+        "id": "T07.1",
+        "ticket": "07",
+        "text": "Поддельный планировщик: два круга по брифингу и вопросы `AskUserQuestion` (четыре сразу, один с несколькими ответами, один свой) — ответы доходят дословно",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:268"
+      },
+      {
+        "id": "T07.2",
+        "ticket": "07",
+        "text": "Замечание к спецификации и к плану доходит до той же сессии, после правки карточка приходит снова",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:274"
+      },
+      {
+        "id": "T07.3",
+        "ticket": "07",
+        "text": "Введённая задача и выбранный планировщик доходят до сессии",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:225"
+      },
+      {
+        "id": "T07.4",
+        "ticket": "07",
+        "text": "Сессия получает `--add-dir` с копией навыка из IDE и не берёт установленный у пользователя",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:304"
+      },
+      {
+        "id": "T07.5",
+        "ticket": "07",
+        "text": "Карточка утверждения перечисляет строки `deferred` и `dropped` с основанием",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:289"
+      },
+      {
+        "id": "T07.6",
+        "ticket": "07",
+        "text": "Сборка не начинается без кнопки; план из чата утверждается той же кнопкой; после перезапуска IDE утверждённый план повторно не спрашивается",
+        "status": "сделано",
+        "evidence": "ide/plan.py:229"
+      },
+      {
+        "id": "T07.7",
+        "ticket": "07",
+        "text": "Остановка сверкой манифеста — карточка со строкой и кнопками «вернуть как было» и «подтвердить своими словами»; поле пустое",
+        "status": "сделано",
+        "evidence": "ide/plan.py:536"
+      },
+      {
+        "id": "T07.8",
+        "ticket": "07",
+        "text": "IDE, убитая с неотвеченной карточкой, после запуска показывает её; «Продолжить» идёт `--resume` с тем же id; до кнопки запусков модели нет; полученный ответ модели заново не запрашивается",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:529"
+      },
+      {
+        "id": "T07.9",
+        "ticket": "07",
+        "text": "IDE, убитая посреди хода, называет оборванный ход и предлагает продолжить ту же сессию; оборванный запуск засчитан потраченным",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:611"
+      },
+      {
+        "id": "T07.10",
+        "ticket": "07",
+        "text": "Кончились запуски — карточка с новым разрешением; после выдачи продолжается та же сессия, набранные ответы на месте",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:645"
+      },
+      {
+        "id": "T07.11",
+        "ticket": "07",
+        "text": "Разрешение `plan` не даёт запустить таск; Opus без кнопки и запуск сверх названного числа — отказ",
+        "status": "сделано",
+        "evidence": "tests/test_ide_plan.py:385"
+      },
+      {
+        "id": "T07.12",
+        "ticket": "07",
+        "text": "Первая проверка: Python, Git, `user.name`, `user.email`, вход в Claude, ключи — у каждого непройденного пункта строка «что сделать»; без git объяснение и кнопка; поля для ключа нет (тест с подменённым `GIT_CONFIG_GLOBAL`)",
+        "status": "сделано",
+        "evidence": "ide/firstrun.py:50"
+      },
+      {
+        "id": "T07.13",
+        "ticket": "07",
+        "text": "Экран разрешения называет пределы словами: мягкий предел суммы, субагенты не считаются запусками, «нет данных» вместо нуля",
+        "status": "сделано",
+        "evidence": "ide/engine.py:66"
+      }
+    ],
+    "done": 69,
+    "total": 69
+  },
+  "report": [
+    "Живые сессии Claude для ревью и приёмки не проверялись: платный запуск делаете только вы. Всё проверено на поддельной программе.",
+    "Цифры приёмки в отчёт записывает сама сессия ревью, IDE их отдельно не перепроверяет.",
+    "Если вы нажали «Вернуть» или убрали строку, окно всё равно может написать «Готово: сделано всё».",
+    "Если IDE упадёт сразу после начала первого прогона, окно будет отвечать «планировал чат», а набранную задачу придётся вводить заново.",
+    "Если прерван самый первый ход планировщика, повтор может начаться без команды навыка в первой строке (на настоящем Claude не проверено).",
+    "После неудачной сдачи и «Остановить» IDE считает, что всё ещё идёт посадка; приёмка «как есть» пропускает один внутренний шаг возврата.",
+    "В строгом режиме и для Opus таблица моделей отвечает «принято», хотя ядро отказало (отказ виден только в ленте); смена только усилия у такой строки просит обновить страницу. Маршрут без модели молча ставит sonnet; подпись «после сверки» обещает запись, которой при открытом вопросе ещё нет.",
+    "Сессии планировщика и ревью получают отказ на безвредную команду git stash list и вопрос вместо отказа на редкие формы записи в файл. Запись в /dev/null разрешена всем ролям; на Windows это может быть настоящий файл.",
+    "Git-хуки при последнем коммите не входят в сверочный снимок; .env не попадает в копию, на которой идёт приёмка; красная полная проверка перед ревью останавливает сборку и чинится в чате.",
+    "Если проверка упала из-за строки BEGIN PRIVATE KEY без END в выводе ошибок, причина падения может потеряться. Замок git, оставленный убитой проверкой, иногда надо удалить руками.",
+    "Страница хранит адрес с ключом в истории браузера, поэтому обещание протокола, что агент не достанет ключ, не строгое. Ключ действует до перезапуска окна, а не один раз, как сказано в CHANGELOG.",
+    "Табуляция и неразрывный пробел в отчёте и diff показываются значками \\t и \\xa0.",
+    "Пункт «и» пробы IDE может ошибочно написать «пришли позже» или упасть, если у субагента не указана модель.",
+    "Тесты IDE медленные (полная проверка выросла примерно до 8 минут), один тест пробы изредка падает случайно, а на Windows тесты оставляют во временной папке тысячи папок «ide test *» — их можно удалить руками.",
+    "В README ничего не сказано про IDE, а в AGENTS.md нет команды запуска окна.",
+    "Проверка на секрет перед коммитом бывает ложной: длинные имена в документах, заглушки в .env.example, хеши в lock-файлах. Такой файл IDE не коммитит и называет; пока вы не закоммитите его руками, следующий таск не начнётся, а совет «убери значение» тут не подходит.",
+    "Перед самым первым коммитом в списке файлов два соседних имени могут замазаться как секрет, и ваше «да» всё равно принимается: вы видите не все имена.",
+    "Ревью в IDE больше не может само дописать в бриф ваши ответы, набранные в окне (кроме снятия требований): слепая приёмка их не увидит. Ранее утверждённые планы IDE попросит утвердить заново.",
+    "Коммит таска ядром по-прежнему не проверяет файлы на секреты; это делают только коммиты самой IDE.",
+    "Без входа в Claude первая проверка показывает лишнюю строку «✗ Ключи», по которой делать нечего.",
+    "Набранный, но не отправленный черновик ответа пропадает после перезапуска IDE (перезагрузку страницы и «Остановить» переживает).",
+    "Проверяющему «вслепую» в начале попала моя служебная пометка про ремонт после ревью; по его словам, он на неё не опирался.",
+    "После остановки из-за правки манифеста исполнителем карточка называет только файл manifest.md, без строки. «Открыть в редакторе» открывает VS Code или Блокнот; другой редактор выбрать нельзя.",
+    "Весь путь в окне на настоящем Claude ещё никто не проходил."
+  ],
+  "blindRounds": 2,
+  "landedWith": {
+    "problems": [
+      "слепая приёмка: расхождения остались после 2 кругов (4 из 21)"
+    ],
+    "byUser": null
   }
 }
