@@ -454,7 +454,7 @@ class Planning(engine.Engine):
         room.mkdir(mode=0o700, parents=True, exist_ok=True)
         (room / "tmp").mkdir(exist_ok=True)
         folder = None if role == "acceptance" else skill_copy(room / "skill")[0]      # в навыке приёмке читать нечего
-        full = role == "review" and run_land.full_check_command(self.base, run_core.read(self.base))
+        full = role in ("review", "acceptance") and run_land.full_check_command(self.base, run_core.read(self.base))
         task = executors.Task(prompt, self.book.get("root") or self.project, self.book["model"], EFFORT, role=role,
                               checks=(full,) if full else (), opus=launch.opus, session=self.book["session"],
                               approved=self.approved, add_dir=folder, scratch=str(room / "tmp"),

@@ -110,7 +110,7 @@ BLIND = """Приёмка. Ниже — задача заказчика цели
 Ты в чистой копии репозитория: она уже склонирована, служебных папок сборки в ней нет, и искать их не надо. Наружу ничего не
 отправляй — ни писем, ни оплат, ни публикаций: дойдёт до этого — остановись на шаге перед отправкой и запиши, что дальше не
 проверял. Работаешь один: ни навыков, ни субагентов. Bash — только эти формы, по одной команде, любая другая — отказ:
-%(forms)s. Файлы читай и пиши инструментами Read, Grep, Glob и Write; временное — в `%(scratch)s`.
+%(forms)s.%(check)s Файлы читай и пиши инструментами Read, Grep, Glob и Write; временное — в `%(scratch)s`.
 
 %(what)s
 Не оценивай качество кода, не предлагай улучшений, не ищи оправданий — только факт.
@@ -471,8 +471,10 @@ def _blind(e, state, number):
         brief = _briefs(e, state)
         _stage(e, "final")
         what = WHOLE if number == 1 else _second(e, state)
+        full = run_land.full_check_command(e.base, state)
         _start(e, "acceptance", lambda room: BLIND % {
             "brief": brief, "what": what, "forms": rights.BLIND_FORMS,
+            "check": " Команда проверки проекта, дословно: `%s`." % full if full else "",
             "scratch": os.path.join(room, "tmp").replace("\\", "/")}, round=number)
         e._write_book(root=os.path.join(e.book["room"], "project"), first=e.book["prompt"])
     answered = e.book["step"] == "replied" and e.book["ended"] == "done"

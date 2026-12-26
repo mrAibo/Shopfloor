@@ -212,8 +212,10 @@ class Way(Case):
 
     def test_acceptance_sees_the_brief_and_neither_the_plan_nor_the_tickets(self):
         self.built()
+        full = '"%s" check.py' % sys.executable                  # строка «Полная проверка» проекта-образца
         look = [{"hook": ["Read", {"file_path": str(self.run_folder() / "spec.md")}]},
-                {"hook": ["Bash", {"command": "ls -a"}]}, *SEEN]
+                {"hook": ["Bash", {"command": "ls -a"}]},
+                {"hook": ["Bash", {"command": full}]}, *SEEN]
         self.turns(CLEAN, look, LAND)
         folders, real = [], plan.review._copy
 
@@ -237,8 +239,11 @@ class Way(Case):
         self.assertTrue(os.path.normcase(blind["cwd"]).endswith("project"))
         self.assertNotIn("--add-dir", blind["args"])
         self.assertNotIn("--resume", blind["args"])
-        self.assertEqual([r["verdict"] for r in self.claude.calls("hook")], ["deny", None])
-        self.assertIn("acceptance", [r["scene"]["role"] for r in self.claude.calls("scene")])
+        # команду проверки приёмка знает из задания и прогоняет с карточки
+        scene, = [r["scene"] for r in self.claude.calls("scene") if r["scene"]["role"] == "acceptance"]
+        self.assertEqual(scene["checks"], [full])
+        self.assertIn("`%s`" % full, prompt)
+        self.assertEqual([r["verdict"] for r in self.claude.calls("hook")], ["deny", None, "ask"])
 
     def test_no_brief_stops_before_the_paid_launch(self):
         self.built()
