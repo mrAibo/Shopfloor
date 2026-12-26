@@ -437,6 +437,18 @@ class Dropped(Case):
         self.work("build")
         self.assertIn("не снимать R02", [o["label"] for o in self.cards("Продолжить ")[-1]["options"]])
 
+    def test_a_permit_refused_before_the_start_leaves_the_way_back(self):
+        with mock.patch.object(plan.executors.Claude, "run", side_effect=plan.permits.PermitError("отказ")):
+            self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
+        self.assertEqual((self.record()["step"], self.record()["before"] is None), ("ready", False))
+
+    def test_a_permit_failing_after_the_turn_offers_no_way_back(self):
+        self.turns(self.dropping())
+        with mock.patch.object(plan.permits.Permits, "close", side_effect=plan.permits.PermitError("занят")):
+            self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
+        self.assertEqual(self.rows_of()["R02"]["status"], "dropped")
+        self.assertEqual((self.record()["step"], self.record()["before"]), ("replied", None))
+
     def test_a_drop_once_begun_offers_no_way_back(self):
         self.turns([*self.dropping()[:2], {"say": "смотрю"}, {"interrupt": {}}])
         threading.Thread(target=lambda: (window.wait_for(lambda: "смотрю" in self.output()), time.sleep(0.3),

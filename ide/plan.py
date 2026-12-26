@@ -492,7 +492,8 @@ class Planning(engine.Engine):
             outcome, _ = self._session(NAMES[role][0], task, launch, survey=self._agent_surveys,
                                        opened=lambda ident: self._write_book(session=ident))
         except (executors.ExecutorError, permits.PermitError):
-            self._write_book(step="ready", before=before)     # модель не запускалась
+            if self.book["step"] == "running":                # "replied": ход отработал, отказало закрытие разрешения
+                self._write_book(step="ready", before=before)     # модель не запускалась
             raise
         finally:
             self.turning = False
