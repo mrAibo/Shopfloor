@@ -400,10 +400,12 @@ class Dropped(Case):
         path = (self.run_folder() / "tickets" / "02-t.md").relative_to(self.project).as_posix()
         steps = self.dropping()
         self.turns([steps[0], {"remove": path}, reviewing.ap("tickets"), *steps[1:]])
-        self.stopped(self.say("drop", "R02", WORDS), "изменились после утверждения")
-        self.rules.update({"Согласен": None, "План готов": plan.APPROVE["plan"]})
-        self.assertIn("Согласен", self.work("build"))
-        self.assertEqual((len(self.cards("План готов")), [t["id"] for t in self.state()["tickets"]]), (1, ["01"]))
+        self.rules["План готов"] = None
+        self.assertIn("План готов", self.say("drop", "R02", WORDS))       # сразу карточка нового плана, а не отказ
+        self.assertNotIn("Правка не твоя", self.output())
+        self.rules["План готов"] = plan.APPROVE["plan"]
+        self.done(self.go())
+        self.assertEqual((plan.approved(self.project), [t["id"] for t in self.state()["tickets"]]), (True, ["01"]))
         self.assertEqual((self.record(), len(self.claude.sessions())), (None, 1))        # снятие второй раз не оплачено
 
     def test_the_next_drop_shows_the_changed_plan_first(self):
@@ -505,6 +507,29 @@ class Dropped(Case):
 
 
 class Planned(planning.Case):
+    def setUp(self):
+        with mock.patch.object(planning, "FAKE", reviewing.FAKE):
+            super().setUp()
+
+    def test_a_drop_after_the_plan_of_the_window_shows_the_new_plan(self):
+        """Снятие до сборки меняет таск: карточка нового плана, его можно и вернуть с замечанием."""
+        words = "экспорт мне больше не нужен"
+        self.done(self.begin(planning.SPEC_TURN, planning.PLAN_TURN))
+        title = planning.write_plan("Без экспорта")[1]
+        row = planning.MANIFEST % ("dropped", "пользователь: «%s»" % words)
+        self.turns([{"write": ["RUN/manifest.md", row]}, title, reviewing.ap("tickets"), reviewing.ap("check-plan"),
+                    reviewing.past("coverage found=0 fixed=0 deferred=0"), reviewing.said("снято")],
+                   [reviewing.ap("check-plan"), planning.wait("plan"), planning.end()])
+        self.rules.update(lab.Human.DEFAULT, **{"План готов": None})
+        self.assertEqual(self.app.words("drop", "R02", words), {"ok": True})
+        self.assertIn("План готов", self.go())
+        self.assertEqual(self.cards("План готов")[-1]["type"], "approve")
+        self.assertNotIn("в чате", self.output())
+        self.rules["План готов"] = ["назови таск понятнее", plan.APPROVE["plan"]]
+        self.done(self.go())
+        self.assertIn("назови таск понятнее", self.prompts()[-1])
+        self.assertEqual((plan.approved(self.project), self.record()), (True, None))
+
     def test_the_planner_gets_the_words_while_it_plans(self):
         words = "PDF мне совсем не нужен"
         self.turns(planning.SPEC_TURN, [*planning.write_spec(status="dropped", why="пользователь: «%s»" % words),

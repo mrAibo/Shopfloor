@@ -10,8 +10,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import executors  # noqa: E402
 from executors import claude  # noqa: E402
-
-GIT = "поставь Git (https://git-scm.com/downloads; на Windows — `winget install Git.Git`) и запусти IDE снова"
+import strings_ru as ui  # noqa: E402
 
 
 def _git(project, *args):
@@ -30,11 +29,11 @@ def repo(project):
 
 def _repo_todo(project):
     if not repo(project):
-        return "это не репозиторий git: нажми «Создать репозиторий» — без него сборку не проверить и не откатить"
+        return ui.NOT_REPO
     top = _git(project, "rev-parse", "--show-toplevel")
     if not top:
-        return "git не читает этот репозиторий: выполни в папке проекта `git status` и исправь, что он назовёт"
-    return "" if os.path.samefile(top, project) else "папка — не корень репозитория: укажи в --project корень " + top
+        return ui.UNREADABLE_REPO
+    return "" if os.path.samefile(top, project) else ui.NOT_REPO_ROOT + top
 
 
 def _key_todo(project, login):
@@ -43,19 +42,18 @@ def _key_todo(project, login):
         claude._check_project(project)
     except executors.ExecutorError as exc:
         return str(exc)
-    return "" if login else "вводить ключ не нужно, IDE его не спрашивает и не хранит: хватит входа в Claude"
+    return "" if login else ui.NO_KEY_NEEDED
 
 
 def check(project, find=None):
     """→ [(что проверено, пройдено, что сделать)]; у пройденного — пусто."""
     project = os.path.realpath(project)
-    rows = [("Python", "" if sys.version_info >= (3, 11) else "нужен Python 3.11 или новее: https://www.python.org/downloads"),
-            ("Git", "" if shutil.which("git") else GIT)]
+    rows = [("Python", "" if sys.version_info >= (3, 11) else ui.OLD_PYTHON),
+            ("Git", "" if shutil.which("git") else ui.GIT_TODO)]
     if not rows[1][1]:
-        rows += [("Репозиторий", _repo_todo(project))]
-        rows += [("Git " + key, "" if _git(project, "config", key) else
-                  "git не знает, кем подписать коммит: выполни `git config --global %s \"%s\"`" % (key, example))
-                 for key, example in (("user.name", "Твоё имя"), ("user.email", "твоя почта"))]
+        rows += [(ui.REPOSITORY, _repo_todo(project))]
+        rows += [("Git " + key, "" if _git(project, "config", key) else ui.SIGNATURE_TODO % (key, example))
+                 for key, example in ui.SIGNATURE]
     probe = executors.get("claude", find).probe(project)
-    rows += [("Вход в Claude", probe.problem or ""), ("Ключи", _key_todo(project, not probe.problem))]
+    rows += [(ui.CLAUDE_LOGIN, probe.problem or ""), (ui.KEYS, _key_todo(project, not probe.problem))]
     return [(name, not todo, todo) for name, todo in rows]

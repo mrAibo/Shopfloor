@@ -40,12 +40,13 @@ import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
+import strings_ru as ui  # noqa: E402
 from executors.base import parse_reply  # noqa: E402
 
 MODEL = "sonnet"
 EXTRA = 2                           # ревью ветки и приёмка в пределах сборки — как ещё два таска
 REPORT = "report.md"
-ACCEPT = "Принять сдачу"
+ACCEPT = ui.ACCEPT
 KEPT = "Shopfloor: записи ревью"    # по этой теме коммита правки самого ревью не попадают в копию для приёмки
 LANDED = "Shopfloor: сборка сдана"  # по этой теме коммита сдачу находят следующий прогон и обычная сессия
 NO_ROUND = {"blind": None, "rounds": 0, "gate": None}
@@ -103,6 +104,8 @@ REMARK = """Пользователь не принял сдачу и напис�
 %s
 
 Ожидание закрыто. Нужна правка кода — F-таск; нужен другой отчёт — перепиши `report.md`.%s"""
+COVERAGE = """Требования изменились по словам пользователя: сверь бриф со спецификацией заново и запиши `ap.py coverage found=N
+fixed=M deferred=K`."""
 STUCK = """Дальше не идёт: %s
 Слова пользователя: %s
 
@@ -251,6 +254,8 @@ def _rules(e, state, room):
 
 def _send(e, at, prompt, **more):
     """Задание следующего хода той же сессии — сразу на диск. Прежнее «принять» к нему не относится."""
+    if ((_read(e).get("gates") or {}).get("G2") or {}).get("reason"):     # ядро сняло G2: требования изменились
+        prompt += "\n\n" + COVERAGE
     e._write_book(step="ready", prompt=prompt, ended=None, asked=None, at=at, seen=_done(_read(e)), landing=False,
                   accepted=None, **more)
 
@@ -261,7 +266,7 @@ def _handed(text):
 
 
 def _dialog(e):
-    e.stopped = "Сессия сохранена: «Продолжить» начнёт с того же места."
+    e.stopped = ui.SESSION_KEPT
     e._dialog(not e.pressed)
     if e.book and e.book.get("dropping"):
         _dropped(e)
@@ -275,28 +280,27 @@ def card(e, wait, text):
 
 
 def judge(e, outcome):
-    """Сразу после хода: сорвался, не сдал или поправил утверждённое — стоп; новый запуск — только через человека."""
-    e._still_approved()
+    """Сразу после хода: сорвался, не сдал или поправил утверждённое — стоп; новый запуск — только через человека. Ход
+    снятия требования план меняет по словам пользователя: новый план он увидит карточкой (`_dropped`)."""
+    if not e.book.get("dropping"):
+        e._still_approved()
     _, who, _, _ = plan.NAMES[e.book["role"]]
     if outcome.ended != "done":
-        raise engine.Stop("%s: ход оборвался (%s). Запуск засчитан, сам он не повторяется: «Продолжить» спросит о новом.\n%s"
-                          % (who, outcome.ended, e.book["text"][:500]))
+        raise engine.Stop(ui.TURN_BROKEN % (who, outcome.ended, e.book["text"][:500]))
     if not _handed(outcome.text) and not _read(e).get("waiting"):
-        raise engine.Stop("%s: ход кончился, а работа не сдана (нет строки `STATUS: DONE`). Ответ сохранён: «Продолжить» "
-                          "покажет его и спросит, что передать.\n%s" % (who, e.book["text"][:500]))
+        raise engine.Stop(ui.TURN_NOT_HANDED % (who, e.book["text"][:500]))
 
 
 def _stuck(e, why):
     """Сессия сдала ход, но дальше идти не с чем: решает человек, его слова — следующий ход."""
-    words = e.human.choose({"question": "%s Что передать ревью? Ответ — новый платный запуск модели."
-                            % run_core.redact_secrets(why)[0], "options": []})
+    words = e.human.choose({"question": ui.STUCK_ASK % ui.plain(run_core.redact_secrets(why)[0]), "options": []})
     manifest_guard.heard(e.project, words)
     e.pressed = True
     _send(e, e.book["at"], STUCK % (why, words))
 
 
 def _open_blockers(state):
-    return "Замечания ревью ещё открыты: %s." % "; ".join("%s — %s" % (b["id"], b.get("text")) for b in _blockers(state))
+    return ui.BLOCKERS_OPEN % "; ".join("%s — %s" % (b["id"], b.get("text")) for b in _blockers(state))
 
 
 def _keep(e):
@@ -329,7 +333,7 @@ def _put_back(base, was):
 def _fresh(e):
     """Перед новой сессией ревью: приёмку, которую вела не IDE, она не засчитывает."""
     if _round(_read(e))["rounds"]:
-        e.say("В прогоне уже записана прежняя приёмка, вердикта которой IDE не видела: она не засчитана, будет новая.")
+        e.say(ui.OLD_ACCEPTANCE)
         e._core(_put_back, NO_ROUND)
 
 
@@ -341,8 +345,7 @@ def _after(e):
     now = _round(state)
     if now["rounds"] > e.book.get("round", 0):
         e._core(_put_back, e.book.get("was") or NO_ROUND)
-        raise engine.Stop("ревью записало итог приёмки, которого IDE ему не передавала: запись убрана, приёмка не засчитана. "
-                          "«Продолжить» пойдёт дальше обычным порядком.")
+        raise engine.Stop(ui.ROUND_NOT_OURS)
     if now != e.book.get("was"):
         e._write_book(was=now)
     return state
@@ -351,9 +354,7 @@ def _after(e):
 def _past(e):
     """Прогон сдан не этим окном. Сессии закрываются: иначе та же остановка встречала бы и следующую задачу."""
     _drop_books(e)
-    raise engine.Stop("прогон сдан командой `ap.py finish` мимо окна: IDE его не сдавала, и принять сдачу здесь никто не "
-                      "нажимал. Сдачей окно это не считает и последний коммит не делает. Реши в чате проекта: оставить как "
-                      "есть или открыть прогон снова (`ap.py reopen`).")
+    raise engine.Stop(ui.FINISHED_PAST)
 
 
 def _drop_books(e):
@@ -382,20 +383,27 @@ def drop(e, ident="", words="", prompt=""):
         e._close_book()
 
 
+def recheck(e):
+    """Требования изменились по словам пользователя: проверка плана заново, приёмка прежнего их набора не засчитывается
+    → что в плане не сходится."""
+    problems = e._core(run_moves.verify_plan)
+    if ((_read(e).get("gates") or {}).get("G1") or {}).get("reason"):
+        e._core(run_moves.move_stage, "spec", "done")         # G1 считается по строкам заново
+    state = _read(e)
+    if state.get("blindRounds") and not state.get("blind"):
+        e._core(_put_back, NO_ROUND)
+        if e.book and e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
+            e._write_book(at="branch", round=0)
+    return problems
+
+
 def _dropped(e):
     """После хода «снять»: план сверяется заново, приёмка прежнего набора требований не засчитывается, слова больше ни на
-    что не годятся."""
+    что не годятся. Изменённый план — карточка нового плана."""
     idents = e.book["dropping"]
     if _read(e).get("finishedAt"):
         return                                                # сданное мимо окна назовёт `_after` или `drop`
-    problems = e._core(run_moves.verify_plan)
-    state = _read(e)
-    if ((state.get("gates") or {}).get("G1") or {}).get("reason"):
-        e._core(run_moves.move_stage, "spec", "done")         # G1 считается по строкам заново
-    if state.get("blindRounds") and not state.get("blind"):
-        e._core(_put_back, NO_ROUND)
-        if e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
-            e._write_book(at="branch", round=0)
+    problems = recheck(e)
     signed = plan.approved(e.project)
     kept = manifest_guard.left(e.project)                     # слова человека дописаны в бриф
     if signed:                                                # больше ничего не менялось: утверждение то же
@@ -403,11 +411,12 @@ def _dropped(e):
     manifest_guard.forget(e.project)
     e._write_book(dropping=None, was=_round(_read(e)))
     for ident in idents:
-        e.say("Требование %s не снято: строка осталась прежней. Ответ сессии:\n%s" % (ident, e.book["text"][:500])
-              if ident in kept else "Требование %s снято твоими словами." % ident)
-    if problems:
-        raise engine.Stop("план без требования %s не сходится — исправь в чате:\n%s"
-                          % (", ".join(idents), "\n".join(problems)))
+        e.say(ui.NOT_DROPPED % (ident, e.book["text"][:500]) if ident in kept else ui.DROPPED % ident)
+    window = e._planned_here()
+    if problems and not window:
+        raise engine.Stop(ui.DROP_BROKE_PLAN % (", ".join(idents), "\n".join(problems)))
+    if problems or not plan.approved(e.project):              # вернуть с замечанием — можно: `plan.Replan`
+        e._sign(None)
 
 
 # ── точечное ревью ──────────────────────────────────────────────────────────
@@ -451,17 +460,16 @@ def point(e):
 
 # ── ревью ветки, приёмка, сдача ─────────────────────────────────────────────
 
-def _full_check(e, before="ревью не начиналось"):
+def _full_check(e, before=ui.BEFORE_REVIEW):
     """После целевых посадок — полная проверка под снимком: без неё ядро не начинает ревью и не сдаёт."""
     e._reconsent()
-    exc, verdict, lines = e._guarded("проверка", "", lambda verify: e._core(run_land.check_run))
+    exc, verdict, lines = e._guarded(ui.FULL_CHECK, "", lambda verify: e._core(run_land.check_run))
     for line in lines:
         e.say(line)
     if exc:
-        raise engine.Stop("полная проверка не прошла, %s: %s\nРазберись в чате проекта и запусти снова."
-                          % (before, exc))
+        raise engine.Stop(ui.CHECK_FAILED % (before, exc))
     if verdict == "stop":
-        raise engine.Stop("сборка остановлена после сверки")
+        raise engine.Stop(ui.AFTER_COMPARE)
 
 
 def _base_of(state):
@@ -474,8 +482,7 @@ def _briefs(e, state):
     """Задача для приёмки — та, что в утверждённом плане; слова из окна дописала IDE."""
     found = plan.briefs(run_core.run_dir(e.base, state["dir"]))
     if not found:
-        raise engine.Stop("в папке прогона нет брифа (*-brief.md): слепой приёмке не с чем сверять сборку. Положи туда задачу, "
-                          "как она была поставлена, и нажми «Продолжить»")
+        raise engine.Stop(ui.NO_BRIEF)
     text = "\n\n".join("<<< %s\n%s\n>>>" % (p.name, run_core.redact_secrets(p.read_text(encoding="utf-8-sig"))[0].strip())
                        for p in found)
     e._still_approved()                                       # после чтения: отдаётся то, что сверено
@@ -492,7 +499,7 @@ def _copy(e, target):
     def git(*args):
         done = subprocess.run([*quiet, *args], capture_output=True, timeout=600)
         if done.returncode:
-            raise engine.Stop("копия проекта для приёмки не вышла: " + run_core.redact_secrets(
+            raise engine.Stop(ui.COPY_FAILED + run_core.redact_secrets(
                 run_land.last_line(done.stderr.decode("utf-8", "replace")))[0])
         return os.fsdecode(done.stdout)
     git("clone", "-q", "--no-hardlinks", e.project, target)
@@ -511,8 +518,7 @@ def _copy(e, target):
         plan.drop_room(os.path.join(target, name))
     left = [n for n in (".git", *brand.FOLDERS) if os.path.lexists(os.path.join(target, n))]
     if left:
-        raise engine.Stop("из копии проекта для приёмки не убрать %s: закрой программу, которая держит эти файлы, и повтори"
-                          % ", ".join(left))
+        raise engine.Stop(ui.COPY_HELD % ", ".join(left))
     git("-C", target, "init", "-q")
     git("-C", target, "add", "-A")
     git("-C", target, "commit", "-qm", "Проект", "--allow-empty")
@@ -533,7 +539,7 @@ def _second(e, state):
     said = "\n".join(found)
     if found and all(w.casefold() in brief for w in PLAN_WORDS.findall(said)) and not (runs(said) & runs(rest)) - runs(brief):
         return AGAIN % "\n".join("- " + m for m in found)
-    e.say("Расхождения записаны словами плана, приёмке их видеть нельзя: второй круг проверит всё заново.")
+    e.say(ui.SECOND_WHOLE)
     return WHOLE
 
 
@@ -591,18 +597,18 @@ def _accepted(e):
     text = _report_text(e._run_folder())
     mark = hashlib.sha256(text.encode("utf-8")).hexdigest()
     if e.book.get("accepted") != mark:
-        docs = [plan._doc("Отчёт о сдаче", text, shown=True), e._rows_doc()]
+        docs = [plan._doc(ui.REPORT_TITLE, text, shown=True), e._rows_doc()]
         secret = any(plan._hidden(d["text"]) for d in docs)
         if secret:
-            e.say("Принять нельзя: в тексте секрет, на экране он скрыт. Верни с замечанием.")
-        words = e.human.approve("Сборка проверена той же моделью. Принять сдачу?", None if secret else ACCEPT, docs)
+            e.say(ui.CANNOT_ACCEPT)
+        words = e.human.approve(ui.ACCEPT_ASK, None if secret else ACCEPT, docs)
         if words != ACCEPT or secret:
             manifest_guard.heard(e.project, words)
             e.pressed = True
             _send(e, "remark", REMARK % (words, ASK))
             return False
         if _report_text(e._run_folder()) != text:
-            e.say("Пока ты читал, отчёт изменился: посмотри ещё раз.")
+            e.say(ui.REPORT_MOVED)
             return False
         e._write_book(accepted=mark, step="replied", ended="done", text="STATUS: DONE")
     wait = _read(e).get("waiting") or {}
@@ -626,7 +632,7 @@ def _finish(e):
     except run_core.RunError as exc:
         if exc.code == "busy":
             raise
-        _stuck(e, "Сдача не прошла: %s" % exc)
+        _stuck(e, ui.FINISH_FAILED % exc)
         return False
     return True
 
@@ -635,7 +641,7 @@ def land_as_is(e, words):
     """Сдать с оговорками словами пользователя: ревью и приёмка больше не идут. Чего словами не снять, решает ядро."""
     state = _read(e)
     if state.get("targetedLands"):
-        _full_check(e, "сдачи не было")
+        _full_check(e, ui.BEFORE_LANDING)
     e.book = plan.current(e.project, state, "review")
     if not e.book:
         _start(e, "review", lambda room: "", at="words")
@@ -658,10 +664,9 @@ def _close(e):
         failed = run_core.redact_secrets(str(exc))[0]
     e.journal.add("landed", run=e.book["run"])
     _drop_books(e)
-    e.say("Прогон сдан с оговорками, твоими словами." if (_read(e).get("landedWith") or {}).get("byUser") else
-          "Прогон сдан. Проверено той же моделью: код писала и проверяла Claude, второго семейства в этой сборке не было.")
+    e.say(ui.LANDED_WITH_WORDS if (_read(e).get("landedWith") or {}).get("byUser") else ui.LANDED)
     if failed:
-        raise engine.Stop("прогон сдан, но последний коммит не вышел: %s\nЗакоммить .shopfloor/ и памятку сам." % failed)
+        raise engine.Stop(ui.LAST_COMMIT_FAILED % failed)
 
 
 def settle(e):
@@ -703,7 +708,7 @@ def land_run(e):
         rounds, green = state.get("blindRounds") or 0, ((state.get("gates") or {}).get("G4") or {}).get("ok")
         again, fixed = rounds == 1 and not green, _fixed(state, e.book)
         if e.book["at"] == "verdict" and rounds < e.book["round"]:
-            _stuck(e, "Ревью не записало итог приёмки (`ap.py blind`).")
+            _stuck(e, ui.NO_VERDICT)
         elif fixed and not again:
             _send(e, "recheck", RECHECK % {"fixed": fixed} + (
                 "\nПотом обнови `report.md`." + ASK * (state.get("mode") == "manual") if rounds else ""))
@@ -712,6 +717,6 @@ def land_run(e):
         elif rounds == 0 or again:
             _verdict(e, state, rounds + 1)
         elif not _report_text(e._run_folder()):
-            _stuck(e, "Ревью не написало отчёт о сдаче (%s)." % REPORT)
+            _stuck(e, ui.NO_REPORT % REPORT)
         elif _accepted(e) and _finish(e):
             return False

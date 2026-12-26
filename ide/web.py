@@ -15,6 +15,7 @@ for _folder in (str(Path(__file__).resolve().parent), str(Path(__file__).resolve
         sys.path.insert(0, _folder)
 
 import run_core  # noqa: E402
+import strings_ru as ui  # noqa: E402
 from executors.claude import visible  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent / "page"
@@ -66,7 +67,7 @@ class Hub:
         """Ход работы агента: к следующему вопросу движка сказанное до запуска не относится."""
         with self.changed:
             self.context.clear()
-            self.emit("feed", {"text": str(text)})
+            self.emit("feed", {"text": ui.feed(str(text))})
 
     def ask(self, question, options, docs=()):
         """Один из `options`."""

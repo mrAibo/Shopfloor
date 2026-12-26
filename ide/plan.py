@@ -42,28 +42,18 @@ import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
 import state_io  # noqa: E402
+import strings_ru as ui  # noqa: E402
 import watch  # noqa: E402
 
 FILE = "approval.json"              # в папке IDE: {прогон: отпечаток утверждённого}
 SESSION = "session.json"            # в `.run`: где остановилась сессия планировщика
 RECORDS = {"planner": SESSION, "review": "review.json", "acceptance": "acceptance.json"}
-# роль: как названа в журнале, кто, чья сессия, что начинается заново
-NAMES = {"planner": ("план", "Планировщик", "планировщика", "планирование"), "review": ("ревью", "Ревью", "ревью", "ревью"),
-         "acceptance": ("приёмка", "Приёмка", "приёмки", "приёмку")}
+NAMES = ui.NAMES
 SKILL = "shopfloor-ide"             # своё имя копии навыка: установленный у пользователя или в проекте не подменит её
 PLANNERS = {"sonnet": "Claude Sonnet", "opus": "Claude Opus"}
 EFFORT = "high"
 LIMITS = {"runs": 10, "minutes": 90, "tokens": 10_000_000, "usd": 10.0, "hours": 24}       # предлагаются на план
-APPROVE = {"spec": "Утвердить спецификацию", "plan": "Утвердить план"}
-# чем фразы консоли о ключах `run.py` становятся в окне; названия кнопок — из `page/strings.ru.js`
-BUTTONS = ((re.compile(r"--restore (\S+)"), r"кнопка «Вернуть на место:» \1"),
-           (re.compile(r"--return (\S+)"), r"кнопка «Вернуть в очередь» у таска \1"),
-           (re.compile("запусти IDE без --return"), "нажми «Начать сборку» или «Продолжить»"),
-           (re.compile("укажи в --project корень"), "открой окно для корня"))
-SECRET = "Похоже на секрет внутри, в коммит IDE это не войдёт: %s. Убери значение (настоящие — в .env) и закоммить сам."
-AGREE = {"question": "", "options": [{"label": "ок", "description": "принять всё, что советует планировщик"}]}
-DECIDE = {"question": "", "options": [{"label": "да"}, {"label": "нет"}]}
-
+APPROVE = ui.APPROVE
 RULES = """Тебя запустила IDE: ты планировщик этого прогона, пользователь читает и отвечает в её окне. Правила IDE главнее
 навыка.
 - Подготовка сделана: `bootstrap`, `init` и режим manual. Прогон — `%(run)s`. Начинай с фазы 1; `bootstrap` и `init` не
@@ -85,6 +75,21 @@ GO_ON = ("Прошлый ход оборвался. Посмотри, что у�
          "не заданные до конца вопросы задай снова. Задание того хода — ещё раз, оно могло не дойти; сделанное по нему не "
          "переделывай:\n\n")
 NEXT = "Ожидание закрыто. Продолжай по навыку и правилам IDE."
+REPLAN = """Это не начало: план этого прогона уже написан и утверждался, задача — в брифе прогона (`*-brief.md`), заново она
+не передаётся. Бриф и начатые таски не трогай. Пользователь не утвердил план и написал:
+%s
+
+Прочитай manifest.md, spec.md и таски, исправь что нужно, прогони `ap.py tickets`, `ap.py check-plan` и спроси
+`ap.py ask plan`."""
+
+
+class Replan(Exception):
+    """Карточку плана из окна вернули с замечанием, а сессии планировщика уже нет: дело, что шло, бросается, начинается
+    новый ход планировщика."""
+
+    def __init__(self, words, troubles):
+        super().__init__(words)
+        self.words, self.troubles = words, troubles        # слова пользователя и отдельно — что не сходится в плане
 
 
 class PlanError(Exception):
@@ -95,7 +100,7 @@ def _read(project):
     base = os.path.join(os.path.realpath(project), brand.FOLDER)
     state = run_core.read(base)
     if state is None:
-        raise PlanError("прогона нет: утверждать нечего")
+        raise PlanError(ui.NO_RUN_TO_APPROVE)
     return base, state
 
 
@@ -116,7 +121,7 @@ def digest(project):
     tickets = {os.path.basename(p): state_io.ticket_fingerprint(Path(p).read_bytes())
                for p in run_core.ticket_files(run, "*.md") if not _fix_file(p)}
     if not tickets:
-        raise PlanError("в плане нет ни одного таска: утверждать нечего")
+        raise PlanError(ui.EMPTY_PLAN)
     spec = Path(run, "spec.md")
     planned = [t for t in state.get("tickets") or [] if not engine.is_fix(t.get("id"))]
     parts = [sorted(tickets.items()), state_io.ticket_fingerprint(spec.read_bytes()) if spec.is_file() else None,
@@ -137,9 +142,16 @@ def approve(project):
     """Записать утверждение плана, какой он сейчас. Зовёт только кнопка пользователя, и только после сверки: пока есть
     снимок, запись в папку IDE сочлась бы чужой."""
     if (home.side(project) / "armed.json").exists():
-        raise PlanError("прошлый запуск модели ещё не сверён: сначала сверка, потом утверждение")
+        raise PlanError(ui.APPROVE_TOO_EARLY)
     found = dict(_approvals(project), **{run_moves.run_id(_read(project)[1]): digest(project)})
     watch.write_file(str(home.folder(project) / FILE), json.dumps(found).encode("ascii"))
+
+
+def unapprove(project):
+    """Пользователь вернул план: прежнее утверждение этого прогона больше не действует."""
+    found = _approvals(project)
+    if found.pop(run_moves.run_id(_read(project)[1]), None):
+        watch.write_file(str(home.folder(project) / FILE), json.dumps(found).encode("ascii"))
 
 
 def approved(project):
@@ -177,15 +189,9 @@ def skill_copy(folder):
     shutil.copytree(rights.SKILL, target, ignore=shutil.ignore_patterns("__pycache__", "state.lock"))
     text = (target / "SKILL.md").read_text(encoding="utf-8")
     if "\nname: shopfloor\n" not in text:
-        raise PlanError("в SKILL.md навыка нет строки `name: shopfloor`: копию не назвать своим именем")
+        raise PlanError(ui.NO_SKILL_NAME)
     (target / "SKILL.md").write_text(text.replace("\nname: shopfloor\n", "\nname: %s\n" % SKILL, 1), encoding="utf-8")
     return str(folder), str(target)
-
-
-def _runs(number):
-    word = ("запуск" if number % 10 == 1 and number % 100 != 11 else
-            "запуска" if 2 <= number % 10 <= 4 and not 12 <= number % 100 <= 14 else "запусков")
-    return "%d %s" % (number, word)
 
 
 def _doc(title, text, shown=False):
@@ -222,10 +228,7 @@ def _secret(project, name):
     return False
 
 
-def button_words(text):
-    for key, said in BUTTONS:
-        text = key.sub(said, text)
-    return text
+BUTTONS, button_words = ui.BUTTONS, ui.plain                     # то, что окно говорит, — без ключей консоли и команд ядра
 
 
 # ── ход сессии ────────────────────────────────────────────────────────
@@ -247,13 +250,23 @@ class Planning(engine.Engine):
     def say(self, text):
         super().say(button_words(str(text)))
 
-    def _act(self, plan=None, repo=False, **action):
+    def _act(self, **action):
+        try:
+            self._do(**action)
+        except Replan as asked:
+            self._replan(asked.words, asked.troubles)
+
+    def _do(self, plan=None, repo=False, **action):
         if repo:
             self._make_repo()
         elif plan is not None:
             self._plan(**plan)
         else:
             super()._act(**action)
+
+    def _planned_here(self):
+        """Делала ли план этого прогона сессия планировщика окна (в чате её нет и вернуть план некому)."""
+        return any(self._rows(NAMES["planner"][0]))
 
     def _settle(self):
         super()._settle()
@@ -268,7 +281,7 @@ class Planning(engine.Engine):
             return
         state = self._admit(unsigned=True)
         if current(self.project, state):
-            raise engine.Stop("планирование не закончено: нажми «Продолжить планирование»")
+            raise engine.Stop(ui.PLANNING_OPEN)
         self._approve_first(state)
         super()._build()
 
@@ -279,8 +292,7 @@ class Planning(engine.Engine):
 
     def _still_approved(self):
         if not approved(self.project):
-            raise engine.Stop("бриф, план, спецификация или строки проверки изменились после утверждения. Правка не твоя — "
-                              "верни файлы из git; твоя — запусти снова: покажу план для утверждения")
+            raise engine.Stop(ui.PLAN_CHANGED)
 
     def _reconsent(self):
         self._still_approved()
@@ -317,18 +329,18 @@ class Planning(engine.Engine):
 
     def _say_next(self, state):
         if not state.get("finishedAt"):
-            self.say("Дальше: «Продолжить» в этом окне — ревью, приёмка и сдача тоже здесь.")
+            self.say(ui.NEXT_IN_WINDOW)
 
     # ── начало ──
 
     def _make_repo(self):
         if self._git("rev-parse", "--show-toplevel"):
-            raise engine.Stop("эта папка уже в репозитории git")
+            raise engine.Stop(ui.ALREADY_REPO)
         made = subprocess.run(["git", "-C", self.project, "init", "-q"], capture_output=True, timeout=60)
         if made.returncode:
-            raise engine.Stop("git init не вышел: " + run_land.last_line(made.stderr.decode("utf-8", "replace")))
+            raise engine.Stop(ui.INIT_FAILED + run_land.last_line(made.stderr.decode("utf-8", "replace")))
         self.repo_made()                                      # до слов: по ним страница перечитывает состояние
-        self.say("Репозиторий создан.")
+        self.say(ui.REPO_MADE)
         self._first_commit()
 
     def _first_files(self):
@@ -345,22 +357,21 @@ class Planning(engine.Engine):
         while True:
             keys, secret, rest = found
             if keys:
-                self.say("Файлы ключей в коммит не войдут, впишу их в .gitignore: " + ", ".join(keys))
+                self.say(ui.KEY_FILES + ", ".join(keys))
             if secret:
-                self.say(SECRET % ", ".join(secret))
+                self.say(ui.SECRET % ", ".join(secret))
             files = sorted({*rest, *([".gitignore"] if keys and ".gitignore" not in secret else [])})
             if not files:
                 return
-            shown = _doc("Файлы первого коммита: %d" % len(files), "\n".join(
-                f + (" — впишу сюда файлы ключей" if keys and f == ".gitignore" else "") for f in files), shown=True)
-            if self.human.ask("Сохранить эти файлы первым коммитом? Без него сборка не начнётся.", ["да", "нет"],
-                              [shown]) != "да":
-                self.say("Файлы не закоммичены: сделай это сам до сборки.")
+            shown = _doc(ui.FIRST_FILES % len(files), "\n".join(
+                f + (ui.KEYS_GO_HERE if keys and f == ".gitignore" else "") for f in files), shown=True)
+            if self.human.ask(ui.FIRST_ASK, [ui.YES, ui.NO], [shown]) != ui.YES:
+                self.say(ui.NOT_COMMITTED)
                 return
             again = self._first_files()
             if again == found:
                 break
-            self.say("Пока ты читал, файлы в папке изменились: посмотри ещё раз.")
+            self.say(ui.FILES_CHANGED)
             found = again
         if keys:
             with open(os.path.join(self.project, ".gitignore"), "a+", encoding="utf-8", newline="\n") as f:
@@ -373,19 +384,19 @@ class Planning(engine.Engine):
             done = subprocess.run(["git", "--literal-pathspecs", "-C", self.project, *args], input=data, capture_output=True,
                                   timeout=600)
             if done.returncode:
-                raise engine.Stop("первый коммит не вышел: " + run_core.redact_secrets(
+                raise engine.Stop(ui.FIRST_FAILED + run_core.redact_secrets(
                     run_land.last_line(done.stderr.decode("utf-8", "replace")))[0])
-        self.say("Первый коммит сделан.")
+        self.say(ui.FIRST_DONE)
 
     def _plan(self, task="", model="sonnet"):
         self.kind = "plan"
-        self.stopped = "Сессия планировщика и твои ответы сохранены: «Продолжить планирование» начнёт с того же места."
+        self.stopped = ui.PLAN_KEPT
         state = run_core.read(self.base)
         self.book = current(self.project, state)
-        if self.book and (approved(self.project)
-                          or any(t.get("status") != "pending" for t in state.get("tickets") or [])):
+        if self.book and (approved(self.project) or not self.book.get("replan")    # вернуть план можно и посреди сборки
+                          and any(t.get("status") != "pending" for t in state.get("tickets") or [])):
             self._close_book()                                # IDE сняли сразу после утверждения, или сборку начал чат
-            self.say("План уже утверждён или в работе. Дальше — «Начать сборку».")
+            self.say(ui.PLAN_DONE)
             return
         ask = bool(self.book)
         if self.book:
@@ -410,52 +421,72 @@ class Planning(engine.Engine):
                 ask = True                                    # отмена — не согласие на платный ход
                 continue
             ask = False
-            if self.book["role"] != "planner":
+            if self.book.get("dropping") and self.book["role"] != "planner":
+                engine.Engine._reconsent(self)        # план меняется по словам пользователя: новый покажет `review._dropped`
+            elif self.book["role"] != "planner":
                 self._reconsent()
             self._turn(prompt)
 
     def _begin(self, state, task, model):
         """Проверка, разрешение, подготовка прогона (её делает IDE, не агент) и задание первого хода."""
         if state and not state.get("finishedAt"):
-            raise engine.Stop("прогон уже идёт, а планировал его чат: продолжи там (/shopfloor) или начни сборку, если "
-                              "план готов")
+            raise engine.Stop(ui.CHAT_RUN)
         if not task.strip() or model not in PLANNERS:
-            raise engine.Stop("напиши задачу и выбери планировщика")
+            raise engine.Stop(ui.NO_TASK)
         bad = [(name, todo) for name, ok, todo in firstrun.check(self.project, self.executor.find) if not ok]
         if bad:
-            raise engine.Stop("сначала исправь:\n" + "\n".join("  %s — %s" % row for row in bad))
+            raise engine.Stop(ui.FIX_FIRST + "\n".join("  %s — %s" % row for row in bad))
         dirty = [path for _, path in aside.changed(self.project)]
         if dirty:
-            self.say("Незакоммиченное в дереве:\n" + "\n".join("  " + p for p in dirty[:20]))
-            if self.human.ask("План эти файлы не закоммитит, а сборка с ними не начнётся. Планировать всё равно?",
-                              ["да", "нет"]) != "да":
-                raise engine.Stop("остановлено: закоммить свои правки и начни снова")
-        probe = self.executor.probe(self.project)
-        self.say("Планировщик прочитает проект, код уйдёт: Anthropic (Claude Code %s; %s)" % (probe.version or "?", probe.auth))
-        self.say("Это разрешение только на планирование: таски оно не запускает.\n" + engine.LIMITS)
-        limits = self._limits(model)
+            self.say(ui.DIRTY_TREE + "\n".join("  " + p for p in dirty[:20]))
+            if self.human.ask(ui.PLAN_DIRTY_ASK, [ui.YES, ui.NO]) != ui.YES:
+                raise engine.Stop(ui.COMMIT_FIRST)
+        limits = self._ask_plan(model)
         self._prepare(task)
         state = run_core.read(self.base)
         self.run_id = run_moves.run_id(state)
+        self._open_planner(state, model, dirty, limits, lambda rules: "%s\n<<<\n%s\n>>>" % (rules, task))
+        manifest_guard.heard(self.project, task)
+
+    def _ask_plan(self, model):
+        """Что увидит сессия планировщика и на каких пределах — до кнопки → пределы, на которые человек нажал."""
+        probe = self.executor.probe(self.project)
+        self.say(ui.PLANNER_READS % (probe.version or "?", probe.auth))
+        self.say(ui.ONLY_PLANNING + ui.LIMITS)
+        return self._limits(model)
+
+    def _open_planner(self, state, model, dirty, limits, prompt, **more):
+        """Запись новой сессии планировщика и разрешение на неё. `prompt(rules)` — задание первого хода."""
         room = tempfile.mkdtemp(prefix="shopfloor-ide-")     # не в папке IDE: `~/.shopfloor` агенту закрыта целиком
         memo = [n for n in ("AGENTS.md", "CLAUDE.md") if os.path.isfile(os.path.join(self.project, n))]
-        prompt = "/%s manual\n\n%s\n<<<\n%s\n>>>" % (SKILL, RULES % {
+        rules = RULES % {
             "run": "%s/%s" % (brand.FOLDER, state["dir"]), "scratch": os.path.join(room, "tmp").replace("\\", "/"),
             "skill": os.path.join(room, "skill", ".claude", "skills", SKILL).replace("\\", "/"),
-            "memo": "- Памятка проекта — прочитай: %s.\n" % ", ".join(memo) if memo else ""}, task)
-        self.book = {"run": self.run_id, "role": "planner", "model": model, "session": None, "room": room, "dirty": dirty}
-        self._write_book(step="ready", prompt=prompt, ended=None, text="", asked=None)
+            "memo": "- Памятка проекта — прочитай: %s.\n" % ", ".join(memo) if memo else ""}
+        self.book = dict({"run": self.run_id, "role": "planner", "model": model, "session": None, "room": room,
+                          "dirty": dirty}, **more)
+        self._write_book(step="ready", prompt="/%s manual\n\n%s" % (SKILL, prompt(rules)), ended=None, text="", asked=None)
         self.permits = permits.Permits(self.home, self.run_id, self.clock)
         self.permits.grant("plan", opus=model_router.is_opus_model(model), **limits)
         self._count_left()
-        manifest_guard.heard(self.project, task)
+
+    def _replan(self, words, troubles):
+        """Новый ход планировщика по замечанию к плану — той же моделью, по кнопке и разрешению."""
+        self.kind, self.stopped = "plan", ui.PLAN_KEPT
+        model = next((r["model"] for r in reversed(self._rows(NAMES["planner"][0])) if r["event"] == "start"), "sonnet")
+        limits = self._ask_plan(model)
+        unapprove(self.project)
+        self._open_planner(run_core.read(self.base), model, [path for _, path in aside.changed(self.project)], limits,
+                           lambda rules: rules + "\n" + REPLAN % (words + troubles), replan=True)
+        manifest_guard.heard(self.project, words)
+        self._dialog(False)
 
     def _prepare(self, task):
         made = subprocess.run([sys.executable, os.path.join(rights.SKILL, "tools", "ap.py"), "bootstrap", "--project",
                                self.project], capture_output=True, timeout=120, cwd=self.project,
                               env=dict(os.environ, PYTHONUTF8="1"))
         if made.returncode:
-            raise engine.Stop("инструменты не поставлены: " + run_land.last_line(
+            raise engine.Stop(ui.TOOLS_FAILED + run_land.last_line(
                 (made.stderr or made.stdout).decode("utf-8", "replace")))
         slug = "-".join(re.findall("[a-z0-9]+", os.path.basename(self.project).lower())) or "project"
         day, name, number = run_core.now()[:10], slug, 1
@@ -471,15 +502,14 @@ class Planning(engine.Engine):
         """Пределы, на которые человек нажал кнопку; на ней — модель, область и число запусков."""
         limits = dict(LIMITS)
         while True:
-            button = "%s, планирование, %s" % (PLANNERS[model], _runs(limits["runs"]))
+            button = ui.PERMIT_BUTTON % (PLANNERS[model], ui.runs(limits["runs"]))
             answer = self.human.ask(
-                "Разрешить планирование? Пределы: %s, %g минут работы модели, %d токенов, $%g, срок %g ч."
-                % (_runs(limits["runs"]), limits["minutes"], limits["tokens"], limits["usd"], limits["hours"]),
-                [button, "изменить пределы", "нет"])
+                ui.PERMIT_ASK % (ui.runs(limits["runs"]), limits["minutes"], limits["tokens"], limits["usd"], limits["hours"]),
+                [button, ui.CHANGE_LIMITS, ui.NO])
             if answer == button:
                 return limits
-            if answer != "изменить пределы":
-                raise engine.Stop("без разрешения модель не запускается")
+            if answer != ui.CHANGE_LIMITS:
+                raise engine.Stop(ui.NO_PERMIT)
             limits = self._numbers(limits)
 
     def _grant(self):
@@ -506,20 +536,18 @@ class Planning(engine.Engine):
         """Спросить о платном ходе; False — вместо него человек отменил снятие требования. Отмена есть, пока ход снятия не
         начинался (`before`): потом сессия могла изменить бриф, план и манифест, а отката у IDE нет."""
         try:
-            left = _runs(self.permits.left(self.kind)["runs"])
+            left = ui.runs(self.permits.left(self.kind)["runs"])
         except permits.PermitError:
-            left = "0 запусков: спрошу новое разрешение"
+            left = ui.NO_LAUNCHES
         _, _, whose, what = NAMES[self.book["role"]]
         idents = ", ".join(self.book["dropping"]) if self.book.get("before") is not None else ""
-        answer = self.human.ask("Продолжить %s? Это новый платный запуск модели (осталось %s)."
-                                % ("ту же сессию " + whose if self.book["session"] else
-                                   what + " (прошлая сессия не успела открыться)", left),
-                                ["продолжить", "остановить"] + (["не снимать " + idents] if idents else []))
-        if idents and answer == "не снимать " + idents:
+        answer = self.human.ask(ui.GO_ON_ASK % (ui.SAME_SESSION + whose if self.book["session"] else what + ui.NEW_SESSION, left),
+                                [ui.GO, ui.STOP] + ([ui.UNDROP + idents] if idents else []))
+        if idents and answer == ui.UNDROP + idents:
             self._undrop(idents)
             return False
-        if answer != "продолжить":
-            raise engine.Stop("остановлено: сессия и ответы сохранены")
+        if answer != ui.GO:
+            raise engine.Stop(ui.STOPPED_KEPT)
         self.pressed = True
         return True
 
@@ -530,7 +558,7 @@ class Planning(engine.Engine):
         else:
             manifest_guard.forget(self.project)
             self._write_book(**dict(self.book["before"], dropping=None, before=None))
-        self.say("Снятие %s отменено: IDE ничего не меняла." % idents)
+        self.say(ui.UNDROPPED % idents)
 
     def _turn(self, prompt):
         launch = self._take()                                 # кончились запуски — новое разрешение; задание уже записано
@@ -604,17 +632,21 @@ class Planning(engine.Engine):
                 return
             shown = found[0]
             hidden = "[REDACTED:" in shown
-            answer = self.human.ask("Требование изменено без твоих слов. %s%s" % (
-                shown, "\nПодтвердить нельзя: в строке секрет, на экране он скрыт." if hidden else ""),
-                ["вернуть как было"] + ([] if hidden else ["подтвердить своими словами"]))
+            answer = self.human.ask(ui.ROW_CHANGED % (shown, ui.CANNOT_CONFIRM if hidden else ""),
+                                    [ui.PUT_ROW_BACK] + ([] if hidden else [ui.CONFIRM_ROW]))
             try:
-                if answer == "вернуть как было":
+                if answer == ui.PUT_ROW_BACK:
                     manifest_guard.put_back(self.project, shown)
                 elif answer:
-                    manifest_guard.confirm(self.project, shown, self.human.text(
-                        "Почему строка %s меняется? Напиши своими словами:" % shown.ident))
+                    words = self.human.text(ui.WHY_ROW % shown.ident)
+                    signed = approved(self.project)
+                    manifest_guard.confirm(self.project, shown, words)
+                    if signed:                              # бриф дописала сама IDE: утверждение то же
+                        approve(self.project)
+                        if not self.book or self.book["role"] != "planner":
+                            review.recheck(self)            # требования другие: ядро сверяет план и приёмку заново
                 else:
-                    raise engine.Stop("пока строка требования не разобрана, IDE дальше не идёт")
+                    raise engine.Stop(ui.ROW_LEFT)
             except manifest_guard.GuardError as exc:
                 self.say(exc)
 
@@ -628,7 +660,7 @@ class Planning(engine.Engine):
         wait = (run_core.read(self.base) or {}).get("waiting")
         if book["step"] == "replied" and book["ended"] == "done":
             return self._card(wait, book["text"])
-        self.say("Ход %s оборвался%s. Запуск засчитан потраченным." % (
+        self.say(ui.TURN_CUT % (
             NAMES[book["role"]][2], " (%s)" % (book["text"] or book["ended"])[:500] if book["step"] == "replied" else ""))
         go_on = review.GO_ON if book["role"] == "acceptance" else GO_ON
         again = go_on + book["prompt"].removeprefix(go_on)    # дошло ли задание до модели, не узнать: слова человека — в нём
@@ -660,14 +692,15 @@ class Planning(engine.Engine):
     def _talk(self, wait, text):
         """Вопрос словами — к брифингу, действию, остановке или ход, который кончился ничем."""
         kind, note = (wait or {}).get("kind"), (wait or {}).get("note")
-        self.say(text or "Текст вопроса пропал вместе с оборванным ходом: можно попросить повторить его.")
+        self.say(text or ui.LOST_QUESTION)
         if note:
-            self.say("Коротко: " + note)
+            self.say(ui.SHORT + note)
         who = NAMES[self.book["role"]][1]
-        question = dict({"briefing": AGREE, "action": DECIDE, "stop": DECIDE}.get(kind, {"options": []}), question=(
-            "%s ждёт ответа — %s" % (who, engine.WAITS.get(kind, kind)) if wait else
-            "Планировщик закончил ход и ничего не спросил. Что ему передать?" if self.book["role"] == "planner" else
-            "%s: ход кончился, а работа не сдана. Что передать сессии? Ответ — новый платный запуск модели." % who))
+        decide = {"options": [{"label": ui.YES}, {"label": ui.NO}]}
+        agree = {"options": [ui.OK_OPTION]}
+        question = dict({"briefing": agree, "action": decide, "stop": decide}.get(kind, {"options": []}), question=(
+            ui.WAITS_ANSWER % (who, engine.WAITS.get(kind, kind)) if wait else
+            ui.PLANNER_SILENT if self.book["role"] == "planner" else ui.NOT_HANDED % who))
         words = self.human.choose(question)
         self.pressed = True
         manifest_guard.heard(self.project, words, question)
@@ -686,10 +719,9 @@ class Planning(engine.Engine):
     def _rows_doc(self):
         """Что из требований не будет сделано: сверка смысла не понимает, решает человек."""
         rows = [r for r in manifest_guard.rows(self.base) if r["status"] in ("deferred", "dropped")]
-        words = {"deferred": "отложено", "dropped": "снято"}
-        return _doc("Отложенные и снятые требования: %d" % len(rows), "\n".join(
-            "%s — %s: %s\n  Основание: %s" % (r["id"], words[r["status"]], r["quote"], r["why"].strip(" —-") or "не названо")
-            for r in rows) or "Нет: в работе все требования.", shown=bool(rows))
+        return _doc(ui.ROWS_TITLE % len(rows), "\n".join(
+            ui.ROW_LINE % (r["id"], ui.ROW_STATUSES[r["status"]], r["quote"], r["why"].strip(" —-") or ui.NOT_NAMED)
+            for r in rows) or ui.ALL_ROWS, shown=bool(rows))
 
     def _files(self, names):
         return [_doc(name, (self._run_folder() / name).read_text(encoding="utf-8-sig", errors="replace"))
@@ -699,16 +731,16 @@ class Planning(engine.Engine):
         show = lambda: [*self._files(["spec.md", "interfaces.md"]), self._rows_doc()]
         while True:
             docs = show()
-            trouble = ("файла spec.md нет или он пуст" if docs[0]["title"] != "spec.md" or not docs[0]["text"].strip() else
-                       "в тексте секрет, на экране он скрыт" if any(_hidden(d["text"]) for d in docs) else "")
+            trouble = (ui.NO_SPEC if docs[0]["title"] != "spec.md" or not docs[0]["text"].strip() else
+                       ui.HIDDEN_SECRET if any(_hidden(d["text"]) for d in docs) else "")
             if trouble:
-                self.say("Утвердить нельзя: %s. Верни с замечанием." % trouble)
-            answer = self.human.approve("Спецификация готова. Утвердить?", None if trouble else APPROVE["spec"], docs)
+                self.say(ui.CANNOT_APPROVE_SPEC % trouble)
+            answer = self.human.approve(ui.SPEC_ASK, None if trouble else APPROVE["spec"], docs)
             if answer != APPROVE["spec"] or trouble:
                 return self._returned("спецификацию", answer)
             if show() == docs:
                 return "Пользователь утвердил спецификацию. " + NEXT
-            self.say("Пока ты читал, спецификация изменилась: посмотри ещё раз.")
+            self.say(ui.SPEC_CHANGED)
 
     def _ready(self):
         state = run_core.read(self.base)
@@ -720,11 +752,11 @@ class Planning(engine.Engine):
         found = []
         if (not ((state.get("gates") or {}).get("G3") or {}).get("ok")
                 or state.get("planContractDigest") != run_core.plan_contract_digest(run)):
-            found.append("`ap.py check-plan` не пройден, или план изменился после него")
+            found.append(ui.NOT_CHECKED)
         found += run_core.plan_problems(state, run)
         if not run_land.full_check_command(self.base, state):
-            found.append("в interfaces.md нет строки «Полная проверка: `команда`»")
-        return found + ["в файле %s похоже на секрет: в коммит он не должен попасть" % path.relative_to(run).as_posix()
+            found.append(ui.NO_FULL_CHECK)
+        return found + [ui.SECRET_FILE % path.relative_to(run).as_posix()
                         for path in sorted(Path(run).rglob("*.md"))
                         if _hidden(path.read_text(encoding="utf-8", errors="replace"))]
 
@@ -732,7 +764,7 @@ class Planning(engine.Engine):
         state, run = run_core.read(self.base), self._run_folder()
         names = [Path(p).relative_to(run).as_posix() for p in sorted(run_core.ticket_files(str(run), "*.md"))
                  if not _fix_file(p)]
-        return [self._rows_doc(), _doc("Команды проверки", "\n".join(watch.check_lines(self.base, state)) or "нет"),
+        return [self._rows_doc(), _doc(ui.CHECK_COMMANDS, "\n".join(watch.check_lines(self.base, state)) or ui.NO),
                 *self._brief_docs(run), *self._files([*names, "spec.md"])]
 
     def _brief_docs(self, run):
@@ -741,55 +773,62 @@ class Planning(engine.Engine):
         known = self._git("--literal-pathspecs", "log", "-1", "--format=%h", "--", name(run))
         for path in briefs(run):
             changed = bool(known and self._git("--literal-pathspecs", "status", "--porcelain", "--", name(path)))
-            docs.append(_doc(path.name + (" — изменён с последнего коммита" if changed else ""),
+            docs.append(_doc(path.name + (ui.BRIEF_CHANGED if changed else ""),
                              path.read_text(encoding="utf-8-sig", errors="replace"), shown=changed))
         return docs
 
     def _sign(self, wait):
-        """Карточка плана: утверждён → None, возвращён → задание. План из чата возвращают в чате."""
+        """Карточка плана: утверждён → None, возвращён → задание открытой сессии планировщика или `Replan`, если её уже
+        нет. План из чата возвращают в чате."""
         while True:
+            planning = bool(self.book) and self.book["role"] == "planner"
+            window = planning or self._planned_here()
             state, docs, seen = run_core.read(self.base), self._plan_docs(), digest(self.project)
-            troubles = self._troubles(state) if self.book else (
-                ["в тексте секрет, на экране он скрыт"] if any(_hidden(d["text"]) for d in docs) else [])
-            question = "План готов: тасков %d. Утвердить?" % len(state.get("tickets") or [])
+            troubles = self._troubles(state) if window else (
+                [ui.HIDDEN_SECRET] if any(_hidden(d["text"]) for d in docs) else [])
+            question = ui.PLAN_ASK % len(state.get("tickets") or [])
             if troubles:
-                self.say("Утвердить план нельзя:\n" + "\n".join("  " + t for t in troubles))
-                if not self.book:
-                    raise engine.Stop("исправь план в чате и запусти сборку снова")
-                question = "План не сходится. Что передать планировщику?"
-            if self.book:
+                self.say(ui.CANNOT_APPROVE_PLAN + "\n".join("  " + t for t in troubles))
+                if not window:
+                    raise engine.Stop(ui.FIX_IN_CHAT)
+                question = ui.PLAN_WRONG
+            if window:
                 answer = self.human.approve(question, None if troubles else APPROVE["plan"], docs)
             else:
-                self.say("Нужна правка — скажи о ней в чате, где план делался.")
-                answer = self.human.ask(question, [APPROVE["plan"], "не сейчас"], docs)
+                self.say(ui.REMARK_IN_CHAT)
+                answer = self.human.ask(question, [APPROVE["plan"], ui.NOT_NOW], docs)
             if answer != APPROVE["plan"] or troubles:
-                if self.book:
-                    return self._returned("план", answer) + "".join("\n- " + t for t in troubles)
-                raise engine.Stop("без утверждения плана сборка не начинается")
+                if not window:
+                    raise engine.Stop(ui.NEEDS_APPROVAL)
+                listed = "".join("\n- " + t for t in troubles)
+                if planning:
+                    return self._returned("план", answer) + listed
+                raise Replan(answer, listed)
             if self._plan_docs() != docs or digest(self.project) != seen:
-                self.say("Пока ты читал, план изменился: посмотри ещё раз.")
+                self.say(ui.PLAN_MOVED)
                 continue
             if wait:
                 self._core(run_core.answer, "plan", wait["since"])
                 wait = None
-            if self.book:
+            if planning:
                 self._commit_plan()
             if digest(self.project) == seen:                  # хук коммита мог поправить файлы плана
                 break
-            self.say("При коммите файлы плана изменились: посмотри ещё раз.")
+            self.say(ui.COMMIT_MOVED)
         approve(self.project)
-        if self.book:
+        if planning:
             self._close_book()
-            self.say("План утверждён и закоммичен, сессия планировщика закрыта. Дальше — «Начать сборку».")
+            self.say(ui.PLAN_COMMITTED)
         return None
 
     def _commit_plan(self):
         made = self._commit_own("Shopfloor: план сборки", brand.FOLDER)
-        if made:
+        tickets = run_core.read(self.base).get("tickets") or []
+        if made and all(t.get("status") == "pending" for t in tickets):     # начатые остаются в диффе сборки
             self._core(self._base_commit, made)
         left = [path for _, path in aside.changed(self.project)]
         if left:
-            self.say("Осталось незакоммиченным — закоммить или убери до сборки: " + ", ".join(left[:20]))
+            self.say(ui.LEFT_DIRTY + ", ".join(left[:20]))
 
     def _commit_own(self, message, *paths):
         """Коммит `paths` и того, что сессия поменяла рядом с прогоном; незакоммиченное до неё — не её. Нечего — None.
@@ -799,11 +838,11 @@ class Planning(engine.Engine):
                   and any(path == p or path.startswith(p + "/") for p in rights.ROLE_PATHS)]
         paths, changed = [*paths, *beside], run_land.porcelain(self.base)
         if changed is None:
-            raise OSError("git status не ответил: коммита нет")
+            raise OSError(ui.NO_GIT_STATUS)
         mine = {path: codes for path, (codes, _) in changed.items() if run_land.covers(paths, path)}
         secret = [path for path in mine if _secret(self.project, path)]
         if secret:
-            self.say(SECRET % ", ".join(secret))
+            self.say(ui.SECRET % ", ".join(secret))
             # папка целиком взяла бы и его. shortcut: файлы — по одному в командной строке git, на сотнях путей Windows
             # упрётся в её длину; тогда звать `run_land.commit_paths` частями
             paths = [path for path, codes in mine.items() if path not in secret and codes != "D "]

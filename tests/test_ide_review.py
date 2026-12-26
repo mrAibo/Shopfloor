@@ -474,6 +474,20 @@ class Broken(Case):
                 (home.side(str(self.project)) / "review.json").unlink()
                 self.open_window()
 
+    def test_a_row_confirmed_by_words_keeps_the_approval(self):
+        """Слова подтверждения IDE дописывает в бриф сама: утверждение плана остаётся, сборка идёт дальше."""
+        words = "второе мне уже не нужно"
+        rows = (self.run_folder() / "manifest.md").read_text(encoding="utf-8")
+        line = next(x for x in rows.splitlines() if x.startswith("| R02 "))
+        cut = rows.replace(line, "| R02 | «нужно 2» | dropped | пользователь: «не надо» | — |")
+        covered = [ap("check-plan"), past("coverage found=0 fixed=0 deferred=0"), *LAND]
+        self.turns([{"write": ["RUN/manifest.md", cut]}, *CLEAN], SEEN, covered)
+        self.rules.update({"Требование изменено": "подтвердить своими словами", "Почему строка": words})
+        self.done(self.work("build"))
+        self.assertIn("О требовании «нужно 2»: %s" % words, self.said_to("Приёмка.")[0])
+        self.assertIn("ap.py coverage", self.said_to("Слепая приёмка, круг")[0])      # ядро сняло G2: ревью сверяет заново
+        self.assertTrue(self.state()["finishedAt"])
+
     def test_an_edit_of_the_approved_plan_waits_for_a_new_approval(self):
         run = self.run_folder()
         edits = (("spec.md", "\nещё\n"), ("tickets/02-t.md", "\n- [ ] ещё\n"), ("interfaces.md", "\nПеременные проверки: `A_B`\n"))
@@ -769,6 +783,8 @@ PAGE = window.DOM.replace("""  console.log(JSON.stringify(out));""", """
   tab.state.waiting.here = tab.state.running = true;
   await tab.again();
   out.done.card = tab.get("waiting").hidden;
+  tab = await open([], {phase: "task", running: false, checks: [], landed, tickets: [{...row, status: "done"}, {...row, id: "03", status: "failed"}]});
+  out.after = {off: tab.get("work").hidden, buttons: tab.get("tickets").querySelectorAll("button").map((b) => b.textContent)};
   console.log(JSON.stringify(out));""")
 
 
@@ -791,6 +807,7 @@ class Page(unittest.TestCase):
         self.assertEqual((done["launch"], done["go"], done["landed"], done["card"]), (False, "Продолжить", True, True))
         self.assertIn("откроется здесь карточкой", done["waiting"])
         self.assertIn("Ответь в чате", done["chat"])
+        self.assertEqual(seen["after"], {"off": False, "buttons": ["Что сделано"]})       # после сдачи таски видны
 
 
 if __name__ == "__main__":

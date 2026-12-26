@@ -36,23 +36,19 @@ import rights  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_moves  # noqa: E402
+import strings_ru as ui  # noqa: E402
 import watch  # noqa: E402
 
 SELF = (IDE, TOOLS)          # чем эта IDE проверяет: проект вокруг них — отказ (spec §6.0)
 FRESH = 300                  # сек.: чужая запись в state.js моложе этого — прогон сейчас ведёт кто-то ещё
-CONSENT = "Согласен на сборку с этими командами проверки и отправкой кода?"
-ASK_BLOCKED = "Агент не может продолжать таск %s. Что ему передать? (пусто — оставить таск):"
+CONSENT = ui.CONSENT
 DONE = ("DONE", "DONE_WITH_CONCERNS")
-WORDS = {"pending": "не начат", "in-progress": "в работе", "review": "на ревью", "repair": "на ремонте",
-         "done": "посажен", "failed": "провален"}
-WAITS = {"briefing": "вопросы по задаче", "spec": "утверждение спецификации", "plan": "утверждение плана",
-         "accept": "приёмка сдачи", "action": "действие за тобой", "stop": "сборка остановлена до твоего решения"}
+WORDS = ui.WORDS
+WAITS = ui.WAITS
 # (поле разрешения, вопрос, тип, предел по умолчанию от числа оставшихся тасков)
-FIELDS = (("runs", "Запусков модели", int, lambda n: max(3, 3 * n)),
-          ("minutes", "Минут работы модели", float, lambda n: 30 * n),
-          ("tokens", "Токенов", int, lambda n: 3_000_000 * n),
-          ("usd", "Долларов (оценка программы)", float, lambda n: 5 * n),
-          ("hours", "Срок разрешения, часов", float, lambda n: 24))
+FIELDS = tuple((key, ui.FIELDS[key], kind, default) for key, kind, default in (
+    ("runs", int, lambda n: max(3, 3 * n)), ("minutes", float, lambda n: 30 * n), ("tokens", int, lambda n: 3_000_000 * n),
+    ("usd", float, lambda n: 5 * n), ("hours", float, lambda n: 24)))
 # выше — опечатка, а не намерение: разрешение с таким числом ничего не ограничивает, а бесконечность его портит
 CEILING = {"runs": 1000, "minutes": 100_000, "tokens": 10_000_000_000, "usd": 10_000, "hours": 8760}
 RULES = ("Ты исполнитель одного таска. Работай только в зоне таска. Команды — по одной простой команде за раз, без "
@@ -60,21 +56,8 @@ RULES = ("Ты исполнитель одного таска. Работай т
          "проверки. Файлы в `.shopfloor/` не меняй. Ответ — по договору ниже, первой строкой `STATUS: …`.")
 FOLLOWUP = ("Ответ не разобран. Ничего не переделывай: верни отчёт по договору — строки `STATUS:`, `FILES:`, `TESTS:`, "
             "`INTERFACES:`, `REQUIREMENTS:`, `CONCERNS:`, `BLOCKERS:`.")
-PAID = " «продолжить» — это новый платный запуск модели."
-CHOSEN = "выбрано в окне"    # `reason` маршрута, смененного из таблицы плана
 REPLY = "reply.json"         # в `.run`: ответ модели, ещё не прошедший сверку, — обрыв не оплачивается второй раз
 CONTINUE = "Запуск прервался до ответа. Проверь, что уже сделано в дереве, доделай и верни ответ по договору."
-LIMITS = ("Пределы: один запуск может превысить остаток минут, токенов и долларов — предел программы мягкий; сумма в "
-          "долларах — оценка программы, не потолок и не счёт; субагентов внутри сессии число запусков не видит. Не сообщила "
-          "программа расход — это «нет данных», а не ноль.\n"
-          "Границы защиты: файлы вне проекта и сеть полностью не закрыты; процесс, ушедший из своей группы, на Linux и "
-          "macOS может уцелеть; `.env` проекта тесты прочитать могут; правки в файлах из `.gitignore` не видны; запрет "
-          "команды по тексту — от ошибки, а не от умысла.\n"
-          "Windows: программу из пакета Windows (`python`, `py` из Microsoft Store или PythonManager) Job Object не "
-          "держит, IDE завершает её по дереву процессов; уцелеть может процесс, чей родитель прожил доли секунды, и "
-          "всё, что шло вне Job, когда саму IDE сняли.")
-
-
 class Stop(Exception):
     """Дальше идти нельзя; текст — причина и что делать."""
 
@@ -165,7 +148,7 @@ class Engine:
         self.routes, self.limits = Routes(), None  # из окна: смены модели и пределы с кнопки запуска
         self.kind = "build"                      # из какого разрешения берутся запуски
         self.pressed = False                     # человек уже разрешил платные запуски в этом процессе
-        self.stopped = "Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним делать."
+        self.stopped = ui.TICKET_STAYS
         self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
 
     def _halted(self):
@@ -265,7 +248,7 @@ class Engine:
         except KeyboardInterrupt:
             return 130
         except self.refusals as exc:
-            self.say("стоп: %s" % exc)
+            self.say(ui.STOP_PREFIX % exc)
         return 1
 
     def _act(self, return_ticket=None, restore=None):
@@ -279,15 +262,14 @@ class Engine:
     def _enter(self, held):
         """Отказы до первой записи (spec §6.0–6.2) и замок от второй IDE."""
         if not os.path.isdir(self.project):
-            raise Stop("папки проекта нет: %s" % self.project)
+            raise Stop(ui.NO_PROJECT % self.project)
         if not shutil.which("git"):
-            raise Stop("git не найден: поставь его (https://git-scm.com/downloads) и запусти IDE снова")
+            raise Stop(ui.NO_GIT)
         self._not_myself()
         if Path(os.path.realpath(brand.home())).is_relative_to(self.project):
-            raise Stop("папка IDE (%s) лежит внутри проекта: задай %s_HOME вне проекта"
-                       % (brand.home(), brand.NAME.upper()))
+            raise Stop(ui.HOME_INSIDE % (brand.home(), brand.NAME.upper()))
         if home.closed(self.project):
-            raise Stop("папка закрыта для IDE — строка в %s" % home.closed_file())
+            raise Stop(ui.FOLDER_CLOSED % home.closed_file())
         os.makedirs(self.side, exist_ok=True)
         try:
             held.enter_context(run_core.locked(str(self.side), timeout=0))
@@ -295,7 +277,7 @@ class Engine:
             if exc.code != "busy":
                 raise
             self._show()
-            raise Stop("с этим проектом уже работает другая IDE — дождись её или закрой") from exc
+            raise Stop(ui.OTHER_IDE) from exc
         self.seen = self._digest()
         try:
             known = (self.side / "state.sha").read_text(encoding="ascii").split()
@@ -306,8 +288,7 @@ class Engine:
             written = os.stat(os.path.join(self.base, "state.js")).st_mtime
             if self.clock() - written < FRESH and not self._own_session():
                 self._show()
-                raise Stop("state.js только что менял кто-то другой, не эта IDE (открытый чат?). Повтори после %s"
-                           % time.strftime("%H:%M", time.localtime(written + FRESH + 60)))
+                raise Stop(ui.FRESH_STATE % time.strftime("%H:%M", time.localtime(written + FRESH + 60)))
         self.own = [self.seen] if self.seen else []
 
     def _own_session(self):
@@ -322,13 +303,12 @@ class Engine:
         for mine in SELF:
             real = Path(os.path.realpath(mine))
             if any(p.exists() and os.path.samefile(p, top) for p in (real, *real.parents)):
-                raise Stop("IDE лежит внутри этого проекта (%s): исполнитель правил бы программу, которая за ним "
-                           "следит. Возьми другой проект или запусти IDE из другой копии Shopfloor" % real)
+                raise Stop(ui.IDE_INSIDE % real)
 
     def _show(self):
         with contextlib.suppress(run_core.RunError, OSError):
             state = run_core.status(self.base)
-            self.say("Прогон %s. Таски: %s" % (state["run"].get("title") or state["run"].get("slug"),
+            self.say(ui.RUN_LINE % (state["run"].get("title") or state["run"].get("slug"),
                                                "; ".join("%s %s" % (t["id"], t["status"]) for t in state["tickets"])))
 
     def _git(self, *args):
@@ -347,8 +327,7 @@ class Engine:
 
     def _mine(self):
         if self._digest() != self.seen:
-            raise Stop("state.js изменил кто-то другой (открытый чат?): сборка остановлена. Дождись его и запусти IDE "
-                       "снова")
+            raise Stop(ui.STATE_CHANGED)
 
     def _remember(self):
         self.seen = self._digest()
@@ -400,12 +379,12 @@ class Engine:
             for key, (model, effort) in list(self.routes.pending.items()):
                 if key[0] == run:
                     try:
-                        self._core(run_moves.route_ticket, [key[1]], model=model, effort=effort, reason=CHOSEN,
+                        self._core(run_moves.route_ticket, [key[1]], model=model, effort=effort, reason=ui.CHOSEN,
                                    planned=True)
                     except run_core.RunError as exc:
                         if exc.code == "busy":
                             raise
-                        self.say("таск %s: модель не сменена — %s" % (key[1], exc))
+                        self.say(ui.ROUTE_REFUSED % (key[1], exc))
                 del self.routes.pending[key]
 
     def write_routes(self):
@@ -479,15 +458,12 @@ class Engine:
                 os.unlink(self.home / permits.FILE)
         self.armed["reported"] = True              # дальше IDE пишет в свою папку: прежний её снимок уже не годится
         self._write_armed()
-        self.say("Планировщик, ревью и приёмка этого менять не должны:" if self.armed["phase"] in SESSIONS
-                 else "Изменилось то, чем IDE проверяет таск %s:" % self.armed["ticket"])
+        self.say(ui.SESSIONS_CHANGED if self.armed["phase"] in SESSIONS else ui.TICKET_CHANGED % self.armed["ticket"])
         for line in lines:
             self.say("  " + line)
 
     def _foreign(self):
-        return ("В папке IDE чужие изменения, сама она их не возвращает: проверь %s и %s (строки журнала и список "
-                "закрытых папок), убери лишнее, потом удали %s и запусти IDE снова"
-                % (self.home, home.closed_file(), self.side / "armed.json"))
+        return ui.FOREIGN % (self.home, home.closed_file(), self.side / "armed.json")
 
     def _judge(self):
         """Сверка с вопросами человеку → "ok" (чисто), "accepted" (принято) или "stop"."""
@@ -499,14 +475,13 @@ class Engine:
         if found.fatal:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(self.home / permits.FILE)
-            self.say("Это не принимается: таск в этом запуске не садится, разрешение снято. Если это ты сам продолжал "
-                     "в чате — не возвращай, а удали %s и запусти IDE снова" % (self.side / "armed.json"))
-            back = self.human.ask("Вернуть .shopfloor как было перед запуском?", ["вернуть", "оставить"])
-            if back == "вернуть":
+            self.say(ui.NEVER_ACCEPTED % (self.side / "armed.json"))
+            back = self.human.ask(ui.RESTORE_ASK, list(ui.RESTORE_OPTIONS))
+            if back == ui.RESTORE_OPTIONS[0]:
                 wrote = self.armed["wrote"]
                 paths = watch.restore(self.project, self.home, before, wrote)
                 self._remember()
-                self.say("Вернул: %s. Копии убранного — в %s" % (", ".join(paths) or "ничего", self.home / "replaced"))
+                self.say(ui.RESTORED % (", ".join(paths) or ui.NOTHING, self.home / "replaced"))
                 left = watch.compare(self.project, self.home, dict(before, ide=watch.ide_tree(self.home)), wrote)
                 if not any(left) and not self.armed.get("foreign"):
                     self._disarm()
@@ -514,23 +489,16 @@ class Engine:
                 self.say(self._foreign())
             return "stop"
         if found.ask and self.armed["phase"] in ("review", "acceptance"):      # чинит только F-таск, кнопкой не принять
-            self.say("Ревью и приёмка код и настройки проекта не меняют. Посмотри сам (`git diff`), верни файлы руками и "
-                     "запусти снова: ответ сессии сохранён, второй раз он не оплачивается.")
+            self.say(ui.CODE_UNTOUCHABLE)
             return "stop"
         if self.armed["phase"] in OWN_ROLES and any(PARTLY.search(run_core.redact_secrets(line)[0]) for line in found.ask):
-            self.say("Кнопкой это не принимается: разница показана не вся (в ней секрет, больше %d строк или это не текст). "
-                     "Посмотри сам (`git diff`), верни файлы руками и запусти IDE снова." % watch.DIFF_LINES)
+            self.say(ui.PARTLY_SHOWN % watch.DIFF_LINES)
             return "stop"
-        if found.ask and self.human.ask("Принять эти изменения? Это настройки git, хуки, .claude или код проекта"
-                                        if self.armed["phase"] in OWN_ROLES else
-                                        "Принять эти изменения? Это настройки git, хуки или .claude",
-                                        ["принять", "отклонить"]) != "принять":
-            self.say("Дальше не идём. Верни файлы проекта и настройки руками и запусти IDE снова."
-                     if self.armed["phase"] in OWN_ROLES else
-                     "Таск стоит. Верни это руками (git config, файлы хуков, .claude/) и запусти IDE снова.")
+        if found.ask and self.human.ask(ui.ACCEPT_OWN if self.armed["phase"] in OWN_ROLES else ui.ACCEPT_EXECUTOR,
+                                        list(ui.CHANGE_OPTIONS)) != ui.CHANGE_OPTIONS[0]:
+            self.say(ui.REJECTED_OWN if self.armed["phase"] in OWN_ROLES else ui.REJECTED_EXECUTOR)
             return "stop"
-        if found.commits and self.human.ask("Продолжить или остановить? История git изменена не ядром",
-                                            ["продолжить", "остановить"]) != "продолжить":
+        if found.commits and self.human.ask(ui.HISTORY_CHANGED, [ui.GO, ui.STOP]) != ui.GO:
             return "stop"
         self._disarm()
         return "accepted"
@@ -548,7 +516,7 @@ class Engine:
                 return "ok"
             self._report_changes(found)
         except Exception as exc:                       # сверка не должна прятать причину обрыва
-            self.say("сверка не прошла (%s): повторю при следующем запуске" % type(exc).__name__)
+            self.say(ui.COMPARE_FAILED % type(exc).__name__)
         return "stop"
 
     def _settle(self):
@@ -562,27 +530,26 @@ class Engine:
             self._recover_reply()
             return
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise Stop("снимок перед кодом модели не читается: проверь руками git status, .git/config, хуки, "
-                       ".claude/ и .shopfloor/, потом удали %s" % path) from exc
+            raise Stop(ui.BROKEN_SNAPSHOT % path) from exc
         self.armed.setdefault("wrote", {})                  # снимок прежней версии IDE
         self._drop_own_tmp()
         if self.armed.get("foreign"):
-            self.say("Прошлый запуск (таск %s) остановлен, тогда изменилось:" % self.armed["ticket"])
+            self.say(ui.STOPPED_BEFORE % self.armed["ticket"])
             for line in self.armed["foreign"]:
                 self.say("  " + line)
             raise Stop(self._foreign())
         if self.armed.get("reported"):
             self.armed["snapshot"]["ide"] = watch.ide_tree(self.home)
-        self.say("Прошлый запуск (таск %s) не сверен до конца: сначала сверка." % self.armed["ticket"])
+        self.say(ui.NOT_COMPARED % self.armed["ticket"])
         if self._judge() == "stop":
-            raise Stop("пока не сверено, IDE дальше не идёт")
+            raise Stop(ui.STILL_NOT_COMPARED)
         self._recover_reply()
 
     def _interrupted(self):
         self._quiet()
         with contextlib.suppress(OSError):
-            self.journal.add("stopped", run=self.run_id, note="остановлен")
-        self.say("Остановлено. " + self.stopped)
+            self.journal.add("stopped", run=self.run_id, note=ui.JOURNAL_STOPPED)
+        self.say(ui.STOPPED + self.stopped)
 
     # ── допуск, согласие, разрешение ────────────────────────────────────────
 
@@ -591,32 +558,31 @@ class Engine:
         state = run_core.read(self.base)
         if state is None:
             old = os.path.isfile(os.path.join(self.project, "." + brand.OLD_NAME, "state.js"))
-            raise Stop("прогона нет: спланируй проект в чате (/shopfloor)"
-                       + (" — старый прогон сначала перенеси: `ap.py migrate`" if old else ""))
+            raise Stop(ui.NO_RUN + (ui.MIGRATE_FIRST if old else ""))
         self.run_id = run_moves.run_id(state)
         tickets = state.get("tickets") or []
         for bad, why in (
-                (state.get("finishedAt"), "прогон уже сдан"),
+                (state.get("finishedAt"), ui.FINISHED),
                 (state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"),
-                 "это строгий прогон: IDE его не ведёт"),
-                (state.get("sequentialHost"), "это прогон sequential-host: IDE его не ведёт"),
+                 ui.STRICT_RUN),
+                (state.get("sequentialHost"), ui.SEQUENTIAL_RUN),
                 (state.get("isolateTickets") or any(t.get("worktree") for t in tickets),
-                 "это изолированный прогон (worktree): IDE его не ведёт"),
+                 ui.ISOLATED_RUN),
                 (not tickets or not ((state.get("gates") or {}).get("G3") or {}).get("ok"),
-                 "план не прошёл проверку (G3 не зелёный): доделай план в чате"),
+                 ui.PLAN_NOT_CHECKED),
                 (state.get("waiting") and not (unsigned and state["waiting"].get("kind") == "plan")
                  and not self._own_wait(state), self._waits(state.get("waiting") or {})),
                 (kinds.of_state(state) == "bug" and any(t.get("repro") and not t.get("redproof") for t in tickets),
-                 "это баг, и у воспроизводящего таска нет redproof: сделай его в чате")):
+                 ui.NO_REDPROOF)):
             if bad:
                 raise Stop(why)
         top = self._git("rev-parse", "--show-toplevel")
         if not top or not os.path.samefile(top, self.project):
-            raise Stop("папка проекта — не корень репозитория git: укажи в --project корень")
+            raise Stop(ui.NOT_ROOT)
         for tk in tickets:
             if tk["status"] != "done" and not (run_land.full_check_command(self.base, state)
                                                or run_land.targeted_check_command(self.base, state, tk["id"])):
-                raise Stop("в interfaces.md прогона нет строки «Полная проверка: `команда`» — впиши её в чате")
+                raise Stop(ui.NO_CHECK_LINE)
         return state
 
     def _own_wait(self, state):
@@ -625,32 +591,28 @@ class Engine:
 
     def _waits(self, waiting):
         kind, note = waiting.get("kind"), waiting.get("note")
-        return ("прогон ждёт ответа человека — %s%s\nПроект: %s\nОтветь в чате этого проекта и запусти IDE снова"
-                % (WAITS.get(kind, kind), ": «%s»" % note if note else "", self.project))
+        return ui.WAITING_CHAT % (WAITS.get(kind, kind), ui.QUOTED_NOTE % note if note else "", self.project)
 
     def _file(self, state, ident):
         run = run_core.run_dir(self.base, state["dir"])
         found = run_core.ticket_files(run, ident + "-*.md") or run_core.ticket_files(run, ident + ".md")
         if not found:
-            raise Stop("файла таска %s нет в папке прогона" % ident)
+            raise Stop(ui.NO_TICKET_FILE % ident)
         return run, found[0], Path(found[0]).read_text(encoding="utf-8-sig")
 
     def _route(self, state, tk):
         """`route`, но модель, которую так не запустить, — стоп."""
         model, effort, opus = route(state, tk, lambda: self._file(state, tk["id"])[2])
         if not model_router.is_allowed_subagent_model(model, premium_ok=opus):
-            raise Stop("таск %s: модель %s так не запускается — смени маршрут в чате" % (tk["id"], model))
+            raise Stop(ui.WRONG_MODEL % (tk["id"], model))
         return model, effort, opus
 
     def _agree(self, lines):
         if any(run_core.mask_secrets(line) != line for line in lines):
-            raise Stop("в строке проверки секрет — на экране он скрыт, и «да» на невидимое не принимается. Вынеси "
-                       "значение в переменную окружения, назови её в interfaces.md строкой «Переменные проверки: `ИМЯ`» "
-                       "и запусти IDE снова")
-        answer = self.human.ask(CONSENT, ["да", "нет"])
-        if answer != "да":
-            raise Stop("без согласия сборка не идёт" + ("" if answer else
-                       " (отвечать можно только в консоли, не через перенаправленный ввод)"))
+            raise Stop(ui.SECRET_IN_CHECK)
+        answer = self.human.ask(CONSENT, [ui.YES, ui.NO])
+        if answer != ui.YES:
+            raise Stop(ui.NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
         self.consent, self.pressed = watch.approval(lines), True
 
     def _consent(self, state):
@@ -659,28 +621,27 @@ class Engine:
             raise Stop(probe.problem)
         rules = rights.project_rules(self.project)
         if rules.hooks_off:
-            raise Stop("в .claude/settings.json проекта стоит disableAllHooks: хук прав не сработает — убери")
-        self.say("План:")
+            raise Stop(ui.HOOKS_OFF)
+        self.say(ui.PLAN_HEAD)
         for tk in state["tickets"]:
             model, effort, _ = self._route(state, tk)
             text = self._file(state, tk["id"])[2]
             facts = [(re.search(r"(?m)^\*\*%s:\*\*(.*)$" % name, text) or [None, " —"])[1].strip()
-                     for name in ("Ревью", "Причина класса")]
-            self.say("  %s [%s] %s — %s/%s; ревью: %s; %s"
+                     for name in ui.FACTS]
+            self.say(ui.PLAN_ROW
                      % (tk["id"], WORDS.get(tk["status"], tk["status"]), tk.get("title", ""), model, effort, *facts))
-        self.say("Код проекта уйдёт: Anthropic (Claude Code %s; %s)" % (probe.version or "?", probe.auth))
+        self.say(ui.CODE_GOES % (probe.version or "?", probe.auth))
         lines = watch.check_lines(self.base, state)
-        self.say("При посадке выполнятся (действуют только после «да»):")
+        self.say(ui.WILL_RUN)
         self._say_lines(lines)
         if rules.allow:                                    # по одному: скрытое в правиле не прячет следующие
-            self.say("Правила проекта разрешают агенту без вопроса:")
+            self.say(ui.RULES_ALLOW)
             if self._say_lines(rules.allow):
-                raise Stop("в разрешающем правиле .claude/settings.json секрет — на экране он скрыт, и «да» на "
-                           "невидимое не принимается. Убери значение из правила и запусти IDE снова")
+                raise Stop(ui.SECRET_IN_RULE)
         for warning in probe.warnings:
             self.say(warning)
-        self.say(LIMITS)
-        self.say("Папка IDE: %s. Закрыть папки от IDE — строки в %s" % (self.home, home.closed_file()))
+        self.say(ui.LIMITS)
+        self.say(ui.FOLDERS_NOTE % (self.home, home.closed_file()))
         self._agree(lines)
 
     def _reconsent(self):
@@ -689,7 +650,7 @@ class Engine:
             return self._consent(state)
         lines = watch.check_lines(self.base, state)
         if watch.approval(lines) != self.consent:
-            self.say("Команды проверки изменились после твоего согласия:")
+            self.say(ui.CHECKS_CHANGED)
             self._say_lines(lines)
             self._agree(lines)
 
@@ -701,15 +662,13 @@ class Engine:
             left = None
         self.left = left
         if left and left["runs"] and left["minutes"] and left["tokens"] and left["usd"] >= 0.02 and left["hours"]:
-            self.say("Остаток разрешения: запусков %d, минут %d, токенов %d, $%.2f, часов %.1f"
-                     % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
-            answer = self.human.ask("Разрешение на сборку уже есть. Что делать?",
-                                    ["использовать остаток", "выдать новое", "остановить"])
-            if answer == "использовать остаток":
+            self.say(ui.PERMIT_LEFT % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
+            answer = self.human.ask(ui.PERMIT_EXISTS, list(ui.PERMIT_OPTIONS))
+            if answer == ui.PERMIT_OPTIONS[0]:
                 self.limits = None
                 return
-            if answer != "выдать новое":
-                raise Stop("остановлено: разрешение не тронуто")
+            if answer != ui.PERMIT_OPTIONS[1]:
+                raise Stop(ui.PERMIT_KEPT)
         self._grant()
 
     def _grant(self):
@@ -718,8 +677,8 @@ class Engine:
         values, self.limits = self.limits, None
         if not values:
             values = self._numbers(self._defaults(run_core.read(self.base)))
-            if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
-                raise Stop("без разрешения модель не запускается")
+            if self.human.ask(ui.GRANT_ASK, [ui.YES, ui.NO]) != ui.YES:
+                raise Stop(ui.NO_PERMIT)
         self.permits.grant("build", **values)
         self._count_left()
 
@@ -730,18 +689,18 @@ class Engine:
         values = {}
         for key, words, kind, _ in FIELDS:
             for _ in range(3):
-                text = self.human.text("%s (Enter — %s):" % (words, defaults[key]))
+                text = self.human.text(ui.NUMBER_ASK % (words, defaults[key]))
                 if text is None:
-                    raise Stop("без разрешения человека модель не запускается: ответь в консоли")
+                    raise Stop(ui.NO_HUMAN)
                 try:
                     values[key] = kind(text.strip().replace(" ", "").replace(",", ".") or defaults[key])
                     if 0 < values[key] <= CEILING[key]:
                         break
                 except ValueError:
                     pass
-                self.say("нужно число больше нуля и не больше %d" % CEILING[key])
+                self.say(ui.NUMBER_WRONG % CEILING[key])
             else:
-                raise Stop("разрешение не выдано")
+                raise Stop(ui.PERMIT_NOT_GIVEN)
         return values
 
     def _count_left(self):
@@ -753,7 +712,7 @@ class Engine:
             try:
                 return self.permits.take(self.kind)
             except permits.PermitError as exc:
-                self.say("%s — для следующего запуска нужно новое разрешение; сделанное остаётся" % exc)
+                self.say(ui.PERMIT_NEEDED % exc)
                 self._grant()
 
     # ── цикл ────────────────────────────────────────────────────────────────
@@ -761,14 +720,14 @@ class Engine:
     def _build(self):
         state = self._admit()
         if self.journal.unfinished():
-            self.say("Прошлый запуск модели оборван: в разрешении он уже засчитан потраченным.")
+            self.say(ui.LAUNCH_CUT)
         self._built_notes()
         self._apply_routes()
         state = run_core.read(self.base)
         if self._work_left(state):
             self._allow(state)
         else:
-            self.say("Брать нечего: таски посажены, провалены или ждут чата.")
+            self.say(ui.NOTHING_TO_TAKE)
         try:
             self._loop()
         finally:
@@ -835,9 +794,9 @@ class Engine:
             if not following:
                 break
             if aside.changed(self.project):
-                self.say("Следующий таск не беру: в дереве незакоммиченные правки таска %s." % ident)
+                self.say(ui.NEXT_HELD % ident)
                 break
-            if self.human.ask("Брать следующий таск %s?" % following["id"], ["да", "нет"]) != "да":
+            if self.human.ask(ui.NEXT_ASK % following["id"], [ui.YES, ui.NO]) != ui.YES:
                 break
 
     def _rows(self, ident=None):
@@ -846,31 +805,29 @@ class Engine:
 
     def _leftovers(self, ident, dirty):
         """Незакоммиченное от прошлой попытки этого таска: оставить исполнителю или отложить."""
-        self.say("Незакоммиченные правки прошлой попытки таска %s:" % ident)
+        self.say(ui.LEFTOVERS % ident)
         for status, path in dirty[:20]:
             self.say("  %s %s" % (status, path))
-        answer = self.human.ask("Незакоммиченные правки таска %s: оставить исполнителю или отложить?" % ident,
-                                ["оставить", "отложить", "остановить"])
-        if answer == "отложить":
+        answer = self.human.ask(ui.LEFTOVERS_ASK % ident, list(ui.LEFTOVERS_OPTIONS))
+        if answer == ui.LEFTOVERS_OPTIONS[1]:
             folder = aside.put_aside(self.project, self.home, ident)
-            self.say("Отложено в %s; вернуть: --restore %s" % (folder, ident))
-        elif answer != "оставить":
-            raise Stop("остановлено: правки не тронуты")
+            self.say(ui.PUT_ASIDE % (folder, ident))
+        elif answer != ui.LEFTOVERS_OPTIONS[0]:
+            raise Stop(ui.UNTOUCHED)
 
     def _start(self, ident):
         dirty = aside.changed(self.project)
         if dirty:
             owner = next((r.get("ticket") for r in reversed(self._rows()) if r["event"] == "start"), None)
             if owner != ident:
-                raise Stop("в дереве незакоммиченные правки не от этого таска — закоммить или убери их сам:\n"
-                           + "\n".join("  %s %s" % row for row in dirty[:20]))
+                raise Stop(ui.FOREIGN_EDITS + "\n".join("  %s %s" % row for row in dirty[:20]))
             self._leftovers(ident, dirty)
         try:
             with self.routes.lock:                             # смена модели не вклинится между записью и стартом
                 self._apply_routes()
                 self._core(run_moves.move_ticket, [ident], "start")
         except run_core.RunError as exc:
-            self.say("таск %s не взят: %s" % (ident, exc))
+            self.say(ui.NOT_TAKEN % (ident, exc))
             self.why[ident] = str(exc)
             return "held"
         return self._work(ident, self._task(ident), None)
@@ -897,24 +854,24 @@ class Engine:
             self.say("  %s %s" % row)
         last = next((r for r in reversed(self._rows(ident)) if r["event"] in ("start", "end")), {})
         landable = last.get("event") == "end" and last.get("status") in DONE and last.get("clean")
-        answer = self.human.ask("Таск %s в работе. Что делать?%s" % (ident, "" if landable else PAID),
-                                ["продолжить", "начать заново", "пропустить", "остановить"])
-        if answer == "пропустить":
-            self.why[ident] = "пропущен по твоему ответу"
+        answer = self.human.ask(ui.IN_WORK_ASK % (ident, "" if landable else ui.PAID), list(ui.IN_WORK_OPTIONS))
+        go, again, skip, _ = ui.IN_WORK_OPTIONS
+        if answer == skip:
+            self.why[ident] = ui.SKIPPED
             return "held"
-        if answer == "начать заново":
+        if answer == again:
             if dirty:
                 self._leftovers(ident, dirty)
             return self._work(ident, self._task(ident), None)
-        if answer != "продолжить":
-            raise Stop("остановлено: таск %s остаётся в работе" % ident)
+        if answer != go:
+            raise Stop(ui.STAYS_IN_WORK % ident)
         if landable:
             return self._finish(ident, last.get("note"))        # ответ уже есть: платный запуск не повторяется
         session = last.get("session")
         prompt = CONTINUE if session else (self._task(ident)
                                            + "\n\nЧасть работы уже может быть в дереве: прочитай её и доделай.")
         if last.get("status") in ("BLOCKED", "NEEDS_CONTEXT"):
-            words = self._words(ASK_BLOCKED % ident)
+            words = self._words(ui.ASK_BLOCKED % ident)
             if not words:
                 return "held"
             prompt = "Ответ человека: " + words
@@ -974,7 +931,7 @@ class Engine:
                 self._quiet()                          # в папку IDE пишется только после сверки
             self._end(ident, launch, outcome, verdict)
         if verdict == "stop" and outcome.ended != "stopped":
-            raise Stop("сборка остановлена после сверки")
+            raise Stop(ui.AFTER_COMPARE)
         self._apply_routes()                           # сверено: отложенные из окна смены можно писать
         return outcome, verdict
 
@@ -1071,32 +1028,30 @@ class Engine:
                 raise KeyboardInterrupt
             reply = outcome.reply
             if outcome.ended != "done":
-                self.say("таск %s: запуск не дошёл до конца (%s): %s"
-                         % (ident, outcome.ended, run_core.redact_secrets(outcome.text)[0][:500]))
-                if self.human.ask("Повторить запуск таска %s?" % ident, ["повторить", "остановить"]) != "повторить":
-                    self.why[ident] = "запуск не дошёл до конца: " + outcome.ended
+                self.say(ui.LAUNCH_FAILED % (ident, outcome.ended, run_core.redact_secrets(outcome.text)[0][:500]))
+                if self.human.ask(ui.REPEAT_ASK % ident, list(ui.REPEAT_OPTIONS)) != ui.REPEAT_OPTIONS[0]:
+                    self.why[ident] = ui.LAUNCH_FAILED_WHY + outcome.ended
                     return "held"
                 prompt = again(CONTINUE)
             elif reply is None and not followed:
                 followed, prompt = True, again(FOLLOWUP)
             elif reply is None:
-                words = self._words("Ответ таска %s снова не по договору. Что передать агенту? (пусто — оставить таск):"
-                                    % ident)
+                words = self._words(ui.BAD_REPLY_ASK % ident)
                 if not words:
-                    self.why[ident] = "ответ агента не по договору"
+                    self.why[ident] = ui.BAD_REPLY_WHY
                     return "held"
                 prompt = again("Ответ человека: %s\n\nВерни отчёт по договору." % words)
             elif reply.status not in DONE:
                 why = run_core.redact_secrets(reply.blockers or reply.concerns or outcome.text)[0]   # до обрезки
-                self.say("таск %s: агент остановился (%s): %s" % (ident, reply.status, why))
-                words = self._words(ASK_BLOCKED % ident)
+                self.say(ui.AGENT_STOPPED % (ident, reply.status, why))
+                words = self._words(ui.ASK_BLOCKED % ident)
                 if not words:
                     self.why[ident] = "%s: %s" % (reply.status, why[:200])
                     return "held"
                 prompt = again("Ответ человека: " + words)
             else:
                 if reply.concerns:
-                    self.say("таск %s, замечания агента: %s" % (ident, reply.concerns))
+                    self.say(ui.AGENT_NOTES % (ident, reply.concerns))
                     self.concerns.append((ident, reply.concerns))
                 step = self._land(ident, self._note_of(reply))
                 if step in ("done", "held"):
@@ -1127,7 +1082,7 @@ class Engine:
                 first[0] = False
                 return "; ".join((found.fatal + found.ask + found.commits)[:5]) or None
             except Exception as exc:
-                return "сверка IDE не прошла (%s)" % type(exc).__name__
+                return ui.VERIFY_FAILED % type(exc).__name__
         try:
             with self._landing_programs(locks):
                 lines = call(verify)
@@ -1152,7 +1107,7 @@ class Engine:
             if exc:
                 self.say(exc)
             if verdict == "stop":
-                raise Stop("сборка остановлена после сверки")
+                raise Stop(ui.AFTER_COMPARE)
             if not exc:
                 self._note(ident, note)
                 return "done"
@@ -1161,23 +1116,20 @@ class Engine:
             if exc.step == "сверка" and verdict == "accepted":
                 continue
             if exc.step in ("сверка", "состояние"):
-                raise Stop("посадка остановлена защитой ядра")
+                raise Stop(ui.LANDING_STOPPED)
             if exc.step == "проверка" and _ticket(run_core.read(self.base), ident).get("lastCheck"):
                 return self._send_back(ident, "tests", exc)
             if exc.step == "вне зоны" and exc.files:       # чьи это правки, знает только человек
-                self.say("Вне зоны таска %s изменены:" % ident)
-                if self._say_lines(exc.files) or self.human.ask(
-                        "Это точно не твои правки? Вернуть таск %s агенту, чтобы он их убрал?" % ident,
-                        ["да", "нет"]) != "да":
-                    self.why[ident] = "правки вне зоны оставлены как есть: убери или закоммить их сам"
+                self.say(ui.OUTSIDE_ZONE % ident)
+                if self._say_lines(exc.files) or self.human.ask(ui.OUTSIDE_ASK % ident, [ui.YES, ui.NO]) != ui.YES:
+                    self.why[ident] = ui.OUTSIDE_LEFT
                     return "held"
                 return self._send_back(ident, "unknown", exc)
-            answer = self.human.ask("Посадка таска %s не прошла. Что делать?" % ident,
-                                    ["вернуть агенту", "повторить посадку", "остановить"])
-            if answer == "вернуть агенту":
+            answer = self.human.ask(ui.LAND_ASK % ident, list(ui.LAND_OPTIONS))
+            if answer == ui.LAND_OPTIONS[0]:
                 return self._send_back(ident, "unknown", exc)
-            if answer != "повторить посадку":
-                raise Stop("таск %s не посажен" % ident)
+            if answer != ui.LAND_OPTIONS[1]:
+                raise Stop(ui.NOT_LANDED % ident)
 
     def _send_back(self, ident, cause, exc):
         """Красная проверка и правки вне зоны — исполнителю, не больше двух раз; потом таск провален."""
@@ -1190,25 +1142,24 @@ class Engine:
                 raise
             self._core(run_moves.move_ticket, [ident], "fail",
                        note=("IDE: посадка не прошла после дозапросов: " + error.splitlines()[0])[:300])
-            self.say("таск %s провален: %s\nВернуть в очередь: --return %s" % (ident, refused, ident))
-            self.why[ident] = "провален: " + error.splitlines()[0]
+            self.say(ui.FAILED % (ident, refused, ident))
+            self.why[ident] = ui.FAILED_WHY + error.splitlines()[0]
             return "held"
         return "IDE не посадила таск:\n%s\nИсправь и верни отчёт по договору." % error
 
     def _ask_close(self, ident, commit):
-        if self.human.ask("У таска %s уже есть коммит %s. Что делать с коммитом?" % (ident, commit[:12]),
-                          ["закрыть по этому коммиту", "остановить"]) != "закрыть по этому коммиту":
-            raise Stop("остановлено: коммит %s есть, а таск открыт — разберись в чате" % commit[:12])
+        if self.human.ask(ui.CLOSE_ASK % (ident, commit[:12]), list(ui.CLOSE_OPTIONS)) != ui.CLOSE_OPTIONS[0]:
+            raise Stop(ui.CLOSE_REFUSED % commit[:12])
         self._reconsent()
         note = next((r.get("note") for r in reversed(self._rows(ident)) if r["event"] in ("land", "end")), "")
         exc, verdict, lines = self._guarded(ident, note, lambda verify: self._core(
             run_land.finish_landed, ident, commit, verify=verify, own_state=True))
         if exc:
-            raise Stop("закрыть по коммиту не вышло: %s\nРазберись в чате." % exc)
+            raise Stop(ui.CLOSE_FAILED % exc)
         for line in lines:
             self.say(line)
         if verdict == "stop":
-            raise Stop("сборка остановлена после сверки")
+            raise Stop(ui.AFTER_COMPARE)
         self._note(ident, note)
         return "done"
 
@@ -1217,7 +1168,7 @@ class Engine:
             try:
                 self._core(run_land.note_built, ident, note)
             except run_core.RunError as exc:
-                self.say("запись о построенном по таску %s не сделана: %s" % (ident, exc))
+                self.say(ui.NOTE_FAILED % (ident, exc))
                 return
         self.journal.add("built", run=self.run_id, ticket=ident)
 
@@ -1236,38 +1187,36 @@ class Engine:
 
     def _report(self):
         state = run_core.read(self.base)
-        self.say("Итог:")
+        self.say(ui.SUMMARY)
         review, built = [], {t["id"] for t in state["tickets"] if t["status"] == "done"}
         for tk in state["tickets"]:
             waits = [d for d in tk.get("blockedBy") or [] if d not in built] if tk["status"] == "pending" else []
-            why = self.why.get(tk["id"]) or (waits and "ждёт таски " + ", ".join(waits)) or ""
+            why = self.why.get(tk["id"]) or (waits and ui.WAITS_FOR + ", ".join(waits)) or ""
             done = tk["status"] == "done"
-            self.say("  %s — %s%s" % (tk["id"], WORDS.get(tk["status"], tk["status"]),
+            self.say(ui.SUMMARY_ROW % (tk["id"], WORDS.get(tk["status"], tk["status"]),
                                        " " + str(tk.get("commit") or "") if done else (": " + why if why else "")))
             if done and re.search(r"(?m)^\*\*Ревью:\*\*\s*да", self._file(state, tk["id"])[2]):
                 review.append(tk["id"])
         for ident, text in self.concerns:
-            self.say("Замечания по таску %s: %s" % (ident, text))
+            self.say(ui.CONCERNS % (ident, text))
         tokens = [u.tokens for u in self.spent]
-        self.say("Расход за этот запуск IDE: запусков модели %d, токенов %d, оценка $%.2f%s"
-                 % (len(self.spent), sum(t or 0 for t in tokens), sum(u.usd or 0 for u in self.spent),
-                    "; у части запусков нет данных" if None in tokens else ""))
+        self.say(ui.SPENT % (len(self.spent), sum(t or 0 for t in tokens), sum(u.usd or 0 for u in self.spent),
+                             ui.SPENT_PARTLY if None in tokens else ""))
         self._say_reviews(state, review)
         if not self.armed:                             # до сверки git проекта не трогаем
             dirty = aside.changed(self.project)
             if dirty:
-                self.say("Незакоммиченное в дереве: " + ", ".join(path for _, path in dirty[:20]))
+                self.say(ui.DIRTY + ", ".join(path for _, path in dirty[:20]))
         self._say_next(state)
 
     def _say_reviews(self, state, review):
         if state.get("targetedLands"):
-            self.say("Таски %s посажены с целевой проверкой: полную прогонит чат перед ревью."
-                     % ", ".join(state["targetedLands"]))
+            self.say(ui.TARGETED % ", ".join(state["targetedLands"]))
         if review:
-            self.say("Ждут точечного ревью в чате: " + ", ".join(review))
+            self.say(ui.REVIEWS_WAIT + ", ".join(review))
 
     def _say_next(self, state):
-        self.say("Дальше: открой чат в папке проекта и напиши /shopfloor — ревью, приёмка и сдача там.")
+        self.say(ui.NEXT_CHAT)
 
     def _return(self, ref):
         """`--return NN`: упавший таск возвращается только словами человека."""
@@ -1275,14 +1224,14 @@ class Engine:
         ident = run_core.dep_id(str(ref), [t["id"] for t in state["tickets"]])
         tk = _ticket(state, ident)
         if not tk or tk["status"] != "failed":
-            raise Stop("таск %s не провален: возвращать нечего" % ref)
-        words = self._words("Почему возвращаешь таск %s? Напиши своими словами:" % ident)
+            raise Stop(ui.NOT_FAILED % ref)
+        words = self._words(ui.RETURN_ASK % ident)
         if not words:
-            raise Stop("без твоих слов упавший таск не возвращается")
+            raise Stop(ui.RETURN_NO_WORDS)
         self._core(run_moves.move_ticket, [ident], "reset", by_user=words)
-        self.say("таск %s снова в очереди — запусти IDE без --return" % ident)
+        self.say(ui.RETURNED % ident)
 
     def _restore(self, ref):
         ident = str(ref).zfill(2) if str(ref).isdigit() else str(ref)
         paths = aside.restore(self.project, self.home, ident)
-        self.say("Вернул отложенное: " + (", ".join(paths) or "всё уже на месте"))
+        self.say(ui.PUT_BACK + (", ".join(paths) or ui.ALL_IN_PLACE))

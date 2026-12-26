@@ -21,6 +21,7 @@ import permits  # noqa: E402
 import plan  # noqa: E402
 import review  # noqa: E402
 import run_core  # noqa: E402
+import strings_ru as ui  # noqa: E402
 
 KINDS = {"drop": r"[RG]\d+[a-z]?", "reset": r"[A-Za-z0-9]{1,10}", "finish": ""}      # о чём слова → вид номера
 DROP = """Пользователь снимает требование %(id)s. Его слова, дословно, между «<<<» и «>>>»:
@@ -57,14 +58,18 @@ def apply(app, kind, ident, text):
 class Said(plan.Planning):
     """Движок окна вместе с делами, которые начинаются словами пользователя."""
 
-    def _act(self, words=None, **action):
+    def _do(self, words=None, **action):
         if words is None:
-            return super()._act(**action)
+            return super()._do(**action)
         if self.landed:                                       # прошлую сдачу только что доделали
             return None
         kind, ident, text = words
-        self.say("Твои слова: " + text)
-        return {"drop": self._drop, "reset": self._reset, "finish": self._land_as_is}[kind](ident, text)
+        self.say(ui.YOUR_WORDS + text)
+        try:
+            return {"drop": self._drop, "reset": self._reset, "finish": self._land_as_is}[kind](ident, text)
+        except plan.Replan:                                   # замечание к плану: начатое по кнопке бросается вслух
+            self.say(ui.PRESS_AGAIN)
+            raise
 
     def _reset(self, ident, text):
         self._words = lambda question: text                   # вместо карточки «почему возвращаешь»
@@ -73,11 +78,11 @@ class Said(plan.Planning):
     def _land_as_is(self, ident, text):
         state = self._admit()
         if plan.current(self.project, state):
-            raise engine.Stop("планирование не закончено: сдавать нечего")
+            raise engine.Stop(ui.NOTHING_TO_LAND)
         review.land_as_is(self, text)
         left = [path for _, path in aside.changed(self.project)]
         if left:
-            self.say("Незакоммиченное в дереве осталось как есть: " + ", ".join(left[:20]))
+            self.say(ui.LEFT_AS_IS + ", ".join(left[:20]))
 
     def _drop(self, ident, text):
         state = run_core.read(self.base)
@@ -86,7 +91,7 @@ class Said(plan.Planning):
             self._approve_first(self._admit(unsigned=True))
         status = next((r["status"] for r in manifest_guard.rows(self.base) if r["id"] == ident), None)
         if status in (None, "dropped"):
-            raise engine.Stop("требование %s %s" % (ident, "уже снято" if status else "в манифесте не найдено"))
+            raise engine.Stop(ui.REQUIREMENT % (ident, ui.ALREADY_DROPPED if status else ui.NOT_IN_MANIFEST))
         words = " ".join(run_core.redact_secrets(text)[0].split())
         prompt = DROP % {"id": ident, "words": words, "cell": words.replace("|", "\\|")}
         if self.book:

@@ -18,6 +18,7 @@ import manifest_guard  # noqa: E402
 import model_router  # noqa: E402
 import rights  # noqa: E402
 import run_core  # noqa: E402
+import strings_ru as ui  # noqa: E402
 import watch  # noqa: E402
 
 COLUMNS = ("id", "title", "difficulty", "model", "effort", "advised_model", "advised_effort", "reviewer", "reason",
@@ -67,7 +68,7 @@ def _objects(project, sha):
         except (OSError, subprocess.SubprocessError):
             r = None
         if r is None or r.returncode:
-            raise ViewError("git не прочитал коммит %s" % sha[:12])
+            raise ViewError(ui.GIT_NO_COMMIT % sha[:12])
         return r.stdout
     common = os.fsdecode(run(["-C", project, "rev-parse", "--git-common-dir"])).strip()
     with tempfile.TemporaryDirectory(prefix="shopfloor-view-", ignore_cleanup_errors=True) as empty:
@@ -109,7 +110,7 @@ def ticket_detail(project, ident):
         found = _blobs(git("cat-file", "--batch", data=b"\n".join(
             [sha.encode(), *(oid for head, _ in shown for oid in head[2:4])]) + b"\n"))
     if found[0] is None:
-        raise ViewError("git не прочитал коммит %s" % sha[:12])
+        raise ViewError(ui.GIT_NO_COMMIT % sha[:12])
     head, _, message = found[0].decode("utf-8", "replace").partition("\n\n")
     out["commit"] = {"sha": sha, "subject": message.partition("\n")[0],
                      "at": int(re.search(r"(?m)^committer .* (\d+) [+-]\d{4}$", head)[1])}
@@ -118,7 +119,7 @@ def ticket_detail(project, ident):
     for number, (head, path) in enumerate(rows):
         out["files"].append({"path": path, "change": CHANGES.get(head[4].decode()[:1], "changed")})
         if number < SHOWN:
-            out["diff"].append({"title": path, "text": texts.get(path, "содержимое не показано: файл ключей")})
+            out["diff"].append({"title": path, "text": texts.get(path, ui.KEY_FILE_HIDDEN)})
     return out
 
 
@@ -150,7 +151,7 @@ def _why(tickets, row):
         return why
     mine = [t for t in tickets if t.get("status") != "done"
             and row["id"] in {r.split(".")[0] for r in t.get("requirements") or []}]
-    return "; ".join("таск %s %s" % (t["id"], engine.WORDS.get(t.get("status"), t.get("status"))) for t in mine)
+    return "; ".join(ui.TICKET_STATUS % (t["id"], engine.WORDS.get(t.get("status"), t.get("status"))) for t in mine)
 
 
 def report(project):
@@ -199,7 +200,7 @@ def _editor(root, path):
     # не xdg-open: он выбирает по типу файла, и report.html от агента выполнил бы свой скрипт в браузере
     found = next(filter(None, (_program(root, name) for name in EDITORS)), None)
     if not found:
-        raise ViewError("текстовый редактор не найден: поставь VS Code, gedit или kate")
+        raise ViewError(ui.NO_EDITOR)
     return [found]
 
 
@@ -209,12 +210,12 @@ def open_file(project, path):
     # до обращения к диску: `//сервер/…` ушёл бы в сеть, `a.txt:поток` на Windows — не тот файл
     if (not isinstance(path, str) or not path or not path.isprintable() or os.path.isabs(path) or path[0] in "\\/"
             or os.path.splitdrive(path)[0] or ".." in re.split(r"[\\/]", path) or os.name == "nt" and ":" in path):
-        raise ViewError("открыть можно только файл проекта")
+        raise ViewError(ui.ONLY_PROJECT)
     real = os.path.realpath(os.path.join(root, path))
     if not Path(real).is_relative_to(root):
-        raise ViewError("открыть можно только файл проекта")
+        raise ViewError(ui.ONLY_PROJECT)
     if not os.path.isfile(real):
-        raise ViewError("такого файла в проекте сейчас нет")
+        raise ViewError(ui.NO_FILE)
     # с этой переменной Code.exe — не редактор, а Node: он выполнил бы файл
     env = {k: v for k, v in os.environ.items() if k.upper() != "ELECTRON_RUN_AS_NODE"}
     subprocess.Popen([*_editor(root, real), real], cwd=Path(__file__).parent, env=env, stdin=subprocess.DEVNULL,

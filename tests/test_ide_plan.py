@@ -27,7 +27,9 @@ import manifest_guard  # noqa: E402
 import permits  # noqa: E402
 import plan  # noqa: E402
 import run_core  # noqa: E402
+import run_moves  # noqa: E402
 import serve  # noqa: E402
+import views  # noqa: E402
 import web  # noqa: E402
 
 BAIT = "ghp_" + "Zz9Yy8Xx7W" * 4
@@ -490,6 +492,47 @@ class Rows(Case):
         self.assertIn("Спецификация готова", self.go())
         self.assertEqual(len(self.cards("Почему строка")), 2)                          # пустое не принято
         self.assertIn("R02 — снято", self.cards("Спецификация готова")[0]["docs"][-1]["text"])
+
+    def test_confirmed_by_own_words_they_stand_in_the_row_and_in_the_brief(self):
+        """Основание сочинил агент: после «подтвердить своими словами» его слов не остаётся ни в строке, ни в отчёте."""
+        words = "список больше не нужен, убираю"
+        brief = {"write": ["RUN/2026-01-01-brief.md", TASK + "\n"]}
+        self.rules.update({"Требование изменено": "подтвердить своими словами", "Почему строка": words})
+        self.done(self.begin([brief, *write_spec(status="dropped", why="пользователь: «не надо списка»"), wait("spec"), end()],
+                             PLAN_TURN))
+        row = next(r for r in manifest_guard.rows(self.base) if r["id"] == "R02")
+        self.assertEqual((row["status"], row["why"]), ("dropped", "пользователь: «%s»" % words))
+        self.assertEqual(next(r["why"] for r in views.report(self.project)["requirements"] if r["id"] == "R02"),
+                         "пользователь: «%s»" % words)
+        text = next(self.run_folder().glob("*-brief.md")).read_text(encoding="utf-8")
+        self.assertEqual(text, TASK + "\n\n## Дополнения\n\nО требовании «Экспорт в PDF»: %s\n" % words)
+        self.assertTrue(plan.approved(self.project))
+
+    def test_a_plan_of_the_window_asked_again_takes_a_remark(self):
+        """Повторное утверждение: замечание — новый ход планировщика по разрешению, а не отсылка в чат."""
+        self.done(self.begin(SPEC_TURN, PLAN_TURN))
+        base = self.state()["baseCommit"]
+        run_moves.move_ticket(str(self.base), ["01"], "start")          # и посреди сборки
+        path = self.run_folder() / "spec.md"
+        path.write_text(path.read_text(encoding="utf-8") + "\nправка\n", encoding="utf-8")
+        self.turns([{"write": ["RUN/spec.md", SPEC % "дела лежат в SQLite"]}, {"ap": "check-plan --no-serve"}, wait("plan"), end()])
+        self.rules.update({"План готов": None, "Разрешить планирование": None})
+        self.app.clock = lambda: time.time() + lab.LATER             # таск начал не IDE: её проверка свежей записи
+        self.assertIn("План готов", self.work("build"))
+        card = self.cards("План готов")[-1]
+        self.assertEqual((card["type"], [o["label"] for o in card["options"]]), ("approve", [plan.APPROVE["plan"]]))
+        self.assertNotIn("в чате", self.output())
+        self.rules["План готов"] = "верни SQLite"
+        self.assertIn("Разрешить планирование", self.go())
+        self.assertEqual(self.claude.sessions(), [])                      # до кнопки ни одного запуска
+        self.rules.update({"Разрешить планирование": "Claude Sonnet, планирование, 10 запусков", "План готов": None})
+        self.assertIn("План готов", self.go())
+        self.assertIn("верни SQLite", self.prompts()[0])
+        self.assertEqual(self.app.state()["phase"], "planning")
+        self.rules["План готов"] = plan.APPROVE["plan"]
+        self.done(self.go())
+        self.assertEqual((plan.approved(self.project), self.record(), len(self.claude.sessions())), (True, None, 1))
+        self.assertEqual(self.state()["baseCommit"], base)                # начатые таски остаются в диффе сборки
 
     def test_the_words_of_the_task_are_the_words_of_the_user(self):
         self.rules.pop("Спецификация готова")

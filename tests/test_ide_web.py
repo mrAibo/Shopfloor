@@ -937,6 +937,48 @@ class Drafts(unittest.TestCase):
             "sent": {"name": "build", "limits": {"runs": 6, "minutes": 60, "tokens": 100, "usd": 2.5, "hours": 24}}})
 
 
+class Words(unittest.TestCase):
+    """Лента окна — без команд, сырого JSON и служебных названий шагов."""
+
+    def test_the_feed_and_the_messages_are_said_in_plain_words(self):
+        hub = web.Hub()
+        for line in ('Agent: {"model": "haiku", "prompt": "x"}', 'Glob: {"pattern": "src/*.py"}',
+                     "Bash: python .shopfloor/ap.py ticket 01 done --tests 3/0", "отклонено: Bash — из ap.py проходят только status",
+                     "агент: сейчас выполню `ap.py tickets`"):
+            hub.feed(line)
+        fed = [e["data"]["text"] for e in hub.since(0)]
+        self.assertEqual(fed[:2], ["Agent: …", "Glob: src/*.py"])
+        said = "\n".join([*fed, *(plan.button_words(x) for x in (
+            'таск 01: предел повторов/ремонтов достигнут (2). Не ходи по кругу: `ticket 01 fail --note "что блокирует"` и вопрос '
+            "пользователю", "land 01: стоп на шаге «проверка» — красная: код 1, упало 1",
+            'land 01: стоп на шаге «коммит» — git отказал (x)\n  сбой машины, не кода: ticket 01 fail --note "git отказал" и '
+            "вопрос пользователю", "land 01: стоп на шаге «вне зоны» — изменено a.py\n  верни файл или назови причину (--allow путь)",
+            "land 01: предупреждение — проверка неполная", "`ap.py check-plan` не пройден, или план изменился после него",
+            "таск 01 упал — дальше решает пользователь: спроси его и, если он велел продолжать, повтори "
+            '`ticket 01 reset --by-user "<его слова>"`',
+            'finish заблокирован:\nСдать как есть можно только словами пользователя: finish --result "…" --by-user "<его цитата>"'))])
+        for banned in ("ap.py", "ticket 01", "--note", "--allow", "--by-user", "--tests", "стоп на шаге", "land 01", '"model"',
+                       "вопрос пользователю"):
+            self.assertNotIn(banned, said)
+        for part in ("предел повторов", "Таск 01 не принят — проверка не прошла: красная: код 1", "изменены файлы не из этого таска",
+                     "кнопка «Вернуть в очередь»", "кнопка «Сдать с оговорками»", "проверка плана не пройдена"):
+            self.assertIn(part, said)
+
+    def test_the_texts_of_the_window_are_in_one_file(self):
+        """В вызовах, которые что-то говорят человеку, нет русских строк: они все в `strings_ru.py`."""
+        calls = {"say", "ask", "choose", "text", "approve", "Stop", "PlanError", "GuardError", "ViewError", "_doc", "add"}
+        found = []
+        for name in ("plan", "review", "engine", "serve", "firstrun", "words", "manifest_guard", "views"):
+            tree = ast.parse((ROOT / "ide" / (name + ".py")).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                    if called in calls:
+                        found += ["%s:%d" % (name, x.lineno) for arg in node.args for x in ast.walk(arg)
+                                  if isinstance(x, ast.Constant) and isinstance(x.value, str) and re.search("[а-яё]", x.value, re.I)]
+        self.assertEqual(found, [])
+
+
 class PageFiles(unittest.TestCase):
     def read(self, name):
         return (PAGE / name).read_text(encoding="utf-8")

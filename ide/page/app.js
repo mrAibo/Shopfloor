@@ -341,7 +341,8 @@
       });
     }
     $("plan").disabled = !$("task").value.trim();
-    $("work").hidden = task;
+    // после сдачи таски остаются: «Что сделано» и «Открыть в редакторе»
+    $("work").hidden = task && !state.landed;
     if (state.phase !== "task") saveTask(null);
   }
 
@@ -518,7 +519,7 @@
       el("span", "badge", T.statuses[x.status] || x.status));
     if (x.why) task.append(el("p", "quiet", x.why));
     if (x.status === "done") task.append(pressButton(T.ticketDone, () => showDetail(x.id)));
-    if (x.status === "failed") task.append(workButton(T.returnTicket, () => askWords("reset", x.id)));
+    if (x.status === "failed" && state.phase !== "task") task.append(workButton(T.returnTicket, () => askWords("reset", x.id)));
     const does = el("td");
     const now = x.pending || x;
     if (x.status === "pending" && state.choices) {
@@ -555,7 +556,7 @@
 
   function drawTickets() {
     // только по изменению: перерисовка закрывала бы открытый список выбора
-    const key = JSON.stringify([state.tickets, state.choices, state.running]);
+    const key = JSON.stringify([state.tickets, state.choices, state.running, state.phase]);
     if (key !== drawn) {
       drawn = key;
       // список, с которого сменили модель, перерисован: фокус клавиатуры остаётся на нём

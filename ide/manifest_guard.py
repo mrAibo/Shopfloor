@@ -27,6 +27,7 @@ import home  # noqa: E402
 import plan  # noqa: E402
 import run_core  # noqa: E402
 import run_moves  # noqa: E402
+import strings_ru as ui  # noqa: E402
 import watch  # noqa: E402
 from executors.claude import visible  # noqa: E402
 
@@ -63,7 +64,7 @@ def _row(line):
 def _lines(base):
     state = run_core.read(str(base))
     if state is None:
-        raise GuardError("прогона нет: сверять нечего")
+        raise GuardError(ui.NOTHING_TO_COMPARE)
     path = os.path.join(run_core.run_dir(str(base), state.get("dir")), "manifest.md")
     try:
         data = Path(path).read_bytes()
@@ -124,18 +125,18 @@ def _trouble(old, new, words, approved, drops=()):
         # кусок прежней цитаты — урезанная цитата, даже если эти слова пользователь набирал
         if (not fresh or rest not in ("", was[1])
                 or not all(_typed(p, words) and not _inside(p, was[0]) for p in fresh)):
-            return "цитата изменена без твоих слов"
-    closed = {"dropped": "снята", "deferred": "отложена после утверждения плана"}
+            return ui.QUOTE_CHANGED
+    closed = ui.ROW_CLOSED
     if new["status"] in (closed if approved else ("dropped",)) and (not old or old["status"] != new["status"]):
         if drops:                                              # идёт снятие из окна: только эта строка и эти слова
             asked = [d["words"] for d in drops if d["id"] == new["id"] and new["status"] == "dropped"]
             whole = any("«%s»" % text in new["why"] or text.strip(EDGE) in _said(new["why"]) for text in asked)
-            return None if whole else "%s без твоих слов" % closed[new["status"]]
+            return None if whole else ui.NO_WORDS % closed[new["status"]]
         # само требование — не согласие его снять: слова нужны новые
         known = (was[0] if old else _pieces(new["quote"])[0]) + (_said(old["why"]) if old else [])
         said = fresh + [p for p in _said(new["why"]) if not _inside(p, known)]
         if not any(_typed(p, words) for p in said):
-            return "%s без твоих слов" % closed[new["status"]]
+            return ui.NO_WORDS % closed[new["status"]]
     return None
 
 
@@ -145,8 +146,8 @@ def violations(before, after, words, approved, drops=()):
     out = []
 
     def add(ident, why, old, new):
-        shown = "%s: строка %s" % (ident, why) if not why.startswith("цитата") else "%s: %s" % (ident, why)
-        shown += "".join("\n%s: %s" % (word, row["line"].strip()) for word, row in (("было", old), ("стало", new)) if row)
+        shown = (ui.VIOLATION if why == ui.QUOTE_CHANGED else ui.VIOLATION_ROW) % (ident, why)
+        shown += "".join("\n%s: %s" % (word, row["line"].strip()) for word, row in ((ui.WAS, old), (ui.NOW, new)) if row)
         found = Violation(run_core.mask_secrets(shown))
         found.ident = ident
         out.append(found)
@@ -155,7 +156,7 @@ def violations(before, after, words, approved, drops=()):
     first = {r["id"]: r for r in reversed(before)}
     for ident in had:
         if has[ident] < had[ident]:
-            add(ident, "пропала", first[ident], None)
+            add(ident, ui.ROW_LOST, first[ident], None)
     for row in after:
         why = None if row in before else _trouble(first.get(row["id"]), row, words, approved, drops)
         if why:
@@ -212,7 +213,7 @@ def _load(project):
     path = home.side(project) / FILE
     state = run_core.read(_base(project))
     if state is None:
-        raise GuardError("прогона нет: сверять нечего")
+        raise GuardError(ui.NOTHING_TO_COMPARE)
     run = run_moves.run_id(state)
     try:
         data = json.loads(path.read_text(encoding="ascii"))
@@ -220,12 +221,12 @@ def _load(project):
         data["rows"], data["words"], data["approved"], data["confirmed"]
         if same or data["open"]:
             if not same:
-                raise GuardError("за ход сменился прогон: сверить манифест не с чем. Проверь его сам и удали %s" % path)
+                raise GuardError(ui.RUN_SWAPPED % path)
             return dict({"drops": []}, **data)
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise GuardError("копия манифеста не читается: проверь его сам и удали %s" % path) from exc
+        raise GuardError(ui.BROKEN_COPY % path) from exc
     return {"run": run, "open": False, "rows": [], "words": [], "approved": False, "confirmed": [], "drops": []}
 
 
@@ -322,7 +323,7 @@ def _shown(project, shown):
     data = _load(project)
     ident = next((v.ident for v in _found(project, data) if v == shown), None)
     if ident is None:
-        raise GuardError("строка с тех пор изменилась: посмотри ещё раз")
+        raise GuardError(ui.ROW_MOVED)
     return data, ident
 
 
@@ -332,12 +333,30 @@ def put_back(project, shown):
     restore(_base(project), data["rows"], [ident])
 
 
+def _write_reason(base, ident, reason):
+    """В «Основании» строки `ident` — `reason`, остальное в файле не трогать."""
+    with run_core.locked(str(base)):
+        path, lines = _lines(base)
+        for i, line in enumerate(lines):
+            if (_row(line) or {}).get("id") == ident:
+                cells = run_core.cells_of(line)
+                cells += [" — "] * (4 - len(cells))
+                cells[3] = " %s " % reason
+                lines[i] = "|%s|%s" % ("|".join(cells), line[len(line.splitlines()[0]):])
+        watch.write_file(path, "".join(lines).encode("utf-8", "surrogateescape"))
+
+
 def confirm(project, shown, text):
-    """«Подтвердить своими словами»: строка из `check` принимается, какой она стала. Пустой текст — GuardError."""
+    """«Подтвердить своими словами»: строка из `check` принимается, какой она стала, а основанием в ней становятся слова
+    пользователя — вместо тех, что приписал агент; они же идут в «## Дополнения» брифа. Пустой текст — GuardError."""
     if not text or not text.strip():
-        raise GuardError("напиши своими словами, почему строка меняется")
+        raise GuardError(ui.NEED_WORDS)
     data, ident = _shown(project, shown)
-    words, now = run_core.redact_secrets(text.strip())[0], rows(_base(project))
+    base, words = _base(project), _tidy(run_core.redact_secrets(text.strip())[0])
+    _write_reason(base, ident, "пользователь: «%s»" % words.replace("|", "\\|"))
+    now = rows(base)
+    quote = next(r["quote"] for r in [*data["rows"], *now] if r["id"] == ident)     # прежняя: её знает бриф
+    _add_to_brief(project, quote, words)
     # прежние соседи и порядок нужны `restore`: принятая строка встаёт на своё место в копии
     kept, mine = [], [r for r in now if r["id"] == ident]
     for row in data["rows"]:

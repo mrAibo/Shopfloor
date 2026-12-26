@@ -29,6 +29,7 @@ import plan  # noqa: E402
 import review  # noqa: E402
 import run_core  # noqa: E402
 import run_moves  # noqa: E402
+import strings_ru as ui  # noqa: E402
 import views  # noqa: E402
 import web  # noqa: E402
 import words  # noqa: E402
@@ -64,7 +65,7 @@ class App:
         except run_core.RunError as exc:
             problem = str(exc)
         except Exception as exc:
-            problem = "прогон не читается (%s)" % type(exc).__name__
+            problem = ui.RUN_UNREADABLE % type(exc).__name__
         phase = ("build" if problem and os.path.lexists(os.path.join(self.base, "state.js")) else
                  "task" if not run or run["run"]["finishedAt"] else
                  "planning" if plan.current(self.project, run["run"]) else "build")
@@ -81,7 +82,7 @@ class App:
             "checks": self.checks, "repo": firstrun.repo(self.project), "planners": list(plan.PLANNERS),
             "title": run and (run["run"]["title"] or run["run"]["slug"]),
             "running": self.running, "stopping": self.running and self.hub.stop.is_set(), "last": self.last,
-            "tickets": [dict(tk, why=why.get(tk["id"], "")) for tk in rows],
+            "tickets": [dict(tk, why=ui.plain(why.get(tk["id"], ""))) for tk in rows],
             "waiting": waiting and dict({k: waiting.get(k) for k in ("kind", "note", "since")},
                                         here=waiting.get("kind") == "plan" or review.opened(self.project, run["run"])),
             "aside": self._aside(),
@@ -235,7 +236,7 @@ class App:
             self.engine.repo_made = self._check
             code = self.engine.run(**call)
         except Exception as exc:
-            self.hub.say("стоп: сбой IDE (%s: %s)" % (type(exc).__name__, exc))
+            self.hub.say(ui.IDE_FAILED % (type(exc).__name__, exc))
         finally:
             with self.lock:                                    # причина остановки — последнее, что сказал движок
                 self.last = {"code": code, "reason": self.hub.last if code == 1 else ""}
@@ -245,7 +246,7 @@ class App:
                 except Exception as exc:
                     error = type(exc).__name__
                 if error:
-                    self.hub.say("смена модели пока не записана: %s" % error)
+                    self.hub.say(ui.ROUTE_LATER % error)
                 self.hub.emit("run", dict(self.last, state="finished"))
 
     def shutdown(self, wait=STOP_WAIT):
