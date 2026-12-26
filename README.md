@@ -172,6 +172,8 @@ Without `-g` the skill is installed into the current project folder only.
 
 ## How to use it
 
+There is also a browser window that runs a build without the chat (UI in Russian, paid model calls): `python ide/serve.py --project <project folder>`, see [docs/ide/engine.md](docs/ide/engine.md).
+
 Open your agent in the folder of the future project and type:
 
 ```
