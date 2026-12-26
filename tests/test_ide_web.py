@@ -714,10 +714,12 @@ class Command(t.Case):
 
         def browser(url):
             urls.append(url)
+            time.sleep(0)       # чужой sleep (на POSIX так ждёт subprocess) прерывания получить не должен
             if isinstance(opened, Exception):
                 raise opened
             return opened
-        with contextlib.redirect_stdout(out), t.mock.patch.object(serve.time, "sleep", side_effect=KeyboardInterrupt):
+        ctrl_c = t.mock.Mock(wraps=time, **{"sleep.side_effect": KeyboardInterrupt})     # подмена только для serve.py
+        with contextlib.redirect_stdout(out), t.mock.patch.object(serve, "time", ctrl_c):
             code = serve.main(["--project", str(self.project), *args], browser=browser)
         self.assertEqual(os.getcwd(), str(ROOT / "ide"))
         return code, urls, out.getvalue()
