@@ -32,6 +32,7 @@ import home  # noqa: E402
 import journal  # noqa: E402
 import manifest_guard  # noqa: E402
 import plan  # noqa: E402
+import rights  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
@@ -108,9 +109,8 @@ BLIND = """Приёмка. Ниже — задача заказчика цели
 
 Ты в чистой копии репозитория: она уже склонирована, служебных папок сборки в ней нет, и искать их не надо. Наружу ничего не
 отправляй — ни писем, ни оплат, ни публикаций: дойдёт до этого — остановись на шаге перед отправкой и запиши, что дальше не
-проверял. Работаешь один: ни навыков, ни субагентов. Команды — установка и запуск проекта, по одной простой за раз: без `&&`,
-`;`, `|`, `bash -c` и кода строкой (`python -c`); пути — относительные; curl — только к localhost, тело запроса — файлом
-(`-d @body.json`); файлы — инструментами Read и Write; временное — в `%(scratch)s`.
+проверял. Работаешь один: ни навыков, ни субагентов. Bash — только эти формы, по одной команде, любая другая — отказ:
+%(forms)s. Файлы читай и пиши инструментами Read, Grep, Glob и Write; временное — в `%(scratch)s`.
 
 %(what)s
 Не оценивай качество кода, не предлагай улучшений, не ищи оправданий — только факт.
@@ -472,7 +472,8 @@ def _blind(e, state, number):
         _stage(e, "final")
         what = WHOLE if number == 1 else _second(e, state)
         _start(e, "acceptance", lambda room: BLIND % {
-            "brief": brief, "what": what, "scratch": os.path.join(room, "tmp").replace("\\", "/")}, round=number)
+            "brief": brief, "what": what, "forms": rights.BLIND_FORMS,
+            "scratch": os.path.join(room, "tmp").replace("\\", "/")}, round=number)
         e._write_book(root=os.path.join(e.book["room"], "project"), first=e.book["prompt"])
     answered = e.book["step"] == "replied" and e.book["ended"] == "done"
     if not answered and not (e.book["session"] and os.path.isdir(e.book["root"])):     # копию могла унести чистка временного

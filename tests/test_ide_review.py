@@ -224,6 +224,7 @@ class Way(Case):
             self.done(self.work("build"))
         prompt, = self.said_to("Приёмка.")
         self.assertIn(BRIEF.strip(), prompt)
+        self.assertIn(review.rights.BLIND_FORMS, prompt)
         for name in ("spec.md", "manifest.md", "interfaces.md", "tickets/01-t.md"):
             text = next(iter((self.run_folder()).glob(name))).read_text(encoding="utf-8")
             for line in filter(None, (x.strip() for x in text.splitlines())):

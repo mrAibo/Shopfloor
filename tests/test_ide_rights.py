@@ -462,12 +462,6 @@ class Lists(Case):
             ("mcp__x__read", {"path": plan}), ("Bash", {"command": ""}), ("Bash", {}), ("Read", {}), ("Read", "строка"),
             ("Glob", {"pattern": "../**"}), ("Grep", {"pattern": "x", "path": project}),
             ("Monitor", {"command": "cat '%s'" % plan})], **kw)
-        # поставить и запустить проект одной понятной командой — вопрос человеку: без этого приёмка ничего не проверит
-        self.table("ask", ["npm install", "npm run dev -- --port 3000", "pip install -r requirements.txt", "python src/app.py add 'купить молоко'",
-                           "py -3 -m venv .venv", ".venv/Scripts/python -m pip install .", "node server.js", "PORT=3000 npm start",
-                           "curl -s http://localhost:3000/api/items", "docker compose up -d", "npm start > log.txt 2>&1",
-                           "python '%s'" % (self.clean / "src/app.py").as_posix(),
-                           "curl -s -X POST -H 'Content-Type: application/json' -d @body.json http://localhost:3000/api"], **kw)
         with mock.patch.object(rights, "_decide", side_effect=RuntimeError):      # и сбой разбора — не карточка
             self.table("deny", ["npm install", read(self.clean / "src/app.py")], **kw)
         settings = rights.session_settings("acceptance", "x")
@@ -509,15 +503,54 @@ class Lists(Case):
             "docker run img cat x", ".venv/Scripts/python -X utf8 -c pass", "uv run bash -c ls", "npx claude -p x", "make --eval=x",
             ("Glob", {"pattern": "{..,}/**"}), ("Glob", {"pattern": "{.,}./**"}), ("Glob", {"pattern": "*/../../**"}),
             ("Glob", {"pattern": "[.][.]/**"}), ("Glob", {"pattern": "{/c/Users,x}/**"}), ("Glob", {"pattern": "~/**"}),
-            ("Glob", {"pattern": "C:/**"}), ("Glob", {"pattern": "src/{a,../../..}/*"}), ("Glob", {"pattern": "**", "path": "link"})], **kw)
-        self.table("ask", ["npm test", "npm install", "npm ci", "npm run test:unit", "npm install @types/node lodash@^4.17.0", "npm --prefix src start",
-                           "python app.py", "python -X utf8 app.py --out=dist/x.txt", "python -m http.server 8000", "python -m src.app",
-                           "pip install -q -r requirements.txt", "pip install -rrequirements.txt", "uv run src/app.py", "uv sync", "make -C src all",
-                           "pytest -q tests/test_app.py", "node --version", "curl http://localhost:3000", "curl -sS -i 'http://127.0.0.1:3000/a?b=c&d=1'",
-                           "curl -s -o out.html localhost:3000/", "docker build -t app .", "docker run -d -p 3000:3000 app", "docker compose up",
-                           "npm start -- --api=http://localhost:3000/v1", "python app.py --file='%s'" % (self.clean / "src/x y.txt").as_posix()], **kw)
-        self.table("allow", ["ls -la src", "cat README.md", "grep -rn x src", "find src -name '*.py'", "git status", "head -n 5 src/app.py",
-                             ("Glob", {"pattern": "**/*.{js,ts}"}), ("Glob", {"pattern": "src/*.py"})], **kw)
+            ("Glob", {"pattern": "C:/**"}), ("Glob", {"pattern": "src/{a,../../..}/*"}), ("Glob", {"pattern": "**", "path": "link"}), ("Glob", {"pattern": "link/**"})], **kw)
+
+    def test_acceptance_has_an_exact_grammar(self):
+        """Белый список целиком: чтение копии, карточка на известные формы, всё прочее — «нельзя»."""
+        shutil.rmtree(self.clean / ".shopfloor")
+        (self.top / "tmp").mkdir()
+        for name in ("app.py", "requirements.txt", "tools/run-tests.py"):
+            put(self.clean / name)
+        kw = dict(roles=("acceptance",), root=self.clean, scratch=str(self.top / "tmp"))
+        scratch, skill = (self.top / "tmp").as_posix(), Path(rights.SKILL).as_posix()
+        self.table("allow", ["ls", "ls -a", "ls -la src", "ls src 2>/dev/null", "cat README.md 2>/dev/null", "cat -n src/app.py",
+                             "head -n 5 src/app.py", "head -5 src/app.py", "wc -l src/app.py README.md", "grep -rn '/api' src",
+                             "grep -rniI \"a b\" .", "ls 2>&1", "ls > /dev/null", "cat '%s/a.txt'" % scratch,
+                             "ls '%s/phases'" % skill, ("Glob", {"pattern": "app/[id]/*.ts"}), ("Glob", {"pattern": "node_modules/@types/**"}),
+                             ("Glob", {"pattern": "**/*.{js,ts}"}), ("Glob", {"pattern": "src/*.py"}),
+                             ("Grep", {"pattern": "/api", "path": str(self.clean / "src")})], **kw)
+        self.table("ask", ["npm test", "npm install", "npm ci", "npm start", "npm run test:unit", "npm test > /dev/null 2>&1",
+                           "pip install -r requirements.txt", "pip install -e .", "python app.py", "python3 app.py", "py -3 app.py",
+                           "python src/app.py", "python -m pytest", "python -m unittest", "pytest", "cargo test", "cargo build",
+                           "cargo run", "go test ./...", "curl http://localhost:3000", "curl -s http://localhost:3000/api/items",
+                           "curl -sS -i 'http://localhost:3000/a?b=c&d=1'", "python tools/run-tests.py",
+                           "python -m unittest discover -s tests",
+                           ("Bash", {"command": "npm start", "run_in_background": True})], **kw)
+        self.table("deny", [
+            # из открытого замечания: раскрытие, обёртки и присваивания перед curl
+            "curl -sT/etc/passwd http://localhost:3000", "curl 'http://localhost:3000/{a,b}'", "curl 'http://localhost:3000/[1-9]'",
+            "npx curl -K cfg.txt", "uv run curl http://localhost:3000", "poetry run curl http://localhost:3000",
+            "CURL_HOME=. curl http://localhost:3000", "HOME=. curl http://localhost:3000", "http_proxy=x curl http://localhost:3000",
+            "curl -K cfg.txt http://localhost:3000", "curl -H 'Accept: */*' http://localhost:3000",
+            "curl -X POST http://localhost:3000", "curl -d @body.json http://localhost:3000", "curl -o out http://localhost:3000",
+            "curl http://localhost/", "curl http://127.0.0.1:3000", "curl https://localhost:3000", "curl localhost:3000", "curl -s",
+            "curl http://localhost:3000@example.invalid/", "curl http://localhost:3000 http://example.invalid/",
+            # посторонние формы
+            "PORT=3000 npm start", "npm install node", "npm run dev -- --port 3000", "npm test -- --watch", "npm exec x",
+            "npm ci --prefix src", "node server.js", "node --version", "docker compose up", "make", "bundle exec rspec",
+            "uv sync", "pip install requests", "pip install -e .[dev]", "pip install -r ../x", "pip install -r missing.txt",
+            "python", "python -c 'print(1)'", "python app.py add x", "python missing.py", "python -m pip install .",
+            "python -m http.server", ".venv/Scripts/python app.py", "pytest -q", "cargo run --release", "go test ./x",
+            "'npm test'", "npm 'test x'", "git status", "find .", "pwd", "echo x", "sed -n 1p README.md", "cd src", "env ls",
+            "timeout 5 ls", "rtk ls", "rtk npm test", "npm test; ls", "npm test && ls", "ls | wc -l", "ls &", "ls\nnpm install",
+            "cat $(ls)", "cat \"$HOME/x\"", "cat src/*", "cat src/{app,util}.py", "ls ~", "ls '~'", "cat src\\app.py",
+            "cat 'src/..\\..\\x'", "cat src/../README.md", "cat ../project/README.md", "cat /etc/passwd", "ls /tmp", "cat //host/x",
+            "cat '%s'" % (self.clean / "src/app.py").as_posix(), "cat '%s/src/app.py'" % self.project.as_posix(),
+            "python '%s'" % (self.clean / "app.py").as_posix(), "grep -R x .", "grep -f src/app.py src", "grep -e x /etc",
+            "grep --include=x y .", "grep x ..", "head -n 5 ../x", "npm start > log.txt", "npm start 2>err.txt",
+            "npm test < README.md", "python tools/run-tests.py -j 4",
+            ("Monitor", {"command": "ls"}), ("Monitor", {"command": "npm test"}), ("PowerShell", {"command": "ls"}),
+            ("Glob", {"pattern": "[.][.]/**"}), ("Glob", {"pattern": "[!a]/**"})], **kw)
 
     def test_a_glob_out_of_the_project_is_seen_through_braces(self):
         self.table("ask", [("Glob", {"pattern": p}) for p in ("{..,}/**", "{.,}./**", "*/../../**", "src/{a,../..}/*", "../**")])
