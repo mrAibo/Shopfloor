@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import subprocess
 import sys
 import threading
@@ -103,6 +104,8 @@ def write_plan(title="Таск 1"):
             {"ap": "stage plan --no-serve"}, {"ap": "tickets --no-serve"}, {"ap": "check-plan --no-serve"}]
 
 
+# правка проверенного плана сбрасывает G1 и G2: планировщик повторяет сверку и отметку спецификации
+REDONE = [{"ap": "coverage found=0 fixed=0 deferred=0 --no-serve"}, {"ap": "stage spec done --no-serve"}]
 SPEC_TURN = [*write_spec(), wait("spec"), end("Спецификация готова")]
 PLAN_TURN = [*write_plan(), wait("plan"), end("План готов")]
 
@@ -275,7 +278,7 @@ class Way(Case):
 
     def test_a_remark_goes_to_the_same_session_and_the_card_comes_again(self):
         self.turns(SPEC_TURN, [*write_spec("дела лежат в SQLite"), wait("spec"), end()], PLAN_TURN,
-                   [*write_plan("Список дел"), wait("plan"), end()])
+                   [*write_plan("Список дел"), *REDONE, wait("plan"), end()])
         self.rules.update({"Спецификация готова": ["лучше SQLite, JSON медленный", plan.APPROVE["spec"]],
                            "План готов": ["назови таск понятнее", plan.APPROVE["plan"]]})
         self.done(self.begin())
@@ -287,6 +290,18 @@ class Way(Case):
         self.assertEqual(["SQLite" in t for t in texts], [False, True])
         self.assertIn("Список дел", json.dumps(self.cards("План готов")[-1]["docs"], ensure_ascii=False))
         self.assertEqual([r["out"] for r in self.claude.calls("ap") if "ask" in r["ap"] and r["verdict"]], [])
+
+    def test_a_plan_changed_after_a_remark_is_not_approved_until_the_checks_are_redone(self):
+        """Правка плана сбрасывает G1 и G2: с такими сборку не сдать, и кнопки утверждения нет."""
+        self.turns(SPEC_TURN, PLAN_TURN, [*write_plan("Другое имя"), wait("plan"), end()],
+                   [*REDONE, wait("plan"), end()])
+        self.rules.update({"План готов": ["назови таск иначе", plan.APPROVE["plan"]],
+                           "План не сходится": "повтори проверки"})
+        self.done(self.begin())
+        self.assertEqual([c["options"] for c in self.cards("План не сходится")], [[]])
+        self.assertIn("stage spec done", self.prompts()[-2])                    # замечание — с тем, что повторить
+        self.assertIn("G1, G2", self.prompts()[-1])
+        self.assertEqual([self.state()["gates"][g]["ok"] for g in ("G1", "G2", "G3")], [True] * 3)
 
     def test_the_card_lists_deferred_and_dropped_rows_with_the_reason(self):
         self.turns(SPEC_TURN, PLAN_TURN)
@@ -856,6 +871,18 @@ class First(Case):
         self.assertEqual((self.cards(), lab.git(self.project, "status", "--porcelain")), ([], "?? settings.py"))
         self.assertIn("settings.py", self.output())
 
+    def test_names_joined_into_the_list_are_not_taken_for_a_secret(self):
+        """«secret» в конце одного имени и длинное следующее — не ключ: «да» говорят на имена, которые видно."""
+        self.folder_without_git()
+        for name in ("bin/rotate-secret", "src/components/AuthenticationProviderWrapper.tsx"):
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_text("x\n", encoding="utf-8")
+        self.rules["первым коммитом"] = "да"
+        self.done(self.work("repo"))
+        text = self.cards("первым коммитом")[-1]["docs"][0]["text"]
+        self.assertIn("src/components/AuthenticationProviderWrapper.tsx", text)
+        self.assertNotIn("REDACTED", text)
+
     def test_an_empty_folder_without_a_first_commit_can_be_planned(self):
         self.project = self.top / "пусто"
         self.project.mkdir()
@@ -864,6 +891,38 @@ class First(Case):
         self.done(self.work("repo"))
         self.done(self.begin(SPEC_TURN, PLAN_TURN))
         self.assertEqual(lab.git(self.project, "rev-list", "--count", "HEAD"), "1")
+
+
+class NotSecrets(unittest.TestCase):
+    """Что перед коммитом принимать за секрет. Значения собраны из кусков: в файле тестов их искать не за что."""
+
+    def held(self, text):
+        folder = tempfile.mkdtemp(prefix="ide secret ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        Path(folder, "f.txt").write_text(text, encoding="utf-8")
+        return plan._secret(folder, "f.txt")
+
+    def test_names_words_placeholders_and_hashes_go_into_the_commit(self):
+        for text in ("выключает `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`",
+                     "доступа; `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY`",
+                     "ключи premium/risky/cheap/balanced/strong",
+                     "DATABASE_URL=postgres://user:password@localhost:5432/app",
+                     "`url.https://user:token@….insteadOf`",
+                     "SECRET_KEY=your-secret-key-here-change-in-production",
+                     "OPENAI_API_KEY=sk-your-key-here",
+                     '"jsonwebtoken": "sha512-' + "AbC1+/dEf2" * 8 + '=="'):
+            self.assertFalse(self.held(text), text)
+
+    def test_values_are_still_held_back(self):
+        for text in ("API_KEY=" + "a1B2c3D4" * 5,
+                     "AWS_SECRET_ACCESS_KEY = " + "wJalrXUtnFEMI/K7MDENG" + "/bPxRfiCYzz9Q1xyz",
+                     "password: " + "Xy7" * 12,
+                     "SECRET_KEY=" + "AB12CD34_EF56" * 3,
+                     "token: " + "abcd/efgh1234/ijkl5678/mnop9012/qrst",
+                     "postgres://user:" + "Sup3rS3cret" + "@db/app",
+                     "postgres://user:password@a/x postgres://user:" + "Sup3rS3cret" + "@db/app",
+                     "sk-" + "a1b2c3d4e5f6"):
+            self.assertTrue(self.held(text), text)
 
 
 if __name__ == "__main__":

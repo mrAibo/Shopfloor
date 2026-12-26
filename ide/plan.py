@@ -65,12 +65,15 @@ RULES = """Тебя запустила IDE: ты планировщик этог
   `answered` не зови.
 - Спецификация готова — `ap.py ask spec`. Таски готовы и `ap.py tickets`, `ap.py check-plan` зелёные — `ap.py ask plan`.
   Вернули с замечанием — исправь и спроси так же снова.
+- %(redo)s
 - План не коммить: его закоммитит IDE после утверждения. Сборку не начинай: `stage build` и таски ведёт IDE. На этом
   твоя работа кончается.
 - Код проекта не меняй. Пиши в `.shopfloor/`, `docs/`, памятку проекта, CONTEXT.md, .gitignore, .env.example; временное —
   в `%(scratch)s`.
 - Команды — по одной простой за раз, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`: дашборд не нужен.
 %(memo)s"""
+REDO = ("Если после правки `ap.py check-plan` сбросил проверки (plan-changed), до `ap.py ask plan` повтори их: независимая "
+        "сверка требований и `ap.py coverage …`, затем `ap.py stage spec done`.")
 GO_ON = ("Прошлый ход оборвался. Посмотри, что уже сделано в файлах прогона, и продолжай с того же места по правилам IDE; "
          "не заданные до конца вопросы задай снова. Задание того хода — ещё раз, оно могло не дойти; сделанное по нему не "
          "переделывай:\n\n")
@@ -80,7 +83,7 @@ REPLAN = """Это не начало: план этого прогона уже 
 %s
 
 Прочитай manifest.md, spec.md и таски, исправь что нужно, прогони `ap.py tickets`, `ap.py check-plan` и спроси
-`ap.py ask plan`."""
+`ap.py ask plan`. """ + REDO
 
 
 class Replan(Exception):
@@ -212,6 +215,26 @@ def _hidden(text):
     return run_core.mask_secrets(text) != text
 
 
+# что формы ядра берут зря: имя константы, перечень слов, заглушка из .env.example, хеш из lock-файла
+NOT_SECRET = {
+    "DATABASE_URL": (r"password|passwd|pass|token|secret|\$\{\w+\}|<[\w .-]+>|\*+", ""),
+    "API_KEY": (r"(?:sk|rk|pk)[-_](?:your|change|replace)(?:[-_][a-z]+)+", "x"),
+    "SECRET": (r"[A-Z]+(?:_[A-Z]+)+(?:=\d{1,4})?|[a-z]{1,15}(?:/[a-z]{1,15})+|(?:your|change|replace)(?:[-_][a-z]+)+"
+               r"|sha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}", "x"),
+}
+
+
+def _real_secret(text):
+    """`_hidden` без заведомо не секретных значений. Только для коммита: на карточке скрытое остаётся скрытым."""
+    shapes = dict(run_core.SECRET_SHAPES)
+    for kind, (harmless, mark) in NOT_SECRET.items():
+        value = run_core.SECRET_VALUES.get(kind, shapes[kind])
+        def drop(found):
+            return mark if re.fullmatch(harmless, found[0]) else found[0]
+        text = shapes[kind].sub(lambda m: value.sub(drop, m[0]), text)
+    return _hidden(text)
+
+
 def _secret(project, name):
     """Похоже ли, что в файле или его имени секрет. Нулевые байты убираются: так виден и текст в UTF-16."""
     path = os.path.join(project, name)
@@ -222,7 +245,7 @@ def _secret(project, name):
     with open(path, "rb") as f:
         tail = b""
         while chunk := f.read(1 << 22):                       # частями: в папке бывают и гигабайтные файлы
-            if _hidden((tail + chunk).decode("utf-8", "replace").replace("\0", "")):
+            if _real_secret((tail + chunk).decode("utf-8", "replace").replace("\0", "")):
                 return True
             tail = chunk[-4096:]
     return False
@@ -363,8 +386,10 @@ class Planning(engine.Engine):
             files = sorted({*rest, *([".gitignore"] if keys and ".gitignore" not in secret else [])})
             if not files:
                 return
-            shown = _doc(ui.FIRST_FILES % len(files), "\n".join(
-                f + (ui.KEYS_GO_HERE if keys and f == ".gitignore" else "") for f in files), shown=True)
+            lines = [f + (ui.KEYS_GO_HERE if keys and f == ".gitignore" else "") for f in files]
+            if _hidden("\n".join(lines)):          # «secret» в конце имени и длинное следующее — номера их разделяют
+                lines = ["%d. %s" % numbered for numbered in enumerate(lines, 1)]
+            shown = _doc(ui.FIRST_FILES % len(files), "\n".join(lines), shown=True)
             if self.human.ask(ui.FIRST_ASK, [ui.YES, ui.NO], [shown]) != ui.YES:
                 self.say(ui.NOT_COMMITTED)
                 return
@@ -462,6 +487,7 @@ class Planning(engine.Engine):
         rules = RULES % {
             "run": "%s/%s" % (brand.FOLDER, state["dir"]), "scratch": os.path.join(room, "tmp").replace("\\", "/"),
             "skill": os.path.join(room, "skill", ".claude", "skills", SKILL).replace("\\", "/"),
+            "redo": REDO,
             "memo": "- Памятка проекта — прочитай: %s.\n" % ", ".join(memo) if memo else ""}
         self.book = dict({"run": self.run_id, "role": "planner", "model": model, "session": None, "room": room,
                           "dirty": dirty}, **more)
@@ -709,7 +735,13 @@ class Planning(engine.Engine):
     def _returned(self, what, words):
         manifest_guard.heard(self.project, words)
         return ("Пользователь вернул %s с замечанием:\n%s\n\nОжидание закрыто. Исправь и снова спроси утверждение по "
-                "правилам IDE." % (what, words))
+                "правилам IDE.%s" % (what, words, "\n" + REDO if what == "план" else ""))
+
+    def _words(self, question):
+        words = super()._words(question)
+        if words:                                             # набранное посреди сборки — тоже слова пользователя
+            manifest_guard.heard(self.project, words)
+        return words
 
     # ── спецификация и план ──
 
@@ -753,6 +785,9 @@ class Planning(engine.Engine):
         if (not ((state.get("gates") or {}).get("G3") or {}).get("ok")
                 or state.get("planContractDigest") != run_core.plan_contract_digest(run)):
             found.append(ui.NOT_CHECKED)
+        red = [g for g in ("G1", "G2") if not ((state.get("gates") or {}).get(g) or {}).get("ok")]
+        if red:                                               # с такими ядро сборку не сдаст
+            found.append(ui.GATES_RED % ", ".join(red))
         found += run_core.plan_problems(state, run)
         if not run_land.full_check_command(self.base, state):
             found.append(ui.NO_FULL_CHECK)

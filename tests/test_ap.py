@@ -3031,11 +3031,17 @@ class Run(unittest.TestCase):
                  ("ticket", "01", "reset", "--by-user", "попробуй ещё раз"), ("ticket", "01", "start"),
                  ("tests", "5/0", "--seconds", "12"), ("blind", "checked=1", "matched=1"),
                  ("ask", "stop", "--note", tag), ("answered",)]
-        codes = [self.ap(*step)[0] for step in steps]
+
+        def run(*step):
+            code, out = self.ap(*step)
+            if code:                                          # мигает: без вывода причину не узнать
+                sys.stderr.write("\nap.py %s → %d\n%s\n" % (" ".join(step), code, out))
+            return code
+        codes = [run(*step) for step in steps]
         sha = self.commit("T01")
-        codes.append(self.ap("blocker", "resolve", "--id", "B01", "--commit", sha, "--tests", "3/0",
-                             "--note", "Независимый перезапуск подтверждает правку")[0])
-        codes.append(self.ap("ticket", "01", "done", "--tests", "3/0", "--commit", sha)[0])
+        codes.append(run("blocker", "resolve", "--id", "B01", "--commit", sha, "--tests", "3/0",
+                         "--note", "Независимый перезапуск подтверждает правку"))
+        codes.append(run("ticket", "01", "done", "--tests", "3/0", "--commit", sha))
         state = self.state()
         return (codes, {t["id"]: t["fingerprint"] for t in state["tickets"]},
                 {g: v["ok"] for g, v in state["gates"].items()})

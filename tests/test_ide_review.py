@@ -264,6 +264,14 @@ class Way(Case):
         self.assertIn("продолжать таск 02", self.work("build"))
         self.assertEqual(lab.git(self.project, "log", "--format=%s", "--", "docs/review.md"), review.KEPT)
 
+    def test_words_typed_to_a_stuck_ticket_count_as_the_users(self):
+        """Набранное посреди сборки — слова пользователя: ими он потом вправе снять требование."""
+        blocked = [{"result": {"result": "STATUS: BLOCKED\nBLOCKERS: нет доступа"}}]
+        self.turns(CLEAN, **{"02": [blocked]})
+        self.rules["Агент не может продолжать"] = ["доступ выдан, экспорт не нужен", None]
+        self.assertIn("продолжать таск 02", self.work("build"))
+        self.assertIn("доступ выдан, экспорт не нужен", manifest_guard._load(str(self.project))["words"])
+
     def test_limits_typed_at_the_button_work_with_an_open_review(self):
         self.built()
         self.turns([{"exit": 3}], CLEAN)
