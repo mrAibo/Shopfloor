@@ -22,6 +22,7 @@ import watch  # noqa: E402
 
 COLUMNS = ("id", "title", "difficulty", "model", "effort", "advised_model", "advised_effort", "reviewer", "reason",
            "status")
+EDITORS = ("gnome-text-editor", "gedit", "kate", "kwrite", "xed", "mousepad", "pluma", "featherpad", "geany")     # Linux
 CHANGES = {"A": "added", "D": "deleted"}                      # остальное — changed
 LIVE = ("open", "in-spec", "in-ticket")                       # требование ещё в работе: причина — его таски
 SHOWN = 200                                                   # shortcut: разница первых стольких файлов таска, дальше — имена
@@ -184,7 +185,7 @@ def _program(root, name):
 
 
 def _editor(root, path):
-    """Команда редактора без имени файла: VS Code, иначе простой редактор системы."""
+    """Команда редактора без имени файла: VS Code, иначе простой текстовый редактор."""
     code = None if path.casefold().endswith(".code-workspace") else _program(root, "code.cmd" if os.name == "nt" else "code")
     if code and os.name == "nt":                              # не через .cmd: cmd.exe выполнил бы `&` из имени файла
         code = os.path.join(os.path.dirname(os.path.dirname(code)), "Code.exe")
@@ -195,12 +196,10 @@ def _editor(root, path):
         return [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "notepad.exe")]
     if sys.platform == "darwin":
         return ["/usr/bin/open", "-t"]
-    with open(path, "rb") as f:                               # xdg-open выбирает программу по типу: программу он бы запустил
-        if os.access(path, os.X_OK) or path.endswith(".desktop") or b"\0" in f.read(8192):
-            raise ViewError("этот файл система могла бы запустить, а не показать: открой его в редакторе сам")
-    found = _program(root, "xdg-open")
+    # не xdg-open: он выбирает по типу файла, и report.html от агента выполнил бы свой скрипт в браузере
+    found = next(filter(None, (_program(root, name) for name in EDITORS)), None)
     if not found:
-        raise ViewError("редактор не найден: поставь VS Code или xdg-utils")
+        raise ViewError("текстовый редактор не найден: поставь VS Code, gedit или kate")
     return [found]
 
 

@@ -261,7 +261,7 @@ def _handed(text):
 def _dialog(e):
     e.stopped = "Сессия сохранена: «Продолжить» начнёт с того же места."
     e._dialog(not e.pressed)
-    if e.book.get("dropping"):
+    if e.book and e.book.get("dropping"):
         _dropped(e)
 
 
@@ -363,26 +363,25 @@ def _drop_books(e):
 
 # ── требование снято словами пользователя ───────────────────────────────────
 
-def drop(e, ident, prompt):
-    """Ход «снять требование» с заданием `prompt`: у открытой сессии ревью (`e.book`) оно уже записано, иначе — своя
-    короткая сессия."""
+def drop(e, ident="", words="", prompt=""):
+    """Ход «снять требование `ident`» словами `words` с заданием `prompt`: у открытой сессии ревью (`e.book`) всё это уже
+    записано, иначе — своя короткая сессия."""
     if not e.book:
         state = _read(e)
         e.pressed = True                                      # новую сессию разрешили кнопкой окна слов
-        _start(e, "review", lambda room: _rules(e, state, room) + prompt, at="drop", dropping=ident)
+        _start(e, "review", lambda room: _rules(e, state, room) + prompt, at="drop", dropping=[ident],
+               before={})
+        manifest_guard.dropping(e.project, ident, words)
     _dialog(e)
     if _read(e).get("finishedAt"):
         _past(e)
-    if e.book["at"] == "drop":
+    if e.book and e.book["at"] == "drop":
         e._close_book()
 
 
-def _dropped(e):
-    """После хода «снять»: план сверяется заново, приёмка прежнего набора требований не засчитывается."""
-    ident = e.book["dropping"]
-    if _read(e).get("finishedAt"):
-        return                                                # сданное мимо окна назовёт `_after` или `drop`
-    status = next((r["status"] for r in manifest_guard.rows(e.base) if r["id"] == ident), None)
+def replan(e):
+    """Строки манифеста сняты или возвращены: план сверяется заново, приёмка прежнего набора требований не засчитывается.
+    → почему план не сходится, строками."""
     problems = e._core(run_moves.verify_plan)
     state = _read(e)
     if ((state.get("gates") or {}).get("G1") or {}).get("reason"):
@@ -391,11 +390,24 @@ def _dropped(e):
         e._core(_put_back, NO_ROUND)
         if e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
             e._write_book(at="branch", round=0)
-    e._write_book(dropping=None, was=_round(_read(e)))
-    e.say("Требование %s снято твоими словами." % ident if status == "dropped" else
-          "Требование %s не снято: сессия строку не изменила. Её ответ:\n%s" % (ident, e.book["text"][:500]))
+    e._write_book(was=_round(_read(e)))
+    return problems
+
+
+def _dropped(e):
+    """После хода «снять»: что вышло — человеку; слова больше ни на что не годятся."""
+    idents = e.book["dropping"]
+    if _read(e).get("finishedAt"):
+        return                                                # сданное мимо окна назовёт `_after` или `drop`
+    problems, kept = replan(e), manifest_guard.left(e.project)
+    manifest_guard.forget(e.project)
+    e._write_book(dropping=None)
+    for ident in idents:
+        e.say("Требование %s не снято: строка осталась прежней. Ответ сессии:\n%s" % (ident, e.book["text"][:500])
+              if ident in kept else "Требование %s снято твоими словами." % ident)
     if problems:
-        raise engine.Stop("план без требования %s не сходится — исправь в чате:\n%s" % (ident, "\n".join(problems)))
+        raise engine.Stop("план без требования %s не сходится — исправь в чате:\n%s"
+                          % (", ".join(idents), "\n".join(problems)))
 
 
 # ── точечное ревью ──────────────────────────────────────────────────────────
@@ -406,7 +418,7 @@ def point(e):
         state = _read(e)
         e.book = plan.current(e.project, state, "review")
         if e.book and e.book["at"] == "drop":                 # IDE сняли посреди этого хода
-            drop(e, e.book["dropping"], "")
+            drop(e)
             continue
         if e.book and not e.book.get("ticket"):
             return                                            # ревью ветки — дело `land_run`

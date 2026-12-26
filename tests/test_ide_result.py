@@ -106,12 +106,14 @@ class Case(reviewing.Case):
     def rows_of(self):
         return {r["id"]: r for r in views.report(self.project)["requirements"]}
 
-    def dropping(self, words=WORDS):
-        """Ход сессии: строка R02 снята словами `words`; `past` — человек сказал «да» на карточку с этой командой."""
+    def dropping(self, words=WORDS, extra=None):
+        """Ход сессии: строка R02 снята словами `words`, а с `extra` ещё и R01 — этими; `past` — человек сказал «да» на карточку с этой командой."""
         path = next(self.run_folder().glob("manifest.md"))
         lines = path.read_text(encoding="utf-8").splitlines()
         why = "пользователь: «%s»" % words.replace("|", "\\|")
-        text = "\n".join("| R02 | «нужно 2» | dropped | %s | — |" % why if x.startswith("| R02 ") else x for x in lines) + "\n"
+        text = "\n".join("| R02 | «нужно 2» | dropped | %s | — |" % why if x.startswith("| R02 ") else
+                         "| R01 | «нужно 1» | dropped | пользователь: «%s» | — |" % extra if extra and x.startswith("| R01 ") else x
+                         for x in lines) + "\n"
         return [{"write": ["RUN/manifest.md", text]}, reviewing.ap("check-plan"), reviewing.past("coverage found=0 fixed=0 deferred=0"),
                 reviewing.said("снято")]
 
@@ -236,16 +238,17 @@ class Open(unittest.TestCase):
                 self.assertEqual(self.opened(), [wanted or str(home / "Code.exe"), str(self.project / "a.py")])
         self.assertEqual(self.opened(), [notepad, str(self.project / "a.py")])
 
-    def test_linux_opens_text_and_refuses_what_it_could_run(self):
-        (self.project / "x.desktop").write_text("[Desktop Entry]\n")
-        (self.project / "x.jar").write_bytes(b"PK\0\0")
-        with mock.patch.object(views.os, "name", "posix"), mock.patch.object(views.sys, "platform", "linux"), \
-                mock.patch.object(views, "_program", lambda root, name: None if name == "code" else "/usr/bin/" + name), \
-                mock.patch.object(views.os, "access", return_value=False):
-            self.assertEqual(views._editor(str(self.project), str(self.project / "a.py")), ["/usr/bin/xdg-open"])
-            for name in ("x.desktop", "x.jar"):
-                with self.assertRaises(views.ViewError):
-                    views._editor(str(self.project), str(self.project / name))
+    def test_linux_opens_any_file_in_a_text_editor_or_not_at_all(self):
+        """Программу по типу файла не ищем: report.html открыл бы браузер и выполнил его скрипт."""
+        for there, wanted in (({"kate", "xdg-open"}, ["/usr/bin/kate"]), ({"xdg-open"}, None)):
+            with mock.patch.object(views.os, "name", "posix"), mock.patch.object(views.sys, "platform", "linux"), \
+                    mock.patch.object(views, "_program", lambda root, name: "/usr/bin/" + name if name in there else None):
+                for name in ("a.py", "report.html", "x.svg", "x.desktop"):
+                    if wanted:
+                        self.assertEqual(views._editor(str(self.project), str(self.project / name)), wanted)
+                    else:
+                        with self.assertRaises(views.ViewError):
+                            views._editor(str(self.project), str(self.project / name))
 
     def test_nothing_outside_the_project_is_opened(self):
         (self.top / "чужой.txt").write_text("x")
@@ -319,6 +322,19 @@ class AsIs(Case):
         for part in ("незавершённые таски: 01, 02", "G4", "R01, R02"):
             self.assertIn(part, text)
 
+    def test_after_targeted_landings_the_whole_check_runs_first(self):
+        with run_core.change(str(self.base)) as state:
+            state["targetedLands"] = ["01"]
+        broken = self.project / "src" / "broken.txt"
+        broken.parent.mkdir(exist_ok=True)
+        broken.write_text("broken", encoding="utf-8")
+        self.stopped(self.say("finish", "", self.TEXT), "полная проверка не прошла, сдачи не было")
+        self.assertEqual((self.state().get("finishedAt"), self.record(), self.state()["targetedLands"]), (None, None, ["01"]))
+        broken.unlink()
+        self.done(self.say("finish", "", self.TEXT))
+        self.landed()
+        self.assertFalse(self.state().get("targetedLands"))
+
     def test_an_open_blocker_is_not_lifted_by_words(self):
         self.ap("blocker", "open", "--note", reviewing.NOTE)
         last = self.say("finish", "", self.TEXT)
@@ -355,6 +371,19 @@ class Dropped(Case):
         self.assertIn("не найдено", self.say("drop", "R77", WORDS)["reason"])
         self.assertEqual(len(self.claude.sessions()), 1)
 
+    def test_the_words_lift_no_other_row(self):
+        self.turns(self.dropping(extra="мне больше не нужен"))
+        self.rules["Требование изменено"] = "вернуть как было"
+        self.done(self.say("drop", "R02", WORDS))
+        self.assertEqual([c["question"].count("R01: строка снята без твоих слов") for c in self.cards("Требование изменено")], [1])
+        self.assertEqual([self.rows_of()[i]["status"] for i in ("R01", "R02")], ["in-ticket", "dropped"])
+
+    def test_a_piece_of_the_words_is_not_enough(self):
+        self.turns(self.dropping("мне больше не нужен"))
+        self.rules["Требование изменено"] = "вернуть как было"
+        self.done(self.say("drop", "R02", WORDS))
+        self.assertEqual((len(self.cards("Требование изменено")), self.rows_of()["R02"]["status"]), (1, "in-ticket"))
+
     def test_other_words_in_the_row_are_not_accepted(self):
         self.turns(self.dropping("второй файл никому не нужен"))
         self.rules["Требование изменено"] = "вернуть как было"
@@ -373,6 +402,42 @@ class Dropped(Case):
         self.assertEqual((len(self.cards("План готов")), [t["id"] for t in self.state()["tickets"]]), (1, ["01"]))
         self.assertEqual((self.record(), len(self.claude.sessions())), (None, 1))        # снятие второй раз не оплачено
 
+    def test_the_next_drop_shows_the_changed_plan_first(self):
+        name = next((self.run_folder() / "tickets").glob("02-*.md"))
+        name.write_text(name.read_text(encoding="utf-8") + "\nправка из чата\n", encoding="utf-8")
+        self.ap("tickets")
+        self.ap("check-plan")
+        self.turns(self.dropping())
+        self.rules["План готов"] = None
+        self.assertIn("План готов", self.say("drop", "R02", WORDS))
+        self.rules["План готов"] = plan.APPROVE["plan"]
+        self.done(self.go())
+        self.assertEqual(self.rows_of()["R02"]["status"], "dropped")
+
+    def cancelled(self):
+        """«Начать сборку» спросила о начатом снятии, ответ — «не снимать» → сборка дошла до своего согласия."""
+        paid = len(self.claude.sessions())
+        self.rules.update({"Продолжить ": "не снимать R02", "Согласен": None})
+        self.assertIn("Согласен", self.work("build"))
+        self.assertEqual((self.record(), len(self.claude.sessions())), (None, paid))
+        self.assertIn("требование R02 остаётся", self.output())
+        self.assertEqual(self.rows_of()["R02"]["status"], "in-ticket")
+        self.assertTrue(plan.approved(self.project))
+
+    def test_a_drop_refused_at_the_consent_can_be_cancelled(self):
+        self.rules["Согласен"] = "нет"
+        self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
+        self.assertEqual(self.record()["at"], "drop")
+        self.cancelled()
+
+    def test_a_drop_cut_after_the_edit_can_be_cancelled(self):
+        self.turns([*self.dropping()[:2], {"say": "смотрю"}, {"interrupt": {}}])
+        threading.Thread(target=lambda: (window.wait_for(lambda: "смотрю" in self.output()), time.sleep(0.3),
+                                         self.app.action("stop", {})), daemon=True).start()
+        self.assertEqual(self.say("drop", "R02", WORDS)["code"], 130)
+        self.assertEqual(self.rows_of()["R02"]["status"], "dropped")
+        self.cancelled()
+
     def test_an_open_session_gets_the_words_and_accepts_again(self):
         """Снято на карточке приёмки сдачи: прежняя приёмка не считается, идёт новая."""
         with run_core.change(str(self.base)) as state:
@@ -384,8 +449,13 @@ class Dropped(Case):
         self.assertIn("Принять сдачу?", self.work("build"))
         self.killed()
         self.turns(self.dropping(), reviewing.SEEN, reviewing.ASKED)
+        before = self.state()["blind"], self.state()["waiting"], self.record()["text"]
+        self.rules["Продолжить "] = "не снимать R02"           # передумал до хода: всё как было, карточка сдачи ждёт
         self.done(self.say("drop", "R02", WORDS))
-        self.assertEqual((self.resumed(), len(self.cards("ту же сессию ревью"))), (["fake-session-1"], 1))
+        self.assertEqual((self.state()["blind"], self.state()["waiting"], self.record()["text"], self.claude.sessions()), (*before, []))
+        self.rules["Продолжить "] = "продолжить"
+        self.done(self.say("drop", "R02", WORDS))
+        self.assertEqual((self.resumed(), len(self.cards("ту же сессию ревью"))), (["fake-session-1"], 2))
         state = self.state()
         self.assertEqual((state["blindRounds"], state["blind"], "G4" in state["gates"]), (0, None, False))
         self.rules["Принять сдачу"] = review.ACCEPT
@@ -417,6 +487,13 @@ class Planned(planning.Case):
         self.assertEqual(self.app.words("drop", "R02", words), {"ok": False, "error": "running"})
         self.app.action("stop", {})
         self.assertTrue(window.wait_for(lambda: not self.app.running))
+        self.rules["Продолжить "] = "не снимать R02"
+        self.assertEqual(self.app.words("drop", "R02", words), {"ok": True})
+        self.assertIn("Спецификация готова", self.go())        # передумал — та же карточка, запуска не было
+        self.assertEqual(len(self.claude.sessions()), 1)
+        self.app.action("stop", {})
+        self.assertTrue(window.wait_for(lambda: not self.app.running))
+        self.rules["Продолжить "] = "продолжить"
         self.assertEqual(self.app.words("drop", "R02", words), {"ok": True})
         self.rules["Спецификация готова"] = plan.APPROVE["spec"]
         self.done(self.go())

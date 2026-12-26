@@ -485,6 +485,32 @@ class Turn(ManifestCase):
                 guard.put_back(self.project, shown)
             self.assertEqual(guard.check(self.project), [])
 
+    def test_words_of_a_drop_belong_to_its_row_only(self):
+        words = "кнопка мне | больше не нужна"
+        guard.heard(self.project, "отчёт обойдётся без Excel")
+        for why, legal in ((words.replace("|", "\\|"), True), ("больше не нужна", False), ("отчёт обойдётся без Excel", False)):
+            self.write(ROWS)
+            guard.dropping(self.project, "R01", words)
+            guard.begin(self.project)
+            self.drop(why)
+            self.assertEqual(not self.again(), legal, why)
+            for shown in guard.check(self.project):
+                guard.put_back(self.project, shown)
+            guard.check(self.project)
+            guard.forget(self.project)
+        for later in (False, True):                                       # на ходе снятия и после него
+            for why, legal in (("больше не нужна", False), (words.replace("|", "\\|"), False), ("отчёт обойдётся без Excel", later)):
+                self.write(ROWS)
+                guard.dropping(self.project, "R01", words)
+                if later:
+                    guard.forget(self.project)
+                guard.begin(self.project)
+                row = next(r for r in ROWS if r.startswith("| R02 "))
+                self.write([r if r is not row else "| R02 | %s | dropped | «%s» | — |" % (row.split("|")[2].strip(), why) for r in ROWS])
+                self.assertEqual([v.ident for v in guard.check(self.project)], [] if legal else ["R02"], (later, why))
+                self.write(ROWS)
+                guard.check(self.project)
+
     def test_a_killed_ide_checks_the_old_turn_first(self):
         guard.begin(self.project)
         self.drop("не нужно уже")

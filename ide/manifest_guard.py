@@ -4,6 +4,9 @@
 стоит дословный кусок набранного, не короче двух слов. shortcut: смысла сверка не понимает — набранные слова о другом,
 поставленные в «Основание», она пропустит; поэтому `deferred` и `dropped` показывает и карточка утверждения.
 
+Слова из окна «Снять требование» (`dropping`) — только о своей строке: в общий список они не идут, стоять в её основании
+должны целиком, а пока снятие не кончено (`left`, `forget`), другую строку снять нельзя ничьими словами.
+
 Порядок хода: `begin` до запуска модели, после него `check`; найденное закрывают `put_back` или `confirm`. Копия строк,
 слова и подтверждения — в `<папка IDE>.run`: в саму папку IDE во время хода писать нельзя. Убитая IDE начинает с `check`.
 """
@@ -111,7 +114,7 @@ def _inside(piece, others):
     return any(piece.casefold() in other.casefold() for other in others)
 
 
-def _trouble(old, new, words, approved):
+def _trouble(old, new, words, approved, drops=()):
     """Что в строке `new` поменялось незаконно, словами, или None. `old` — она же до хода; None — строка новая."""
     was = _pieces(old["quote"]) if old else ([], "")
     fresh = []
@@ -124,6 +127,10 @@ def _trouble(old, new, words, approved):
             return "цитата изменена без твоих слов"
     closed = {"dropped": "снята", "deferred": "отложена после утверждения плана"}
     if new["status"] in (closed if approved else ("dropped",)) and (not old or old["status"] != new["status"]):
+        if drops:                                              # идёт снятие из окна: только эта строка и эти слова
+            asked = [d["words"] for d in drops if d["id"] == new["id"] and new["status"] == "dropped"]
+            whole = any("«%s»" % text in new["why"] or text.strip(EDGE) in _said(new["why"]) for text in asked)
+            return None if whole else "%s без твоих слов" % closed[new["status"]]
         # само требование — не согласие его снять: слова нужны новые
         known = (was[0] if old else _pieces(new["quote"])[0]) + (_said(old["why"]) if old else [])
         said = fresh + [p for p in _said(new["why"]) if not _inside(p, known)]
@@ -132,9 +139,9 @@ def _trouble(old, new, words, approved):
     return None
 
 
-def violations(before, after, words, approved):
+def violations(before, after, words, approved, drops=()):
     """Незаконные изменения между `before` и `after` (оба — `rows`) → [Violation]. `words` — набранное пользователем;
-    `approved` — план уже утверждён. Секреты скрыты, строки показаны целиком."""
+    `approved` — план уже утверждён; `drops` — начатые снятия из окна. Секреты скрыты, строки показаны целиком."""
     out = []
 
     def add(ident, why, old, new):
@@ -150,7 +157,7 @@ def violations(before, after, words, approved):
         if has[ident] < had[ident]:
             add(ident, "пропала", first[ident], None)
     for row in after:
-        why = None if row in before else _trouble(first.get(row["id"]), row, words, approved)
+        why = None if row in before else _trouble(first.get(row["id"]), row, words, approved, drops)
         if why:
             add(row["id"], why, first.get(row["id"]), row)
     return out
@@ -214,12 +221,12 @@ def _load(project):
         if same or data["open"]:
             if not same:
                 raise GuardError("за ход сменился прогон: сверить манифест не с чем. Проверь его сам и удали %s" % path)
-            return data
+            return dict({"drops": []}, **data)
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise GuardError("копия манифеста не читается: проверь его сам и удали %s" % path) from exc
-    return {"run": run, "open": False, "rows": [], "words": [], "approved": False, "confirmed": []}
+    return {"run": run, "open": False, "rows": [], "words": [], "approved": False, "confirmed": [], "drops": []}
 
 
 def _save(project, data):
@@ -249,6 +256,32 @@ def heard(project, text, question=None):
         _save(project, data)
 
 
+def dropping(project, ident, words):
+    """Начато снятие строки `ident` из окна: набранное там годится только для неё и только целиком."""
+    data = _load(project)
+    data["drops"].append({"id": ident, "words": run_core.redact_secrets(_tidy(words))[0],
+                          "rows": [r for r in rows(_base(project)) if r["id"] == ident]})
+    _save(project, data)
+
+
+def left(project):
+    """Ход кончился: снятые строки из начатых снятий уходят → номера оставшихся."""
+    data = _load(project)
+    gone = {r["id"] for r in rows(_base(project)) if r["status"] == "dropped"}
+    data["drops"] = [d for d in data["drops"] if d["id"] not in gone]
+    _save(project, data)
+    return list(dict.fromkeys(d["id"] for d in data["drops"]))
+
+
+def forget(project, back=False):
+    """Снятие кончено; `back` — отменено: строки, которые сессия успела снять, — какими были."""
+    data = _load(project)
+    if back:
+        for drop in reversed(data["drops"]):                   # последней вернётся самая ранняя запись
+            restore(_base(project), drop["rows"], [drop["id"]])
+    _save(project, dict(data, drops=[]))
+
+
 def begin(project):
     """Перед ходом модели: запомнить строки манифеста. Прошлый ход не сверён — остаётся его копия."""
     data = _load(project)
@@ -258,7 +291,8 @@ def begin(project):
 
 
 def _found(project, data):
-    return violations(data["rows"], rows(_base(project)), data["words"], data["approved"]) if data["open"] else []
+    return violations(data["rows"], rows(_base(project)), data["words"], data["approved"],
+                      data["drops"]) if data["open"] else []
 
 
 def check(project):

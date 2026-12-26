@@ -2,7 +2,8 @@
 
 Единственный вход — `POST /api/words` с токеном страницы (`apply`): текст набран человеком, IDE его не подставляет и не
 дополняет. Вернуть и сдать — команды ядра с этими словами в `by_user`. Снятую строку правит сама сессия (планировщик или
-ревью) по навыку, а сверка манифеста принимает `dropped` только с этими словами дословно (`manifest_guard`).
+ревью) по навыку; пока снятие не кончено, сверка манифеста без вопроса принимает `dropped` только у этой строки и только с
+этими словами целиком в основании, остальное — карточка «вернуть / подтвердить» (`manifest_guard.dropping`).
 """
 import re
 import sys
@@ -82,28 +83,28 @@ class Said(plan.Planning):
         state = run_core.read(self.base)
         self.book = plan.current(self.project, state)
         if not self.book:
-            self._admit()
-            self._still_approved()
+            self._approve_first(self._admit(unsigned=True))
         status = next((r["status"] for r in manifest_guard.rows(self.base) if r["id"] == ident), None)
         if status in (None, "dropped"):
             raise engine.Stop("требование %s %s" % (ident, "уже снято" if status else "в манифесте не найдено"))
         words = " ".join(run_core.redact_secrets(text)[0].split())
-        manifest_guard.heard(self.project, words)
         prompt = DROP % {"id": ident, "words": words, "cell": words.replace("|", "\\|")}
         if self.book:
-            self._add(prompt)
+            self._add(ident, words, prompt)
             return self._plan()
         self.permits = permits.Permits(self.home, self.run_id, self.clock)
         self._count_left()
         self.book = plan.current(self.project, state, "review")
         if self.book:
-            self._add(prompt, dropping=ident, accepted=None)
-        review.drop(self, ident, prompt)
+            self._add(ident, words, prompt)
+        review.drop(self, ident, words, prompt)
 
-    def _add(self, words, **fields):
-        """Следующий ход открытой сессии — с этими словами. Незаданное задание остаётся в нём, открытый вопрос агент задаст
-        заново: ответа на него ещё не было."""
+    def _add(self, ident, typed, words):
+        """Следующий ход открытой сессии — с заданием `words` снять `ident`. Незаданное задание остаётся в нём, открытый
+        вопрос агент задаст заново: ответа на него ещё не было. Прежняя запись — в `before`, на случай отмены."""
         book = self.book
+        before = book.get("before") if book.get("dropping") else {
+            key: book.get(key) for key in ("step", "prompt", "ended", "asked", "accepted")}
         if book["step"] == "ready":
             prompt = book["prompt"] + "\n\n" + words
         elif book["step"] == "replied" and book["ended"] == "done":
@@ -113,4 +114,6 @@ class Said(plan.Planning):
             prompt = "\n\n".join([plan.GO_ON + book["prompt"].removeprefix(plan.GO_ON), *(
                 "Ответ пользователя на вопрос «%s»: %s" % (q.get("question", ""), a)
                 for q, a in zip(asked["questions"], asked["answers"]) if a is not None), words])
-        self._write_book(step="ready", prompt=prompt, ended=None, asked=None, **fields)
+        self._write_book(step="ready", prompt=prompt, ended=None, asked=None, accepted=None, before=before,
+                         dropping=list(dict.fromkeys([*(book.get("dropping") or []), ident])))
+        manifest_guard.dropping(self.project, ident, typed)
