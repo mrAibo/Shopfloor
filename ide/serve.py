@@ -32,8 +32,9 @@ import run_core  # noqa: E402
 import run_moves  # noqa: E402
 import views  # noqa: E402
 import web  # noqa: E402
+import words  # noqa: E402
 
-ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route")
+ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route", "open")
 STOP_WAIT = 20                # сек.: вежливая остановка модели — до 5 с на итог и 10 с на выход
 
 
@@ -85,6 +86,7 @@ class App:
             "waiting": waiting and dict({k: waiting.get(k) for k in ("kind", "note", "since")},
                                         here=waiting.get("kind") == "plan" or review.opened(self.project, run["run"])),
             "aside": self._aside(),
+            "report": self._report(),
             "spend": {"runs": len(self.spent), "tokens": spent("tokens"), "usd": spent("usd"),
                       "no_data": sum(u.tokens is None for u in self.spent)},
             "left": left}
@@ -102,6 +104,24 @@ class App:
             chosen = waiting.get((key, row["id"]))
             row["pending"] = chosen and {"model": chosen[0], "effort": chosen[1]}
         return rows
+
+    def _report(self):
+        """Отчёт по требованиям. Не читается — экран живёт без него."""
+        try:
+            return views.report(self.project)
+        except Exception:
+            return None
+
+    def ticket(self, ident):
+        """Что сделано в таске, для страницы; нет такого — None."""
+        try:
+            return views.ticket_detail(self.project, ident)
+        except (views.ViewError, run_core.RunError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def words(self, kind, ident, text):
+        """Окно слов пользователя → {"ok", "error"?}."""
+        return words.apply(self, kind, ident, text)
 
     def _choices(self):
         """Что можно выбрать в таблице — из `probe()` программы; спрашивается один раз."""
@@ -140,7 +160,7 @@ class App:
         return ""
 
     def _engine(self):
-        built = plan.Planning(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
+        built = words.Said(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
         built.routes = self.routes
         return built
 
@@ -163,6 +183,12 @@ class App:
         if name == "check":                                    # модель не вызывается, прогон не нужен
             self._check()
             return {"ok": True}
+        if name == "open":                                     # и по ходу сборки: файл только читается
+            try:
+                views.open_file(self.project, data.get("path"))
+            except (views.ViewError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True}
         with self.lock:
             if name == "stop":
                 if not self.running:
@@ -172,17 +198,20 @@ class App:
                 return {"ok": True}
             if name == "route":                                # и по ходу сборки
                 return self._route(ticket, model, effort)
-            if self.running:
-                return {"ok": False, "error": "running"}
-            self.running, self.last = True, None
-            self.hub.open()
-            self.hub.emit("run", {"state": "started", "code": None, "reason": ""})
             call = {"return": {"return_ticket": ticket}, "restore": {"restore": ticket}, "repo": {"repo": True},
                     "plan": {"plan": {"task": task, "model": model}}}.get(name, {})
-            self.thread = threading.Thread(target=self._run, args=(call, limits if name == "build" else None),
-                                           daemon=True)
-            self.thread.start()
-            return {"ok": True}
+            return self.launch(call, limits if name == "build" else None)
+
+    def launch(self, call, limits=None):
+        """Начать дело движка в его потоке; зовётся под `self.lock`."""
+        if self.running:
+            return {"ok": False, "error": "running"}
+        self.running, self.last = True, None
+        self.hub.open()
+        self.hub.emit("run", {"state": "started", "code": None, "reason": ""})
+        self.thread = threading.Thread(target=self._run, args=(call, limits), daemon=True)
+        self.thread.start()
+        return {"ok": True}
 
     def _check(self):
         self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]

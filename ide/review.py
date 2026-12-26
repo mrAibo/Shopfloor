@@ -9,6 +9,9 @@
 `verdict`, `remark`), `seen` — таски, посаженные до него, `round` — круг приёмки, чей вердикт ей передан. Поэтому
 прерванный прогон идёт с того же места и оплаченный ход не повторяет.
 
+Слова пользователя из отдельного окна (`words.py`) ведут сюда же: `drop` — ход «снять требование» (в открытой сессии или
+короткой своей, `at` — `drop`), `land_as_is` — сдача с оговорками (`at` — `words`).
+
 Записанному в `state.js` мимо IDE не верим (`_after`): круг приёмки без переданного вердикта убирается (`was` — что было до
 него), а сдача считается сдачей, только если её начала сама IDE (`landing`).
 """
@@ -91,7 +94,8 @@ FIRST = """Есть расхождения — F-таск на то, что чи
 только запуск — таска не надо. Нет расхождений — """
 FINISH = """готовь сдачу по разделам 2–4 `phases/8-final.md` и `phases/9-memory.md`, всё сам, без субагентов: памятка проекта (или
 `memory-proposal.md`), для T2 и выше — ADR и словарь, `.shopfloor/PROGRESS.md`. Отчёт пользователю — в `report.md` папки
-прогона; его первая строка без разметки — одна фраза, что теперь есть; ни кода, ни секретов.%(ask)s"""
+прогона; его первая строка без разметки — одна фраза, что теперь есть; в нём обязателен раздел «**Запустить:**» с командами;
+ни кода, ни секретов.%(ask)s"""
 ASK = """ Потом `ap.py ask accept --note "принять сдачу"` — и сразу `STATUS: DONE`: ответит пользователь в окне."""
 REMARK = """Пользователь не принял сдачу и написал:
 %s
@@ -140,7 +144,8 @@ GO_ON = ("Прошлый ход оборвался. Посмотри, что у�
 
 def opened(project, run):
     """Не закончена сессия ревью или приёмки этого прогона."""
-    return any(plan.current(project, run, role) for role in ("review", "acceptance"))
+    return any(book and book.get("at") != "words" for book in (
+        plan.current(project, run, role) for role in ("review", "acceptance")))
 
 
 def cut(project, state):
@@ -256,6 +261,8 @@ def _handed(text):
 def _dialog(e):
     e.stopped = "Сессия сохранена: «Продолжить» начнёт с того же места."
     e._dialog(not e.pressed)
+    if e.book.get("dropping"):
+        _dropped(e)
 
 
 def card(e, wait, text):
@@ -354,6 +361,43 @@ def _drop_books(e):
             e._close_book()
 
 
+# ── требование снято словами пользователя ───────────────────────────────────
+
+def drop(e, ident, prompt):
+    """Ход «снять требование» с заданием `prompt`: у открытой сессии ревью (`e.book`) оно уже записано, иначе — своя
+    короткая сессия."""
+    if not e.book:
+        state = _read(e)
+        e.pressed = True                                      # новую сессию разрешили кнопкой окна слов
+        _start(e, "review", lambda room: _rules(e, state, room) + prompt, at="drop", dropping=ident)
+    _dialog(e)
+    if _read(e).get("finishedAt"):
+        _past(e)
+    if e.book["at"] == "drop":
+        e._close_book()
+
+
+def _dropped(e):
+    """После хода «снять»: план сверяется заново, приёмка прежнего набора требований не засчитывается."""
+    ident = e.book["dropping"]
+    if _read(e).get("finishedAt"):
+        return                                                # сданное мимо окна назовёт `_after` или `drop`
+    status = next((r["status"] for r in manifest_guard.rows(e.base) if r["id"] == ident), None)
+    problems = e._core(run_moves.verify_plan)
+    state = _read(e)
+    if ((state.get("gates") or {}).get("G1") or {}).get("reason"):
+        e._core(run_moves.move_stage, "spec", "done")         # G1 считается по строкам заново
+    if state.get("blindRounds") and not state.get("blind"):
+        e._core(_put_back, NO_ROUND)
+        if e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
+            e._write_book(at="branch", round=0)
+    e._write_book(dropping=None, was=_round(_read(e)))
+    e.say("Требование %s снято твоими словами." % ident if status == "dropped" else
+          "Требование %s не снято: сессия строку не изменила. Её ответ:\n%s" % (ident, e.book["text"][:500]))
+    if problems:
+        raise engine.Stop("план без требования %s не сходится — исправь в чате:\n%s" % (ident, "\n".join(problems)))
+
+
 # ── точечное ревью ──────────────────────────────────────────────────────────
 
 def point(e):
@@ -361,6 +405,9 @@ def point(e):
     while True:
         state = _read(e)
         e.book = plan.current(e.project, state, "review")
+        if e.book and e.book["at"] == "drop":                 # IDE сняли посреди этого хода
+            drop(e, e.book["dropping"], "")
+            continue
         if e.book and not e.book.get("ticket"):
             return                                            # ревью ветки — дело `land_run`
         if e.book:
@@ -391,15 +438,15 @@ def point(e):
 
 # ── ревью ветки, приёмка, сдача ─────────────────────────────────────────────
 
-def _full_check(e):
-    """После целевых посадок — полная проверка под снимком: без неё ядро ревью не начинает."""
+def _full_check(e, before="ревью не начиналось"):
+    """После целевых посадок — полная проверка под снимком: без неё ядро не начинает ревью и не сдаёт."""
     e._reconsent()
     exc, verdict, lines = e._guarded("проверка", "", lambda verify: e._core(run_land.check_run))
     for line in lines:
         e.say(line)
     if exc:
-        raise engine.Stop("полная проверка перед ревью не прошла: %s\nРевью не начиналось. Разберись в чате проекта и "
-                          "запусти снова." % exc)
+        raise engine.Stop("полная проверка не прошла, %s: %s\nРазберись в чате проекта и запусти снова."
+                          % (before, exc))
     if verdict == "stop":
         raise engine.Stop("сборка остановлена после сверки")
 
@@ -536,20 +583,42 @@ def _accepted(e):
     return True
 
 
-def _finish(e):
+def _hand_over(e, **words):
+    """`finish` ядра, потом последний коммит и конец сессий."""
     first = next((x.strip("#*` \t") for x in _report_text(e._run_folder()).splitlines() if x.strip("#*` \t")), "")
     e._write_book(landing=True)                               # без этой пометки сданный прогон — не наша сдача
+    for line in e._core(run_life.finish_run, result=run_core.redact_secrets(first)[0][:200], **words) or []:
+        e.say(line)
+    _close(e)
+
+
+def _finish(e):
     try:
-        lines = e._core(run_life.finish_run, result=run_core.redact_secrets(first)[0][:200])
+        _hand_over(e)
     except run_core.RunError as exc:
         if exc.code == "busy":
             raise
         _stuck(e, "Сдача не прошла: %s" % exc)
         return False
-    for line in lines or []:
-        e.say(line)
-    _close(e)
     return True
+
+
+def land_as_is(e, words):
+    """Сдать с оговорками словами пользователя: ревью и приёмка больше не идут. Чего словами не снять, решает ядро."""
+    state = _read(e)
+    if state.get("targetedLands"):
+        _full_check(e, "сдачи не было")
+    e.book = plan.current(e.project, state, "review")
+    if not e.book:
+        _start(e, "review", lambda room: "", at="words")
+    try:
+        _hand_over(e, by_user=words)
+    except run_core.RunError as exc:
+        if exc.code != "busy":
+            e._write_book(landing=False)
+            if e.book["at"] == "words":
+                e._close_book()
+        raise
 
 
 def _close(e):
@@ -561,7 +630,8 @@ def _close(e):
         failed = run_core.redact_secrets(str(exc))[0]
     e.journal.add("landed", run=e.book["run"])
     _drop_books(e)
-    e.say("Прогон сдан. Проверено той же моделью: код писала и проверяла Claude, второго семейства в этой сборке не было.")
+    e.say("Прогон сдан с оговорками, твоими словами." if (_read(e).get("landedWith") or {}).get("byUser") else
+          "Прогон сдан. Проверено той же моделью: код писала и проверяла Claude, второго семейства в этой сборке не было.")
     if failed:
         raise engine.Stop("прогон сдан, но последний коммит не вышел: %s\nЗакоммить .shopfloor/ и памятку сам." % failed)
 
@@ -570,6 +640,10 @@ def settle(e):
     """IDE сняли между сдачей и последним коммитом: доделать до любого другого дела. → True — доделано."""
     state = _read(e)
     if not cut(e.project, state):
+        e.book = plan.record(e.project, "review")
+        if e.book and e.book.get("at") == "words":            # сняли до самой сдачи: слова надо набрать снова
+            e._close_book()
+        e.book = None
         return False
     e.book = plan.record(e.project, "review")
     e.run_id = e.book["run"]

@@ -310,6 +310,7 @@
     drawWaiting();
     drawTickets();
     drawLaunch();
+    drawReport();
     drawSpend();
     scrollFeed();
   }
@@ -374,7 +375,8 @@
     const caveats = el("ul", "bad");
     caveats.append(...landed.caveats.map(text => el("li", "", text)));
     box.replaceChildren(el("h2", "", landed.caveats.length ? T.landedWith : T.landed), el("p", "", landed.result),
-      ...(landed.caveats.length ? [caveats] : []), el("p", "same-model", T.sameModel));
+      ...(landed.caveats.length ? [caveats] : []), state.report && state.report.by_user
+        ? el("p", "", T.landedByWords + " «" + state.report.by_user + "»") : el("p", "same-model", T.sameModel));
     if (!landed.report) return;
     const doc = el("details", "doc");
     doc.append(el("summary", "", T.report), el("pre", "", landed.report));
@@ -394,12 +396,116 @@
       : waiting.kind === "plan" ? T.waitingPlan : T.waitingHere));
   }
 
-  function actionButton(text, body) {
+  function pressButton(text, press) {
     const button = el("button", "", text);
     button.type = "button";
-    button.disabled = state.running;
-    button.addEventListener("click", () => act(body));
+    button.addEventListener("click", press);
     return button;
+  }
+
+  // дело движка: пока он занят, не нажать
+  function workButton(text, press) {
+    const button = pressButton(text, press);
+    button.disabled = state.running;
+    return button;
+  }
+
+  // ── слова пользователя: окно всегда пустое, набранное не хранится ──
+
+  function askWords(kind, ident) {
+    const box = $("words"), about = T.words[kind], form = el("form");
+    const title = el("h2", "", about.title + (ident ? " " + ident : ""));
+    title.id = "words-title";
+    const label = el("label", "own", T.words.label), text = el("textarea"), error = el("p", "error");
+    text.rows = 4;
+    text.autocomplete = "off";
+    label.append(text);
+    error.setAttribute("role", "alert");
+    const send = el("button", "main", about.send), row = el("div", "choices");
+    send.type = "submit";
+    send.disabled = true;
+    text.addEventListener("input", () => { send.disabled = !text.value.trim(); });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (send.disabled) return;
+      send.disabled = true;
+      error.textContent = await post("/api/words", { kind, ident, text: text.value });
+      send.disabled = false;
+      if (error.textContent) return;
+      box.close();
+      refreshSoon();
+    });
+    row.append(send, pressButton(T.words.cancel, () => box.close()));
+    form.append(title, el("p", "quiet", about.note), label, error, row);
+    box.replaceChildren(form);
+    box.showModal();
+    text.focus();
+  }
+
+  // ── что сделано в таске: только посмотреть ──
+
+  async function showDetail(ident) {
+    show($("notice"), "");
+    let found;
+    try {
+      found = await (await fetch(url("/api/ticket") + "&ticket=" + encodeURIComponent(ident))).json();
+    } catch {
+      return show($("notice"), T.lost);
+    }
+    if (found.error) return show($("notice"), T.errors[found.error] || found.error);
+    const { commit, tests } = found, box = $("detail"), files = el("ul");
+    files.append(...found.files.map((file) => {
+      const line = el("li");
+      line.append(el("span", "", file.path + " — " + word(T.changes, file.change)));
+      if (file.change !== "deleted") line.append(pressButton(T.openFile, () => act({ name: "open", path: file.path })));
+      return line;
+    }));
+    box.replaceChildren(el("h2", "", T.detailTitle + " " + ident),
+      el("p", "", !commit ? T.commit + ": —" : T.commit + " " + commit.sha.slice(0, 12) + " — " + commit.subject + ", "
+        + new Date(commit.at * 1000).toLocaleString(T.locale)),
+      el("p", "", T.tests + " " + (tests ? tests.passed + " " + T.testsWords[0] + ", " + tests.failed + " " + T.testsWords[1]
+        : T.noTests)),
+      el("h3", "", T.files), files, ...found.diff.map((file) => {
+        const doc = el("details", "doc");
+        doc.append(el("summary", "", file.title), el("pre", "", file.text));
+        return doc;
+      }), pressButton(T.close, () => { box.hidden = true; }));
+    box.hidden = false;
+    box.scrollIntoView({ block: "nearest" });
+  }
+
+  // ── отчёт по требованиям: каждая строка манифеста ──
+
+  const GROUPS = { done: ["done"], placeholder: ["placeholder"], out: ["deferred", "dropped"] };
+  let shownReport = "", opened = false;
+  function drawReport() {
+    const report = state.report, box = $("report");
+    box.hidden = !report || !report.requirements.length;
+    if (box.hidden) return;
+    if (state.landed && !opened) box.open = opened = true;
+    const key = JSON.stringify([report, state.phase, state.running]);
+    if (key === shownReport) return;
+    shownReport = key;
+    const rows = report.requirements, known = Object.values(GROUPS).flat(), parts = [];
+    $("report-title").textContent = [T.requirements, rows.filter((x) => x.status === "done").length, T.of, rows.length].join(" ");
+    for (const [name, title] of Object.entries(T.groups)) {
+      const mine = rows.filter((x) => (GROUPS[name] ? GROUPS[name].includes(x.status) : !known.includes(x.status)));
+      if (!mine.length) continue;
+      const list = el("ul");
+      list.append(...mine.map((x) => {
+        const line = el("li");
+        line.append(el("strong", "", x.id + " — " + word(T.requirementStatuses, x.status)), el("p", "", x.quote));
+        if (x.why || x.status !== "done") line.append(el("p", "quiet", x.why || T.noReason));
+        if (state.phase !== "task" && x.status !== "dropped" && /^[RG]/.test(x.id)) {
+          line.append(workButton(T.drop, () => askWords("drop", x.id)));
+        }
+        return line;
+      }));
+      parts.push(el("h3", "", title), list);
+    }
+    if (report.empty.length) parts.push(el("h3", "", T.emptyVars), el("p", "", report.empty.join(", ")));
+    parts.push(el("h3", "", T.howToRun), report.start ? el("pre", "", report.start) : el("p", "quiet", T.noStart));
+    $("report-body").replaceChildren(...parts);
   }
 
   const word = (words, key) => (Object.hasOwn(words, key) ? words[key] : key || "");
@@ -411,7 +517,8 @@
     task.append(el("span", "num", x.id), el("span", "name", x.title || ""),
       el("span", "badge", T.statuses[x.status] || x.status));
     if (x.why) task.append(el("p", "quiet", x.why));
-    if (x.status === "failed") task.append(actionButton(T.returnTicket, { name: "return", ticket: x.id }));
+    if (x.status === "done") task.append(pressButton(T.ticketDone, () => showDetail(x.id)));
+    if (x.status === "failed") task.append(workButton(T.returnTicket, () => askWords("reset", x.id)));
     const does = el("td");
     const now = x.pending || x;
     if (x.status === "pending" && state.choices) {
@@ -457,7 +564,7 @@
     show($("problem"), state.problem || (state.tickets.length ? "" : T.noTasks));
     $("aside").hidden = !state.aside.length;
     $("aside").replaceChildren(el("h3", "", T.asideTitle),
-      ...state.aside.map((x) => actionButton(T.restore + " " + x, { name: "restore", ticket: x })));
+      ...state.aside.map((x) => workButton(T.restore + " " + x, () => act({ name: "restore", ticket: x }))));
   }
 
   // ── пределы и запуск ──
@@ -487,7 +594,7 @@
   function drawLaunch() {
     // все таски посажены — впереди ещё ревью, приёмка и сдача
     const open = state.phase === "build" && !state.running && Boolean(state.limits);
-    $("launch").hidden = !open;
+    $("launch").hidden = $("as-is").hidden = !open;
     if (!open) return;
     const saved = typed();
     for (const name of LIMITS) {
@@ -569,6 +676,7 @@
       if (!$("plan").disabled) act({ name: "plan", task: $("task").value, model: picked.value });
     });
     $("stop").addEventListener("click", () => act({ name: "stop" }));
+    $("as-is").addEventListener("click", () => askWords("finish", ""));
     if (!await refresh()) return show($("link"), T.lost);
     boot = state.boot;
     dropOldDrafts();

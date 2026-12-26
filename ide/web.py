@@ -20,8 +20,9 @@ from executors.claude import visible  # noqa: E402
 PAGE = Path(__file__).resolve().parent / "page"
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/strings.ru.js": ("strings.ru.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
-ROUTES = {("GET", "/api/state"): "send_state", ("GET", "/api/events"): "send_events",
-          ("POST", "/api/answer"): "take_answer", ("POST", "/api/action"): "take_action"}
+ROUTES = {("GET", "/api/state"): "send_state", ("GET", "/api/events"): "send_events", ("GET", "/api/ticket"): "send_ticket",
+          ("POST", "/api/answer"): "take_answer", ("POST", "/api/action"): "take_action",
+          ("POST", "/api/words"): "take_words"}
 KINDS = ("say", "feed", "card", "answered", "run")
 KEPT = 2000                  # событий в памяти: столько же видит вкладка, открытая заново
 BODY_MAX = 65536
@@ -179,7 +180,8 @@ class Hub:
 
 
 def make_server(hub, app, token, port=0):
-    """HTTP-сервер окна на 127.0.0.1. `app`: `state() -> dict`, `action(name, data) -> dict` с полем `ok`.
+    """HTTP-сервер окна на 127.0.0.1. `app`: `state() -> dict`, `ticket(ident) -> dict | None`, `action(name, data)` и
+    `words(kind, ident, text)` → dict с полем `ok`.
     403 — чужой Host или Origin, `Sec-Fetch-Site: cross-site`; для данных ещё и без `?t=<token>`."""
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -272,6 +274,13 @@ def make_server(hub, app, token, port=0):
         def send_state(self):
             self.reply(200, app.state())
 
+        def send_ticket(self):
+            ident = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("ticket") or [""])[0]
+            found = app.ticket(ident)
+            if found is None:
+                return self.refuse(404, "not-found")
+            self.reply(200 if found.get("ok", True) else 409, found)
+
         def send_events(self):
             """Поток событий; `Last-Event-ID` браузер шлёт сам, когда соединение оборвалось."""
             last = self.headers.get("Last-Event-ID") or ""
@@ -301,6 +310,10 @@ def make_server(hub, app, token, port=0):
             if not isinstance(body.get("name"), str):
                 return self.refuse(400, "bad-request")
             result = app.action(body["name"], body)
+            self.reply(200 if result.get("ok") else 409, result)
+
+        def take_words(self, body):
+            result = app.words(*(body.get(key) for key in ("kind", "ident", "text")))
             self.reply(200 if result.get("ok") else 409, result)
 
     class Server(http.server.ThreadingHTTPServer):

@@ -61,7 +61,10 @@
         <p class="quiet" data-t="limitsNote"></p>
         <button id="go" type="submit" class="main"></button>
       </form>
+      <button id="as-is" type="button" data-t="asIs" hidden></button>
     </section>
+    <section id="detail" hidden></section>
+    <details id="report" hidden><summary id="report-title"></summary><div id="report-body"></div></details>
     <section>
       <h2 data-t="spend"></h2>
       <dl id="spend"></dl>
@@ -73,5 +76,6 @@
     <ol id="feed" tabindex="0" aria-labelledby="feed-title"></ol>
   </section>
 </main>
+<dialog id="words" aria-labelledby="words-title"></dialog>
 </body>
 </html>
