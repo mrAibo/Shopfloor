@@ -97,3 +97,12 @@
 - `watch.take(project, home, role="executor")`; `compare`/`restore` прежние. Правки кода проекта ролью planner/review — `Changes.ask`, код в `.shopfloor/` — `Changes.fatal`.
 - Для T07: разницу длиннее 400 строк или со скрытым секретом кнопкой «принять» не принимать.
 - После ремонта: `rights.decide` отказывает в `ap.py ask <вид>` при открытом и отвеченном ожидании того же вида (сначала `answered`); снимок planner/review хранит `prefix`, `skipped` — пути от проекта.
+
+### T07 — первая проверка и окно планирования
+
+- `plan.Planning(engine.Engine).run(plan={"task","model"} | repo=True | return_ticket | restore)`; `plan.record(project)`, `plan.current(project, run)`, `plan.skill_copy(folder)`.
+- `firstrun.check(project, find) -> [(name, ok, todo)]`, `firstrun.repo(project)`.
+- `Hub.survey(questions, taken)`, `Hub.approve(question, option|None, docs)`, `Hub.ask(question, options, docs)`.
+- `Permits.grant(..., opus=False)` — opus только для plan; `Launch.opus`. `Executor.run(..., choose, survey, opened)`.
+- Кнопки `check`, `repo`, `plan`; в `/api/state` — `phase`, `checks`, `repo`, `planners`; `tokens` и `usd` бывают null.
+- Оговорки: консольный `ide/run.py` собирает без утверждения плана; план из чата с замечанием возвращают в чате.
