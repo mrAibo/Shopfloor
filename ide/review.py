@@ -379,9 +379,12 @@ def drop(e, ident="", words="", prompt=""):
         e._close_book()
 
 
-def replan(e):
-    """Строки манифеста сняты или возвращены: план сверяется заново, приёмка прежнего набора требований не засчитывается.
-    → почему план не сходится, строками."""
+def _dropped(e):
+    """После хода «снять»: план сверяется заново, приёмка прежнего набора требований не засчитывается, слова больше ни на
+    что не годятся."""
+    idents = e.book["dropping"]
+    if _read(e).get("finishedAt"):
+        return                                                # сданное мимо окна назовёт `_after` или `drop`
     problems = e._core(run_moves.verify_plan)
     state = _read(e)
     if ((state.get("gates") or {}).get("G1") or {}).get("reason"):
@@ -390,18 +393,9 @@ def replan(e):
         e._core(_put_back, NO_ROUND)
         if e.book["at"] in ("verdict", "remark", "recheck") and not e.book.get("ticket"):
             e._write_book(at="branch", round=0)
-    e._write_book(was=_round(_read(e)))
-    return problems
-
-
-def _dropped(e):
-    """После хода «снять»: что вышло — человеку; слова больше ни на что не годятся."""
-    idents = e.book["dropping"]
-    if _read(e).get("finishedAt"):
-        return                                                # сданное мимо окна назовёт `_after` или `drop`
-    problems, kept = replan(e), manifest_guard.left(e.project)
+    kept = manifest_guard.left(e.project)
     manifest_guard.forget(e.project)
-    e._write_book(dropping=None)
+    e._write_book(dropping=None, was=_round(_read(e)))
     for ident in idents:
         e.say("Требование %s не снято: строка осталась прежней. Ответ сессии:\n%s" % (ident, e.book["text"][:500])
               if ident in kept else "Требование %s снято твоими словами." % ident)

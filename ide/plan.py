@@ -78,9 +78,6 @@ RULES = """Тебя запустила IDE: ты планировщик этог
 GO_ON = ("Прошлый ход оборвался. Посмотри, что уже сделано в файлах прогона, и продолжай с того же места по правилам IDE; "
          "не заданные до конца вопросы задай снова. Задание того хода — ещё раз, оно могло не дойти; сделанное по нему не "
          "переделывай:\n\n")
-UNDROP = """
-
-Пользователь передумал: %s не снимай. Строку в manifest.md не меняй; убранный из-за этого таск и записи в брифе верни."""
 NEXT = "Ожидание закрыто. Продолжай по навыку и правилам IDE."
 
 
@@ -443,13 +440,14 @@ class Planning(engine.Engine):
         self.book = None
 
     def _go_on(self):
-        """Спросить о платном ходе; False — вместо него человек отменил начатое снятие требования."""
+        """Спросить о платном ходе; False — вместо него человек отменил снятие требования. Отмена есть, пока ход снятия не
+        начинался (`before`): потом сессия могла изменить бриф, план и манифест, а отката у IDE нет."""
         try:
             left = _runs(self.permits.left(self.kind)["runs"])
         except permits.PermitError:
             left = "0 запусков: спрошу новое разрешение"
         _, _, whose, what = NAMES[self.book["role"]]
-        idents = ", ".join(self.book.get("dropping") or [])
+        idents = ", ".join(self.book["dropping"]) if self.book.get("before") is not None else ""
         answer = self.human.ask("Продолжить %s? Это новый платный запуск модели (осталось %s)."
                                 % ("ту же сессию " + whose if self.book["session"] else
                                    what + " (прошлая сессия не успела открыться)", left),
@@ -463,17 +461,13 @@ class Planning(engine.Engine):
         return True
 
     def _undrop(self, idents):
-        """Отмена снятия. Ход не начинался — запись сессии прежняя (`before`); начинался — агент узнает об отмене в задании."""
-        before, own = self.book.get("before"), self.book.get("at") == "drop"
-        manifest_guard.forget(self.project, back=True)
-        self._write_book(dropping=None, before=None, **(before if before is not None else {
-            "step": "ready", "prompt": self.book["prompt"] + UNDROP % idents, "ended": None, "asked": None}))
-        problems = review.replan(self) if before is None and self.book["role"] == "review" else []
-        if own:
+        """Забыть о снятии, которое не начиналось: запись сессии — какой была, файлы прогона не трогаются."""
+        if self.book.get("at") == "drop":
             self._close_book()
-        self.say("Снятие отменено: требование %s остаётся." % idents)
-        if problems:
-            raise engine.Stop("план после отмены не сходится — исправь в чате:\n" + "\n".join(problems))
+        else:
+            manifest_guard.forget(self.project)
+            self._write_book(**dict(self.book["before"], dropping=None, before=None))
+        self.say("Снятие %s отменено: IDE ничего не меняла." % idents)
 
     def _turn(self, prompt):
         launch = self._take()                                 # кончились запуски — новое разрешение; задание уже записано
@@ -491,13 +485,14 @@ class Planning(engine.Engine):
                               approved=self.approved, add_dir=folder, scratch=str(room / "tmp"),
                               round=self.book.get("round", 0))
         manifest_guard.begin(self.project)
+        before = self.book.get("before")
         self._write_book(step="running", asked=None, before=None)
         self.turning = True
         try:
             outcome, _ = self._session(NAMES[role][0], task, launch, survey=self._agent_surveys,
                                        opened=lambda ident: self._write_book(session=ident))
         except (executors.ExecutorError, permits.PermitError):
-            self._write_book(step="ready")                    # модель не запускалась
+            self._write_book(step="ready", before=before)     # модель не запускалась
             raise
         finally:
             self.turning = False

@@ -259,8 +259,7 @@ def heard(project, text, question=None):
 def dropping(project, ident, words):
     """Начато снятие строки `ident` из окна: набранное там годится только для неё и только целиком."""
     data = _load(project)
-    data["drops"].append({"id": ident, "words": run_core.redact_secrets(_tidy(words))[0],
-                          "rows": [r for r in rows(_base(project)) if r["id"] == ident]})
+    data["drops"].append({"id": ident, "words": run_core.redact_secrets(_tidy(words))[0]})
     _save(project, data)
 
 
@@ -273,13 +272,9 @@ def left(project):
     return list(dict.fromkeys(d["id"] for d in data["drops"]))
 
 
-def forget(project, back=False):
-    """Снятие кончено; `back` — отменено: строки, которые сессия успела снять, — какими были."""
-    data = _load(project)
-    if back:
-        for drop in reversed(data["drops"]):                   # последней вернётся самая ранняя запись
-            restore(_base(project), drop["rows"], [drop["id"]])
-    _save(project, dict(data, drops=[]))
+def forget(project):
+    """Снятие кончено или отменено до начала: его слова больше ни на что не годятся."""
+    _save(project, dict(_load(project), drops=[]))
 
 
 def begin(project):

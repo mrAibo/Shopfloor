@@ -414,29 +414,38 @@ class Dropped(Case):
         self.done(self.go())
         self.assertEqual(self.rows_of()["R02"]["status"], "dropped")
 
-    def cancelled(self):
-        """«Начать сборку» спросила о начатом снятии, ответ — «не снимать» → сборка дошла до своего согласия."""
-        paid = len(self.claude.sessions())
-        self.rules.update({"Продолжить ": "не снимать R02", "Согласен": None})
-        self.assertIn("Согласен", self.work("build"))
-        self.assertEqual((self.record(), len(self.claude.sessions())), (None, paid))
-        self.assertIn("требование R02 остаётся", self.output())
-        self.assertEqual(self.rows_of()["R02"]["status"], "in-ticket")
-        self.assertTrue(plan.approved(self.project))
+    def test_a_drop_not_begun_is_forgotten_and_the_manifest_stays_as_it_is(self):
+        path = self.run_folder() / "manifest.md"
+        was = path.read_bytes()
+        for now in (was, was.replace("| R02 | «нужно 2» | in-ticket | — |".encode(), "| R02 | «нужно 2» | dropped | решили в чате |".encode())):
+            path.write_bytes(was)
+            self.rules["Согласен"] = "нет"
+            self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
+            self.assertEqual((self.record()["at"], path.read_bytes()), ("drop", was))
+            path.write_bytes(now)                              # пока снятие стояло, строку поправил чат
+            self.rules.update({"Продолжить ": "не снимать R02", "Согласен": None})
+            self.assertIn("Согласен", self.work("build"))      # сборка пошла дальше, к своему согласию
+            self.assertEqual((self.record(), self.claude.sessions(), path.read_bytes()), (None, [], now))
+            self.app.action("stop", {})
+            self.assertTrue(window.wait_for(lambda: not self.app.running))
+        self.assertNotEqual(now, was)
 
-    def test_a_drop_refused_at_the_consent_can_be_cancelled(self):
-        self.rules["Согласен"] = "нет"
-        self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
-        self.assertEqual(self.record()["at"], "drop")
-        self.cancelled()
+    def test_a_program_that_did_not_start_leaves_the_way_back(self):
+        with mock.patch.object(plan.Planning, "_session", side_effect=plan.executors.ExecutorError("не запустилась")):
+            self.assertEqual(self.say("drop", "R02", WORDS)["code"], 1)
+        self.rules["Продолжить "] = None
+        self.work("build")
+        self.assertIn("не снимать R02", [o["label"] for o in self.cards("Продолжить ")[-1]["options"]])
 
-    def test_a_drop_cut_after_the_edit_can_be_cancelled(self):
+    def test_a_drop_once_begun_offers_no_way_back(self):
         self.turns([*self.dropping()[:2], {"say": "смотрю"}, {"interrupt": {}}])
         threading.Thread(target=lambda: (window.wait_for(lambda: "смотрю" in self.output()), time.sleep(0.3),
                                          self.app.action("stop", {})), daemon=True).start()
         self.assertEqual(self.say("drop", "R02", WORDS)["code"], 130)
         self.assertEqual(self.rows_of()["R02"]["status"], "dropped")
-        self.cancelled()
+        self.rules["Продолжить "] = None
+        self.assertIn("Продолжить ту же сессию ревью", self.work("build"))
+        self.assertEqual([o["label"] for o in self.cards("Продолжить ")[-1]["options"]], ["продолжить", "остановить"])
 
     def test_an_open_session_gets_the_words_and_accepts_again(self):
         """Снято на карточке приёмки сдачи: прежняя приёмка не считается, идёт новая."""

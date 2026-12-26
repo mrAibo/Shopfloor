@@ -101,7 +101,8 @@ class Said(plan.Planning):
 
     def _add(self, ident, typed, words):
         """Следующий ход открытой сессии — с заданием `words` снять `ident`. Незаданное задание остаётся в нём, открытый
-        вопрос агент задаст заново: ответа на него ещё не было. Прежняя запись — в `before`, на случай отмены."""
+        вопрос агент задаст заново: ответа на него ещё не было. Прежняя запись — в `before`: до начала хода
+        снятие можно отменить."""
         book = self.book
         before = book.get("before") if book.get("dropping") else {
             key: book.get(key) for key in ("step", "prompt", "ended", "asked", "accepted")}
