@@ -27,7 +27,7 @@ import shell  # noqa: E402
 from land_guard import CODE_SUFFIXES, HOOK_NAMES  # noqa: E402
 from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
 
-ROLES = ("planner", "review", "executor")
+ROLES = ("planner", "review", "executor", "acceptance")    # acceptance — слепая приёмка: корень — копия проекта
 
 
 class Scene(NamedTuple):
@@ -231,6 +231,14 @@ def waiting(root):
     if not wait:
         return None
     return (str(wait.get("kind")), str(wait.get("since"))) if isinstance(wait, dict) else ("?", "")
+
+
+def _manual(root):
+    """Прогон в режиме manual; state.js не читается — считаем, что да: сдачу лишний раз спросим."""
+    try:
+        return (run_core.read(os.path.join(root, brand.FOLDER)) or {}).get("mode") == "manual"
+    except run_core.RunError:
+        return True
 
 
 # ── пути ────────────────────────────────────────────────────────────────────
@@ -1242,6 +1250,8 @@ def _ap(ctx, script, args, depth):
     if cmd == "ask" and ctx.wait and not ctx.waiting and ctx.wait[0] in pos[1:]:      # иначе since и ответ остались бы прежними
         return _deny("на прошлый такой вопрос уже ответили: сначала закрой его отдельной командой `ap.py answered`, "
                      "потом спрашивай заново")
+    if cmd == "finish" and _manual(ctx.root) and "accept" not in [a[0] for a in scene.answers]:
+        return _deny("в режиме manual сдачу принимает только пользователь кнопкой в окне: покажи отчёт и `ap.py ask accept`")
     approve = cmd == "opus" and pos[1:2] == ["approve"]
     if approve and "by-user" not in opt:
         return _deny("Opus подтверждает только пользователь: нужны его слова в --by-user")
@@ -1423,7 +1433,17 @@ def _read_tool(ctx, tool, data):
     return _search(ctx, [path], _Filter(globs=tuple(globs), types=types))
 
 
+def _blind(scene, tool, data):
+    """Слепая приёмка: права исполнителя, но в своей копии проекта; за её пределы не выпускает и человек — там план."""
+    if tool == "Skill":
+        return _deny("приёмка навыки не вызывает")
+    got = _decide(scene._replace(role="executor"), tool, data)
+    return _deny("приёмка работает только в своей копии проекта") if got == _ask(OUTSIDE) else got
+
+
 def _decide(scene, tool, data):
+    if scene.role == "acceptance" and isinstance(data, dict):
+        return _blind(scene, tool, data)
     if scene.role not in ROLES or not isinstance(data, dict):
         return _ask("неизвестная роль или запрос")
     root = os.path.realpath(scene.root)
@@ -1494,9 +1514,9 @@ def session_settings(role, hook_command):
     writes = ["**/.git/**", "**/.claude/**", "~/.claude/**", "~/.gitconfig", "~/.config/git/**"]
     for folder in brand.FOLDERS:
         writes += ["**/%s/state.js" % folder, "**/%s/*.py" % folder, "**/%s/**/*.py" % folder]
-    if role == "executor":
+    if role in ("executor", "acceptance"):
         writes += ["**/%s/**" % f for f in brand.FOLDERS]
-        deny += ["Agent", "Task"]
+        deny += ["Agent", "Task"] + ["Skill"] * (role == "acceptance")
     deny += ["Workflow", "Agent(fork)"] + ["Edit(%s)" % p for p in writes]
     ask = ["%s(*%s*)" % (tool, name) for tool in ("Bash", "PowerShell", "Monitor") for name in ("ap.py", "controller.py")]
     ask += ["Bash(*git push*)", "Bash(*git commit*)"]

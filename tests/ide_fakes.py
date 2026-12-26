@@ -40,6 +40,15 @@ def isolate(case):
     return top
 
 
+def no_review(case):
+    """Окно без ревью, приёмки и сдачи: тесты посадки и страницы кончаются последним таском; всё это — в test_ide_review."""
+    import review
+    for name, value in (("point", lambda e: None), ("land_run", lambda e: False), ("due", lambda e, state: False), ("EXTRA", 0)):
+        patch = mock.patch.object(review, name, value)
+        patch.start()
+        case.addCleanup(patch.stop)
+
+
 def install(folder, name, script):
     """Обёртка `name` рядом со сценарием `script`, запускающая его этим же Python → путь."""
     if os.name == "nt":

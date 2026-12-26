@@ -28,6 +28,7 @@ class Table(t.Case):
 
     def setUp(self):
         super().setUp()
+        t.ide_fakes.no_review(self)
         self.open_window()
 
     def settle(self):

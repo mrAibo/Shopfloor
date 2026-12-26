@@ -81,6 +81,12 @@ class Stop(Exception):
 # в разнице не всё на экране (`watch._diff`): «принять» такое нельзя
 PARTLY = re.compile(r"\[REDACTED:|^(?:… и ещё строк: |содержимое не показано|разница только в скрытом)", re.M)
 OWN_ROLES = ("planner", "review")            # сами пишут в файлы прогона, код проекта — нет
+SESSIONS = OWN_ROLES + ("acceptance",)       # код проекта не меняют; приёмка не пишет и в файлы прогона
+
+
+def is_fix(ident):
+    """F-таск ревью: в утверждённый план не входит."""
+    return bool(re.fullmatch(r"F\d+", str(ident)))
 
 
 def _ticket(state, ident):
@@ -132,9 +138,9 @@ def _sections(spec, ticket):
     return "\n\n".join(picked) or spec
 
 
-def defaults(state):
-    """Пределы на сборку, которые предлагаются: по числу тасков, что ещё не посажены."""
-    count = max(1, sum(t["status"] != "done" for t in state.get("tickets") or []))
+def defaults(state, more=0):
+    """Пределы на сборку, которые предлагаются: по числу тасков, что ещё не посажены; `more` — прибавить к нему."""
+    count = max(1, sum(t["status"] != "done" for t in state.get("tickets") or [])) + more
     return {key: default(count) for key, _, _, default in FIELDS}
 
 
@@ -157,6 +163,7 @@ class Engine:
         self.concerns, self.spent, self.why = [], [], {}
         self.routes, self.limits = Routes(), None  # из окна: смены модели и пределы с кнопки запуска
         self.kind = "build"                      # из какого разрешения берутся запуски
+        self.pressed = False                     # человек уже разрешил платные запуски в этом процессе
         self.stopped = "Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним делать."
         self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
 
@@ -412,7 +419,7 @@ class Engine:
 
     def _arm(self, ident, phase):
         state = run_core.read(self.base)
-        snapshot = watch.take(self.project, self.home, phase if phase in OWN_ROLES else "executor")
+        snapshot = watch.take(self.project, self.home, phase if phase in SESSIONS else "executor")
         self.armed = {"ticket": ident, "phase": phase, "dir": state["dir"], "reported": False, "snapshot": snapshot,
                       "wrote": {}}
         self._write_armed()
@@ -471,7 +478,7 @@ class Engine:
                 os.unlink(self.home / permits.FILE)
         self.armed["reported"] = True              # дальше IDE пишет в свою папку: прежний её снимок уже не годится
         self._write_armed()
-        self.say("Планировщик и ревью этого менять не должны:" if self.armed["phase"] in OWN_ROLES
+        self.say("Планировщик, ревью и приёмка этого менять не должны:" if self.armed["phase"] in SESSIONS
                  else "Изменилось то, чем IDE проверяет таск %s:" % self.armed["ticket"])
         for line in lines:
             self.say("  " + line)
@@ -504,6 +511,10 @@ class Engine:
                     self._disarm()
             if self.armed and self.armed.get("foreign"):
                 self.say(self._foreign())
+            return "stop"
+        if found.ask and self.armed["phase"] in ("review", "acceptance"):      # чинит только F-таск, кнопкой не принять
+            self.say("Ревью и приёмка код и настройки проекта не меняют. Посмотри сам (`git diff`), верни файлы руками и "
+                     "запусти снова: ответ сессии сохранён, второй раз он не оплачивается.")
             return "stop"
         if self.armed["phase"] in OWN_ROLES and any(PARTLY.search(run_core.redact_secrets(line)[0]) for line in found.ask):
             self.say("Кнопкой это не принимается: разница показана не вся (в ней секрет, больше %d строк или это не текст). "
@@ -592,7 +603,8 @@ class Engine:
                  "это изолированный прогон (worktree): IDE его не ведёт"),
                 (not tickets or not ((state.get("gates") or {}).get("G3") or {}).get("ok"),
                  "план не прошёл проверку (G3 не зелёный): доделай план в чате"),
-                (state.get("waiting") and not (unsigned and state["waiting"].get("kind") == "plan"), self._waits(state.get("waiting") or {})),
+                (state.get("waiting") and not (unsigned and state["waiting"].get("kind") == "plan")
+                 and not self._own_wait(state), self._waits(state.get("waiting") or {})),
                 (kinds.of_state(state) == "bug" and any(t.get("repro") and not t.get("redproof") for t in tickets),
                  "это баг, и у воспроизводящего таска нет redproof: сделай его в чате")):
             if bad:
@@ -605,6 +617,10 @@ class Engine:
                                                or run_land.targeted_check_command(self.base, state, tk["id"])):
                 raise Stop("в interfaces.md прогона нет строки «Полная проверка: `команда`» — впиши её в чате")
         return state
+
+    def _own_wait(self, state):
+        """Ожидание открыла сессия, которую ведёт сама IDE: на него отвечают здесь."""
+        return False
 
     def _waits(self, waiting):
         kind, note = waiting.get("kind"), waiting.get("note")
@@ -634,7 +650,7 @@ class Engine:
         if answer != "да":
             raise Stop("без согласия сборка не идёт" + ("" if answer else
                        " (отвечать можно только в консоли, не через перенаправленный ввод)"))
-        self.consent = watch.approval(lines)
+        self.consent, self.pressed = watch.approval(lines), True
 
     def _consent(self, state):
         probe = self.executor.probe(self.project)
@@ -667,7 +683,10 @@ class Engine:
         self._agree(lines)
 
     def _reconsent(self):
-        lines = watch.check_lines(self.base, run_core.read(self.base))
+        state = run_core.read(self.base)
+        if self.consent is None:                       # начали с открытой карточки: согласие — перед первым кодом модели
+            return self._consent(state)
+        lines = watch.check_lines(self.base, state)
         if watch.approval(lines) != self.consent:
             self.say("Команды проверки изменились после твоего согласия:")
             self._say_lines(lines)
@@ -697,11 +716,13 @@ class Engine:
         вопросы."""
         values, self.limits = self.limits, None
         if not values:
-            values = self._numbers(defaults(run_core.read(self.base)))
+            values = self._numbers(self._defaults(run_core.read(self.base)))
             if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
                 raise Stop("без разрешения модель не запускается")
         self.permits.grant("build", **values)
         self._count_left()
+
+    _defaults = staticmethod(defaults)
 
     def _numbers(self, defaults):
         """Пределы, которые набрал человек; Enter — как в `defaults`."""
@@ -743,9 +764,8 @@ class Engine:
         self._built_notes()
         self._apply_routes()
         state = run_core.read(self.base)
-        if self._next(run_core.read(self.base), set()):
-            self._consent(state)
-            self._permit()
+        if self._work_left(state):
+            self._allow(state)
         else:
             self.say("Брать нечего: таски посажены, провалены или ждут чата.")
         try:
@@ -754,17 +774,38 @@ class Engine:
             with contextlib.suppress(Exception):       # отчёт не должен прятать причину остановки
                 self._report()
 
+    # ── что добавляет окно: ревью, приёмка, сдача (`plan.Planning`); из консоли их ведёт чат ──
+
+    def _work_left(self, state):
+        return bool(self._next(state, set()))
+
+    def _allow(self, state):
+        self._consent(state)
+        self._permit()
+
+    def _between(self):
+        """Перед каждым таском."""
+
+    def _finale(self):
+        """Все таски посажены → True, если появились новые."""
+        return False
+
+    # ──
+
     def _next(self, state, skipped):
         tickets = state.get("tickets") or []
         done = {t["id"] for t in tickets if t["status"] == "done"}
         free = [t for t in tickets if t["id"] not in skipped]
+        free.sort(key=lambda t: not is_fix(t["id"]))       # замечания ревью — раньше тасков, которые на этом строят
         return (next((t for t in free if t["status"] == "in-progress"), None)
                 or next((t for t in free if t["status"] == "pending"
                          and all(d in done for d in t.get("blockedBy") or [])), None))
 
     def _stage(self, action):
-        stage = next((s for s in run_core.read(self.base).get("stages") or [] if s["id"] == "build"), {})
-        if stage.get("status") != {"start": "active", "done": "done"}[action]:
+        stages = {s["id"]: s.get("status") for s in run_core.read(self.base).get("stages") or []}
+        if stages.get("review", "pending") != "pending":   # F-таски ветки сборку заново не открывают
+            return
+        if stages.get("build") != {"start": "active", "done": "done"}[action]:
             self._core(run_moves.move_stage, "build", action)
 
     def _loop(self):
@@ -773,8 +814,14 @@ class Engine:
             self._stage("start")
         while True:
             self._apply_routes()
-            tk = self._next(run_core.read(self.base), skipped)
+            self._between()
+            state = run_core.read(self.base)
+            tk = self._next(state, skipped)
             if not tk:
+                if all(t["status"] == "done" for t in state["tickets"]):
+                    self._stage("done")
+                    if self._finale():
+                        continue
                 break
             self._halted()
             self._reconsent()
@@ -791,8 +838,6 @@ class Engine:
                 break
             if self.human.ask("Брать следующий таск %s?" % following["id"], ["да", "нет"]) != "да":
                 break
-        if all(t["status"] == "done" for t in run_core.read(self.base)["tickets"]):
-            self._stage("done")
 
     def _rows(self, ident=None):
         return [r for r in self.journal.read()
@@ -1206,15 +1251,21 @@ class Engine:
         self.say("Расход за этот запуск IDE: запусков модели %d, токенов %d, оценка $%.2f%s"
                  % (len(self.spent), sum(t or 0 for t in tokens), sum(u.usd or 0 for u in self.spent),
                     "; у части запусков нет данных" if None in tokens else ""))
+        self._say_reviews(state, review)
+        if not self.armed:                             # до сверки git проекта не трогаем
+            dirty = aside.changed(self.project)
+            if dirty:
+                self.say("Незакоммиченное в дереве: " + ", ".join(path for _, path in dirty[:20]))
+        self._say_next(state)
+
+    def _say_reviews(self, state, review):
         if state.get("targetedLands"):
             self.say("Таски %s посажены с целевой проверкой: полную прогонит чат перед ревью."
                      % ", ".join(state["targetedLands"]))
         if review:
             self.say("Ждут точечного ревью в чате: " + ", ".join(review))
-        if not self.armed:                             # до сверки git проекта не трогаем
-            dirty = aside.changed(self.project)
-            if dirty:
-                self.say("Незакоммиченное в дереве: " + ", ".join(path for _, path in dirty[:20]))
+
+    def _say_next(self, state):
         self.say("Дальше: открой чат в папке проекта и напиши /shopfloor — ревью, приёмка и сдача там.")
 
     def _return(self, ref):

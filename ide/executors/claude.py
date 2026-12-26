@@ -302,7 +302,7 @@ class Claude(Executor):
             env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
             env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"             # байт-код рядом с ap.py сверка сочла бы подменой
-            if task.role == "planner":
+            if task.role in ("planner", "review"):
                 env["CI"] = "1"                              # ap.py не поднимает дашборд: тот пережил бы и сессию, и окно
             session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)
             session.initialize()

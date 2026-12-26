@@ -27,6 +27,7 @@ import executors  # noqa: E402
 import firstrun  # noqa: E402
 import home  # noqa: E402
 import plan  # noqa: E402
+import review  # noqa: E402
 import run_core  # noqa: E402
 import run_moves  # noqa: E402
 import views  # noqa: E402
@@ -74,13 +75,15 @@ class App:
         rows = self._table(run) if run else []
         build = phase == "build" and bool(rows)                   # менять и запускать есть что только тогда
         return {
-            "choices": self._choices() if build else None, "limits": engine.defaults(run) if build else None,
+            "choices": self._choices() if build else None, "limits": review.defaults(run) if build else None,
+            "landed": review.landed(self.project, run["run"]) if run else None,
             "boot": self.boot, "project": self.project, "problem": problem, "phase": phase,
             "checks": self.checks, "repo": firstrun.repo(self.project), "planners": list(plan.PLANNERS),
             "title": run and (run["run"]["title"] or run["run"]["slug"]),
             "running": self.running, "stopping": self.running and self.hub.stop.is_set(), "last": self.last,
             "tickets": [dict(tk, why=why.get(tk["id"], "")) for tk in rows],
-            "waiting": waiting and {k: waiting.get(k) for k in ("kind", "note", "since")},
+            "waiting": waiting and dict({k: waiting.get(k) for k in ("kind", "note", "since")},
+                                        here=waiting.get("kind") == "plan" or review.opened(self.project, run["run"])),
             "aside": self._aside(),
             "spend": {"runs": len(self.spent), "tokens": spent("tokens"), "usd": spent("usd"),
                       "no_data": sum(u.tokens is None for u in self.spent)},
@@ -185,9 +188,14 @@ class App:
         self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]
 
     def wake(self):
-        """Планирование прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""
-        if self.state()["phase"] == "planning":
+        """Сессию прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""
+        shown = self.state()
+        if shown["phase"] == "planning":
             self.action("plan", {})
+            return
+        state = None if shown["problem"] else run_core.read(self.base)
+        if review.opened(self.project, state) or review.cut(self.project, state):
+            self.action("build", {})
 
     def _run(self, call, limits=None):
         code = 1

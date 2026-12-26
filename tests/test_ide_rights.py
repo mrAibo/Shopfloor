@@ -402,6 +402,33 @@ class Lists(Case):
                 self.table("deny", call, roles=PLANNERS, words=("да",), answers=answers)
         self.assertIn("кнопкой", self.verdict("Bash", {"command": AP + "answered"}, "planner").reason)
 
+    def test_in_manual_the_run_is_landed_only_after_the_button(self):
+        finish = [AP + "finish --result 'готово'", AP + "finish --result x --by-user 'сдай так'"]
+        put(self.project / ".shopfloor/state.js", "window.STATE =\n" + json.dumps(
+            {"dir": "2026-01-01-x", "mode": "manual", "waiting": None}))
+        for answers in ((), (("briefing", "t1"),)):            # ответ был, но не на приёмку сдачи
+            self.table("deny", finish, roles=("review",), words=("сдай так",), answers=answers)
+        self.assertIn("кнопкой", self.verdict("Bash", {"command": finish[0]}, "review").reason)
+        self.table("allow", finish, roles=("review",), words=("сдай так",), answers=(("accept", "t2"),))
+        self.wait("accept", "t2")                              # карточка ещё открыта
+        self.table("deny", [*finish, AP + "answered"], roles=("review",), words=("сдай так",), answers=(("accept", "t2"),))
+
+    def test_acceptance_works_only_in_its_own_copy(self):
+        scratch = self.top / "tmp"
+        scratch.mkdir()
+        for folder in (".shopfloor",):                         # в копии проекта прогона нет
+            shutil.rmtree(self.clean / folder)
+        kw = dict(roles=("acceptance",), root=self.clean, scratch=str(scratch))
+        self.table("allow", [read(self.clean / "src/app.py"), edit(self.clean / "src/new.py"), "ls src", "cat README.md",
+                             edit(scratch / "a.txt")], **kw)
+        self.table("deny", [read(self.project / ".shopfloor/2026-01-01-x/spec.md"), read(self.project / "src/app.py"),
+                            "cat '%s'" % (self.project / ".shopfloor/2026-01-01-x/spec.md").as_posix(),
+                            edit(self.project / "src/app.py"), AP + "status", AP + "blind checked=1 matched=1",
+                            ("Agent", {"prompt": "x", "model": "sonnet"}), ("Skill", {"skill": "shopfloor"}),
+                            ("AskUserQuestion", {"questions": []}), read(self.clean / ".env")], **kw)
+        settings = rights.session_settings("acceptance", "x")
+        self.assertLessEqual({"Agent", "Task", "Skill"}, set(settings["permissions"]["deny"]))
+
     def test_an_open_plan_is_not_approved_by_any_command(self):
         started = [AP + "stage build", AP + "ticket 01 start", AP + "set mode=full", AP + "check-plan", AP + "tickets"]
         kw = dict(roles=PLANNERS, words=("full",), answers=(("briefing", "t1"), ("plan", "t2")))

@@ -3,8 +3,8 @@
 `take` — до исполнителя, `compare` — сразу после, до любой команды git, кроме `config --list` и `rev-parse`.
 Настройки git и хуки сверяет ядро (`land_guard`), здесь — `HEAD` и ветки, `.git/info`, `.claude/`, `.shopfloor/`
 и папка IDE. Копии файлов `.shopfloor/` лежат в `<папка IDE>/before` под своим отпечатком: `restore` берёт только
-сошедшиеся со снимком. Для планировщика и ревью (`take(…, role)`) в снимке ещё код проекта, а файлы прогона они меняют
-законно. shortcut: state.js при них не сверяется — подмену из запущенных ими тестов от записи ap.py не отличить.
+сошедшиеся со снимком. Для планировщика, ревью и приёмки (`take(…, role)`) в снимке ещё код проекта; файлы прогона первые
+две меняют законно, приёмка — нет. shortcut: state.js при них не сверяется — подмену из запущенных ими тестов от записи ap.py не отличить.
 """
 import contextlib
 import difflib
@@ -328,6 +328,7 @@ def take(project, home, role="executor"):
         if role != "executor":
             found.update(_take_code(project, copies, os.path.join(
                 project, "".join(_rev(project, "--git-common-dir")), "info", "exclude")))
+            found["blind"] = role == "acceptance"
         found["ide"] = _ide(home)                           # последним: копии уже лежат
         return found
     except (OSError, subprocess.SubprocessError) as exc:
@@ -376,7 +377,7 @@ def _runs(before, project, expected):
             new.pop(key, None)
     for key in [k for k in old if k not in new and "__pycache__" in k.split("/")]:
         del old[key]                                        # убранный кэш байт-кода ничего не выполнит
-    if "code" in before:                                    # планировщик и ревью: файлы прогона — их работа, код — нет
+    if "code" in before and not before.get("blind"):        # планировщик и ревью: файлы прогона — их работа, код — нет
         def strange(key):
             sha = content(new.get(key))
             if sha and "/" not in key and sha == current(IDE.parent / "skills" / "shopfloor" / "tools" / key):

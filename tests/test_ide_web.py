@@ -356,6 +356,7 @@ class Window(t.Case):
 
     def setUp(self):
         super().setUp()
+        ide_fakes.no_review(self)
         self.open_window()
 
     def open_window(self):

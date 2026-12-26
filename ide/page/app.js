@@ -306,6 +306,7 @@
     $("stop").disabled = state.stopping;
     drawFirst();
     drawOutcome();
+    drawLanded();
     drawWaiting();
     drawTickets();
     drawLaunch();
@@ -362,14 +363,32 @@
     $("outcome").classList.toggle("bad", Boolean(last) && last.code === 1);
   }
 
+  // экран итога: прогон сдан этим окном
+  let shownLanded = "";
+  function drawLanded() {
+    const box = $("landed"), landed = state.landed, key = JSON.stringify(landed);
+    box.hidden = !landed;
+    // перерисовка закрывала бы раскрытый отчёт
+    if (!landed || key === shownLanded) return;
+    shownLanded = key;
+    box.replaceChildren(el("h2", "", T.landed), el("p", "", landed.result), el("p", "same-model", T.sameModel));
+    if (!landed.report) return;
+    const doc = el("details", "doc");
+    doc.append(el("summary", "", T.report), el("pre", "", landed.report));
+    box.append(doc);
+  }
+
   function drawWaiting() {
-    const box = $("waiting"), waiting = state.phase === "planning" ? null : state.waiting;
+    // на вопрос сессии этого окна отвечает карточка
+    const own = state.phase === "planning" || state.waiting && state.waiting.here && state.running;
+    const box = $("waiting"), waiting = own ? null : state.waiting;
     box.hidden = !waiting;
     if (!waiting) return;
     const kind = Object.hasOwn(T.waits, waiting.kind) ? T.waits[waiting.kind] : waiting.kind;
     box.replaceChildren(el("strong", "", T.waiting + " — " + kind));
     if (waiting.note) box.append(el("p", "", "«" + waiting.note + "»"));
-    box.append(el("p", "path", T.projectIs + " " + state.project), el("p", "quiet", waiting.kind === "plan" ? T.waitingPlan : T.waitingWhere));
+    box.append(el("p", "path", T.projectIs + " " + state.project), el("p", "quiet", !waiting.here ? T.waitingWhere
+      : waiting.kind === "plan" ? T.waitingPlan : T.waitingHere));
   }
 
   function actionButton(text, body) {
@@ -463,8 +482,8 @@
   }
 
   function drawLaunch() {
-    const open = state.phase === "build" && !state.running && Boolean(state.limits)
-      && state.tickets.some((x) => x.status !== "done");
+    // все таски посажены — впереди ещё ревью, приёмка и сдача
+    const open = state.phase === "build" && !state.running && Boolean(state.limits);
     $("launch").hidden = !open;
     if (!open) return;
     const saved = typed();
@@ -483,7 +502,8 @@
       const value = name in saved ? saved[name] : String(state.limits[name]);
       if (limits[name].value !== value) limits[name].value = value;
     }
-    const begun = state.tickets.some((x) => !["pending", "done", "failed"].includes(x.status));
+    const begun = state.tickets.some((x) => !["pending", "done", "failed"].includes(x.status))
+      || state.tickets.every((x) => x.status === "done");
     $("go").textContent = begun ? T.resume : T.start;
     $("go").disabled = !limitValues();
   }

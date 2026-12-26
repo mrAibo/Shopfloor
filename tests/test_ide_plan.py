@@ -113,6 +113,7 @@ class Case(unittest.TestCase):
 
     def setUp(self):
         self.top = ide_fakes.isolate(self)
+        ide_fakes.no_review(self)
         if lab.SH:
             os.environ["PATH"] += os.pathsep + os.path.dirname(lab.SH)
         self.gitconfig = self.top / "home" / ".gitconfig"
@@ -663,6 +664,7 @@ class FromChat(lab.Case):
 
     def setUp(self):
         super().setUp()
+        ide_fakes.no_review(self)
         self.rules, self.answered = dict(lab.Human.DEFAULT), []
         self.open_window()
 
