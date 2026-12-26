@@ -23,7 +23,7 @@ header { display: flex; flex-wrap: wrap; gap: .8rem 2rem; justify-content: space
   padding: 1rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
 .actions { display: flex; gap: .8rem; align-items: center; }
 main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.2rem; padding: 1.2rem 1.5rem; align-items: start; }
-main section:not(#cards), .card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
+main section:not(#cards), #ask-plan, .card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
   padding: 1rem 1.2rem; margin-bottom: 1.2rem; }
 .card { border: 2px solid var(--accent); }
 .banner { margin: 1rem 1.5rem 0; padding: .7rem 1rem; border: 1px solid var(--line); border-left: .3rem solid var(--accent);
@@ -38,6 +38,15 @@ button:disabled { opacity: .5; cursor: default; }
 .choices { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
 .context pre { margin: .3rem 0 0; padding: .7rem; background: var(--back); border-radius: .4rem; font: .85rem/1.5 ui-monospace, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc { margin-top: .8rem; border: 1px solid var(--line); border-radius: .4rem; }
+.doc summary { padding: .5rem .7rem; cursor: pointer; overflow-wrap: anywhere; }
+.doc pre { margin: 0; padding: .7rem; max-height: 60vh; overflow: auto; background: var(--back); font: .85rem/1.5 ui-monospace, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+#checks { list-style: none; margin: 0; padding: 0; }
+#checks li { padding: .25rem 0; overflow-wrap: anywhere; }
+#checks .ok strong { color: var(--good); }
+#checks .todo strong { color: var(--bad); }
+#ask-plan fieldset { margin-top: .8rem; }
 fieldset { border: 0; margin: 0; padding: 0; }
 .option { display: flex; gap: .6rem; align-items: baseline; padding: .35rem 0; cursor: pointer; }
 .option span { display: block; }

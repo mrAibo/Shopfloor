@@ -2,7 +2,8 @@
 
 Файл `permits.json` в папке IDE: по одному разрешению на вид, в нём прогон, пределы и список взятых запусков. Пока
 запуск не закрыт, за ним числится весь его денежный предел: оборванный сбоем так и остаётся потраченным. Так же
-у начатого и закрытого без суммы; не начатый не стоит ничего. Пишется заменой целиком, под замком. `grant` зовёт только консоль после ответа человека: терминал сам модуль не проверяет.
+у начатого и закрытого без суммы; не начатый не стоит ничего. Пишется заменой целиком, под замком. `grant` зовётся
+только после ответа человека (консоль, окно): сам модуль этого не проверяет.
 """
 import contextlib
 import json
@@ -39,6 +40,7 @@ class Launch(NamedTuple):
     kind: str
     usd: float              # предел для `--max-budget-usd`
     seconds: float          # остаток времени разрешения
+    opus: bool = False      # человек разрешил кнопкой Opus планировщику
 
     @property
     def used(self):
@@ -110,17 +112,20 @@ class Permits:
                 "expires": permit["expires"] - self.clock(),
                 "no_data": sum(x["tokens"] is None for x in launches)}
 
-    def grant(self, kind, runs, minutes, tokens, usd, hours):
-        """Новое разрешение вида `kind` на этот прогон; прежнее того же вида заменяется вместе со счётчиками."""
+    def grant(self, kind, runs, minutes, tokens, usd, hours, opus=False):
+        """Новое разрешение вида `kind` на этот прогон; прежнее того же вида заменяется вместе со счётчиками.
+        `opus` — все его запуски могут идти на Opus: так разрешается только планирование."""
         if kind not in KINDS:
             raise PermitError("неизвестный вид разрешения")
+        if opus and kind != "plan":
+            raise PermitError("разрешение %s Opus не даёт" % KINDS[kind])
         for name, value, whole in (("запусков", runs, True), ("минут", minutes, False), ("токенов", tokens, True),
                                    ("долларов", usd, False), ("часов", hours, False)):
             if type(value) not in ((int,) if whole else (int, float)) or not 0 < value < math.inf:
                 raise PermitError("%s: нужно %s больше нуля" % (name, "целое число" if whole else "число"))
         with self._data(repair=True) as data:
             data[kind] = {"run": self.run, "runs": runs, "minutes": minutes, "tokens": tokens, "usd": usd,
-                          "expires": self.clock() + hours * 3600, "launches": {}}
+                          "opus": bool(opus), "expires": self.clock() + hours * 3600, "launches": {}}
 
     def take(self, kind):
         """Один запуск из разрешения: сначала записан на диск как потраченный, потом выдан."""
@@ -137,7 +142,8 @@ class Permits:
                     raise PermitError(words % KINDS[kind])
             ident = uuid.uuid4().hex
             permit["launches"][ident] = {"usd": budget, "tokens": None, "seconds": 0, "closed": False}
-        launch = _OPEN[ident] = Launch(ident, kind, budget, min(left["seconds"], left["expires"]))
+        launch = _OPEN[ident] = Launch(ident, kind, budget, min(left["seconds"], left["expires"]),
+                                       permit.get("opus") is True)
         return launch                                         # только после записи: не записано — запуска нет
 
     def close(self, launch, usage):

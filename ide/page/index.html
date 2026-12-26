@@ -27,7 +27,22 @@
 <main id="main" hidden>
   <div>
     <section id="cards" aria-live="polite"></section>
-    <section>
+    <section id="first" hidden>
+      <h2 data-t="first"></h2>
+      <ul id="checks"></ul>
+      <div class="choices">
+        <button id="check" type="button" data-t="checkAgain"></button>
+        <button id="repo" type="button" data-t="makeRepo" hidden></button>
+      </div>
+    </section>
+    <form id="ask-plan" hidden>
+      <h2 data-t="taskTitle"></h2>
+      <label class="own"><span data-t="taskLabel"></span><textarea id="task" rows="6"></textarea></label>
+      <fieldset id="planners"><legend data-t="planner"></legend></fieldset>
+      <p class="quiet" data-t="plannerNote"></p>
+      <button id="plan" type="submit" class="main" data-t="startPlan"></button>
+    </form>
+    <section id="work">
       <h2 data-t="tasks"></h2>
       <ol id="tickets"></ol>
       <p id="problem" class="quiet" hidden></p>

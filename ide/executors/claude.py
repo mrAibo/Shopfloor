@@ -19,7 +19,7 @@ import permits  # noqa: E402
 import rights  # noqa: E402
 from executors.base import (ALWAYS, NO, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
                             parse_reply)
-from model_router import is_allowed_subagent_model  # noqa: E402
+from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
 from run_core import mask_secrets, redact_secrets  # noqa: E402
 
 VERIFIED = (2, 1, 330)               # обмен проверен живьём на этой версии (пункты г, д, ж пробы)
@@ -98,12 +98,16 @@ def _shown(text):
     return visible(mask_secrets(str(text)))
 
 
-def _questions(data, ask, choose):
-    """Вопросы агента человеку. `choose(вопрос)` — карточка целиком (несколько вариантов, свой ответ); без неё — `ask`."""
-    answers = {}
-    for question in data.get("questions") or []:
+def _questions(data, ask, choose, survey):
+    """Вопросы агента человеку: `survey(вопросы)` — все сразу, `choose(вопрос)` — карточка целиком (несколько вариантов,
+    свой ответ); без них — `ask`."""
+    questions, answers = data.get("questions") or [], {}
+    together = _answer(lambda asked, _: survey(asked), questions, None) or [None] * len(questions) if survey else None
+    for number, question in enumerate(questions):
         text = question.get("question", "")
-        if choose:
+        if survey:
+            answer = together[number]
+        elif choose:
             answer = _answer(lambda asked, _: choose(asked), question, None)
         else:
             labels = {_shown(o.get("label", "")): o.get("label", "") for o in question.get("options") or []}
@@ -115,14 +119,14 @@ def _questions(data, ask, choose):
     return "allow", {"questions": data.get("questions"), "answers": answers}
 
 
-def _decide(scene, tool, data, ask, feed, approved, choose=None):
+def _decide(scene, tool, data, ask, feed, approved, choose=None, survey=None):
     """Запрос разрешения: «нельзя» — без вопроса, «спросить» — человеку, «да, до конца сборки» — в `approved`."""
     decision = rights.decide(scene, tool, data)
     if decision.verdict == "deny":
         feed(brief("отклонено: %s — %s" % (tool, decision.reason)))
         return "deny", decision.reason
     if tool == "AskUserQuestion":
-        return _questions(data, ask, choose)
+        return _questions(data, ask, choose, survey)
     if decision.verdict == "allow":
         return "allow", data
     key = (tool, json.dumps({k: v for k, v in data.items() if k not in ("description", "timeout")}, sort_keys=True))
@@ -241,9 +245,10 @@ class Claude(Executor):
                                      launch and "%.2f" % launch.usd, effort=task.effort, add_dir=task.add_dir,
                                      settings=settings, resume=task.session)
 
-    def run(self, task, launch, ask=None, feed=None, stop=None, choose=None):
+    def run(self, task, launch, ask=None, feed=None, stop=None, choose=None, survey=None, opened=None):
         """Один запуск → Outcome. `ask(вопрос, варианты)` — человек, None — спросить некого; `feed(строка)` — ход
-        работы; `stop` — threading.Event; `choose(вопрос)` — карточка вопроса агента в форме `AskUserQuestion`.
+        работы; `stop` — threading.Event; `choose(вопрос)` — карточка вопроса агента в форме `AskUserQuestion`,
+        `survey(вопросы) -> ответы` — все вопросы одного вызова вместе; `opened(номер)` — сессия открылась.
         PermitError и ExecutorError — отказ до старта, модель не запускалась."""
         feed = feed or (lambda line: None)
         stop = stop or threading.Event()
@@ -251,6 +256,8 @@ class Claude(Executor):
             raise permits.PermitError("запуск не взят из разрешения или уже использован")
         if launch.kind != ("plan" if task.role == "planner" else "build"):
             raise permits.PermitError("разрешение другого вида такой запуск не даёт")
+        if is_opus_model(task.model) and task.role == "planner" and not launch.opus:      # остальным — подпись в прогоне
+            raise permits.PermitError("Opus для планирования кнопкой не разрешён")
         if stop.is_set():
             return Outcome("stopped", task.session, Usage(), None, "")
         if task.role not in rights.ROLES:
@@ -264,9 +271,9 @@ class Claude(Executor):
         for line in (*info.warnings, "Claude Code %s, модель %s (%s); %s"
                      % (info.version or "?", task.model, task.effort, info.auth)):
             feed(brief(line))
-        return self._converse(task, launch, info, ask, feed, stop, choose)
+        return self._converse(task, launch, info, ask, feed, stop, choose, survey, opened)
 
-    def _converse(self, task, launch, info, ask, feed, stop, choose):
+    def _converse(self, task, launch, info, ask, feed, stop, choose, survey, opened):
         began, waited, events = time.monotonic(), [0.0], []
         ended, problem, ready, session, final = None, "", False, None, False
         guard = claude_stream.ModelGuard(opus_main=task.opus)
@@ -284,7 +291,7 @@ class Claude(Executor):
                 asked = time.monotonic()
                 wait = rights.waiting(scene.root) if tool == "AskUserQuestion" else None      # до вопроса: ответ — на него
                 try:
-                    verdict = _decide(scene, tool, data, ask, feed, approved, choose)
+                    verdict = _decide(scene, tool, data, ask, feed, approved, choose, survey)
                     if wait and wait[0] == "briefing" and verdict[0] == "allow" and verdict[1]["answers"]:
                         scene = scene._replace(answers=(*scene.answers, wait))
                         _write_scene(scene, folder)          # хук — отдельный процесс, он читает файл
@@ -295,6 +302,8 @@ class Claude(Executor):
             env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
             env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"             # байт-код рядом с ap.py сверка сочла бы подменой
+            if task.role == "planner":
+                env["CI"] = "1"                              # ap.py не поднимает дашборд: тот пережил бы и сессию, и окно
             session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)
             session.initialize()
             while not ended:
@@ -315,6 +324,8 @@ class Claude(Executor):
                             session.say_later(task.prompt)
                         continue
                     _keep(event, events, feed, session.done)
+                    if opened and event.get("subtype") == "init" and event.get("session_id"):
+                        opened(str(event["session_id"]))     # до ответа: убитая IDE продолжит эту же сессию
                     problem = guard.check(event)
                     if problem:
                         ended = "crash"

@@ -73,10 +73,17 @@
       box.append(el("p", "quiet", T.context), el("pre", "", data.context.join("\n")));
       node.append(box);
     }
+    (data.docs || []).forEach((doc, index) => {
+      const box = el("details", "doc");
+      box.open = index === 0;
+      box.append(el("summary", "", doc.title), el("pre", "", doc.text));
+      node.append(box);
+    });
     const error = el("p", "error");
     error.setAttribute("role", "alert");
     const send = async (value) => {
-      const controls = node.querySelectorAll("button, input, textarea");
+      const controls = [...node.querySelectorAll("button, input, textarea")];
+      const off = controls.map((c) => c.disabled);
       const kept = draft(data);
       // до отправки: тот же вопрос может прийти снова раньше ответа сервера
       draft(data, null);
@@ -84,9 +91,10 @@
       error.textContent = await post("/api/answer", { card: data.card, value });
       if (!error.textContent) return;
       draft(data, kept);
-      controls.forEach((c) => { c.disabled = false; });
+      controls.forEach((c, i) => { c.disabled = off[i]; });
     };
-    node.append(data.type === "ask" ? drawChoices(data, send) : drawForm(data, send), error);
+    const draw = { ask: drawChoices, approve: drawApprove }[data.type] || drawForm;
+    node.append(draw(data, send), error);
     return node;
   }
 
@@ -99,6 +107,51 @@
       row.append(button);
     }
     return row;
+  }
+
+  function sendOnEnter(words, form, button) {
+    words.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        form.requestSubmit(button);
+      }
+    });
+  }
+
+  // утвердить кнопкой или вернуть с замечанием; начатое замечание утверждение закрывает, чтобы не потеряться
+  function drawApprove(data, send) {
+    const form = el("form");
+    const label = el("label", "own", T.remark);
+    const words = el("textarea");
+    words.rows = 3;
+    words.value = draft(data).text || "";
+    label.append(words);
+    const row = el("div", "choices");
+    const agree = data.options.map((option) => {
+      const button = el("button", "main", option.label);
+      button.type = "button";
+      button.addEventListener("click", () => send(option.label));
+      return button;
+    });
+    const back = el("button", "", T.sendBack);
+    back.type = "submit";
+    const changed = () => {
+      back.disabled = !words.value.trim();
+      agree.forEach((button) => { button.disabled = !back.disabled; });
+    };
+    words.addEventListener("input", () => {
+      draft(data, { text: words.value });
+      changed();
+    });
+    sendOnEnter(words, form, back);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!back.disabled) send(words.value);
+    });
+    changed();
+    row.append(...agree, back);
+    form.append(label, el("p", "quiet", T.sendHint), row);
+    return form;
   }
 
   function drawForm(data, send) {
@@ -149,12 +202,7 @@
       if (!data.multi) words.value = "";
       changed();
     }));
-    words.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        form.requestSubmit(button);
-      }
-    });
+    sendOnEnter(words, form, button);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (!button.disabled) send(value());
@@ -248,15 +296,59 @@
     $("title").textContent = state.title || T.title;
     $("project").textContent = state.project;
     const begun = state.tickets.some((x) => !["pending", "done", "failed"].includes(x.status));
-    $("start").textContent = begun ? T.resume : T.start;
-    $("start").hidden = state.running || state.tickets.every((x) => x.status === "done");
+    const planning = state.phase === "planning";
+    $("start").textContent = planning ? T.resumePlan : begun ? T.resume : T.start;
+    $("start").hidden = state.running || !planning && state.tickets.every((x) => x.status === "done");
     $("stop").hidden = !state.running;
     $("stop").disabled = state.stopping;
+    drawFirst();
     drawOutcome();
     drawWaiting();
     drawTickets();
     drawSpend();
     scrollFeed();
+  }
+
+  // первая проверка и поле задачи; когда всё в порядке и прогон идёт, их нет
+  function drawFirst() {
+    const task = state.phase === "task", checks = state.checks || [];
+    $("first").hidden = !task && checks.every((x) => x.ok);
+    $("checks").replaceChildren(...checks.map((x) => {
+      const line = el("li", x.ok ? "ok" : "todo");
+      line.append(el("strong", "", (x.ok ? T.checkOk : T.checkBad) + " " + x.name));
+      if (x.todo) line.append(el("p", "", x.todo));
+      return line;
+    }));
+    if (!state.checks) $("checks").append(el("li", "quiet", T.checking));
+    $("repo").hidden = state.repo;
+    $("repo").disabled = $("check").disabled = state.running;
+    $("ask-plan").hidden = !task || state.running;
+    if (!$("planners").querySelector("input")) {
+      state.planners.forEach((name, index) => {
+        const line = el("label", "option"), input = el("input");
+        input.type = "radio";
+        input.name = "planner";
+        input.value = name;
+        input.checked = index === 0;
+        line.append(input, el("span", "", T.planners[name] || name));
+        $("planners").append(line);
+      });
+    }
+    $("plan").disabled = !$("task").value.trim();
+    $("work").hidden = task;
+    if (state.phase !== "task") saveTask(null);
+  }
+
+  // задача остаётся в поле, пока прогон не начат: отказ и перезагрузка её не стирают
+  const taskKey = () => "sf-ide:" + boot + ":task";
+
+  function saveTask(value) {
+    try {
+      if (value === undefined) return localStorage.getItem(taskKey()) || "";
+      if (value === null) localStorage.removeItem(taskKey());
+      else localStorage.setItem(taskKey(), value);
+    } catch { /* хранилище выключено */ }
+    return "";
   }
 
   function drawOutcome() {
@@ -267,13 +359,13 @@
   }
 
   function drawWaiting() {
-    const box = $("waiting"), waiting = state.waiting;
+    const box = $("waiting"), waiting = state.phase === "planning" ? null : state.waiting;
     box.hidden = !waiting;
     if (!waiting) return;
     const kind = Object.hasOwn(T.waits, waiting.kind) ? T.waits[waiting.kind] : waiting.kind;
     box.replaceChildren(el("strong", "", T.waiting + " — " + kind));
     if (waiting.note) box.append(el("p", "", "«" + waiting.note + "»"));
-    box.append(el("p", "path", T.projectIs + " " + state.project), el("p", "quiet", T.waitingWhere));
+    box.append(el("p", "path", T.projectIs + " " + state.project), el("p", "quiet", waiting.kind === "plan" ? T.waitingPlan : T.waitingWhere));
   }
 
   function actionButton(text, body) {
@@ -308,7 +400,7 @@
         [T.leftUsd, left.usd, 2], [T.leftHours, left.hours, 1]);
     }
     $("spend").replaceChildren(...rows.flatMap(([name, value, digits]) => [el("dt", "", name),
-      el("dd", "", number(value, digits))]));
+      el("dd", "", value === null ? T.noNumber : number(value, digits))]));
     $("spend-note").textContent = (spend.no_data ? T.noData + " " + spend.no_data + ". " : "") + T.spendNote;
   }
 
@@ -339,13 +431,27 @@
       const feed = $("feed");
       follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     });
-    $("start").addEventListener("click", () => act({ name: "build" }));
+    $("start").addEventListener("click", () => act({ name: state.phase === "planning" ? "plan" : "build" }));
+    $("check").addEventListener("click", () => act({ name: "check" }));
+    $("repo").addEventListener("click", () => act({ name: "repo" }));
+    $("task").addEventListener("input", () => {
+      saveTask($("task").value);
+      $("plan").disabled = !$("task").value.trim();
+    });
+    $("ask-plan").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const picked = [...$("planners").querySelectorAll("input")].find((x) => x.checked);
+      if (!$("plan").disabled) act({ name: "plan", task: $("task").value, model: picked.value });
+    });
     $("stop").addEventListener("click", () => act({ name: "stop" }));
     if (!await refresh()) return show($("link"), T.lost);
     boot = state.boot;
     dropOldDrafts();
+    $("task").value = saveTask();
+    draw();
     $("main").hidden = false;
     listen();
+    if (!state.checks) act({ name: "check" });
   }
 
   begin();

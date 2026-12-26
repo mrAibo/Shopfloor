@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -61,7 +62,8 @@ PAID = " «продолжить» — это новый платный запу�
 REPLY = "reply.json"         # в `.run`: ответ модели, ещё не прошедший сверку, — обрыв не оплачивается второй раз
 CONTINUE = "Запуск прервался до ответа. Проверь, что уже сделано в дереве, доделай и верни ответ по договору."
 LIMITS = ("Пределы: один запуск может превысить остаток минут, токенов и долларов — предел программы мягкий; сумма в "
-          "долларах — оценка программы, не потолок и не счёт; субагентов внутри сессии число запусков не видит.\n"
+          "долларах — оценка программы, не потолок и не счёт; субагентов внутри сессии число запусков не видит. Не сообщила "
+          "программа расход — это «нет данных», а не ноль.\n"
           "Границы защиты: файлы вне проекта и сеть полностью не закрыты; процесс, ушедший из своей группы, на Linux и "
           "macOS может уцелеть; `.env` проекта тесты прочитать могут; правки в файлах из `.gitignore` не видны; запрет "
           "команды по тексту — от ошибки, а не от умысла.\n"
@@ -72,6 +74,11 @@ LIMITS = ("Пределы: один запуск может превысить �
 
 class Stop(Exception):
     """Дальше идти нельзя; текст — причина и что делать."""
+
+
+# в разнице не всё на экране (`watch._diff`): «принять» такое нельзя
+PARTLY = re.compile(r"\[REDACTED:|^(?:… и ещё строк: |содержимое не показано|разница только в скрытом)", re.M)
+OWN_ROLES = ("planner", "review")            # сами пишут в файлы прогона, код проекта — нет
 
 
 def _ticket(state, ident):
@@ -99,6 +106,9 @@ def _sections(spec, ticket):
 
 
 class Engine:
+    refusals = (run_core.RunError, watch.WatchError, aside.AsideError, permits.PermitError, executors.ExecutorError,
+                OSError, ValueError, subprocess.SubprocessError)
+
     def __init__(self, project, human, find=None, clock=time.time, stop=None):
         self.project = os.path.realpath(project)
         self.base = os.path.join(self.project, brand.FOLDER)
@@ -112,6 +122,8 @@ class Engine:
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
         self.before = []                         # state.sha, каким его оставил прошлый запуск IDE
         self.concerns, self.spent, self.why = [], [], {}
+        self.kind = "build"                      # из какого разрешения берутся запуски
+        self.stopped = "Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним делать."
         self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
 
     def _halted(self):
@@ -193,20 +205,15 @@ class Engine:
 
     # ── вход ────────────────────────────────────────────────────────────────
 
-    def run(self, return_ticket=None, restore=None):
-        """→ код выхода: 0 — сделано всё, что было можно; 1 — отказ или остановка; 130 — Ctrl+C."""
+    def run(self, **action):
+        """`action` — см. `_act`. → код выхода: 0 — сделано всё, что было можно; 1 — отказ или остановка; 130 — Ctrl+C."""
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"        # `.shopfloor/__pycache__` от исполнителя — ложная тревога
         try:
             with contextlib.ExitStack() as held:
                 self._enter(held)
                 try:
                     self._settle()
-                    if restore:
-                        self._restore(restore)
-                    elif return_ticket:
-                        self._return(return_ticket)
-                    else:
-                        self._build()
+                    self._act(**action)
                     return 0
                 except KeyboardInterrupt:
                     self._interrupted()
@@ -215,15 +222,24 @@ class Engine:
             self.say(exc)
         except KeyboardInterrupt:
             return 130
-        except (run_core.RunError, watch.WatchError, aside.AsideError, permits.PermitError, executors.ExecutorError,
-                OSError, ValueError, subprocess.SubprocessError) as exc:
+        except self.refusals as exc:
             self.say("стоп: %s" % exc)
         return 1
+
+    def _act(self, return_ticket=None, restore=None):
+        if restore:
+            self._restore(restore)
+        elif return_ticket:
+            self._return(return_ticket)
+        else:
+            self._build()
 
     def _enter(self, held):
         """Отказы до первой записи (spec §6.0–6.2) и замок от второй IDE."""
         if not os.path.isdir(self.project):
             raise Stop("папки проекта нет: %s" % self.project)
+        if not shutil.which("git"):
+            raise Stop("git не найден: поставь его (https://git-scm.com/downloads) и запусти IDE снова")
         self._not_myself()
         if Path(os.path.realpath(brand.home())).is_relative_to(self.project):
             raise Stop("папка IDE (%s) лежит внутри проекта: задай %s_HOME вне проекта"
@@ -246,11 +262,18 @@ class Engine:
         self.before = known
         if self.seen and self.seen not in known:
             written = os.stat(os.path.join(self.base, "state.js")).st_mtime
-            if self.clock() - written < FRESH:
+            if self.clock() - written < FRESH and not self._own_session():
                 self._show()
                 raise Stop("state.js только что менял кто-то другой, не эта IDE (открытый чат?). Повтори после %s"
                            % time.strftime("%H:%M", time.localtime(written + FRESH + 60)))
         self.own = [self.seen] if self.seen else []
+
+    def _own_session(self):
+        """Прошлый запуск оборвался посреди хода планировщика или ревью: state.js менял через ap.py он."""
+        try:
+            return json.loads((self.side / "armed.json").read_text(encoding="ascii"))["phase"] in OWN_ROLES
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
 
     def _not_myself(self):
         top = self._git("rev-parse", "--show-toplevel") or self.project
@@ -326,7 +349,7 @@ class Engine:
 
     def _arm(self, ident, phase):
         state = run_core.read(self.base)
-        snapshot = watch.take(self.project, self.home)
+        snapshot = watch.take(self.project, self.home, phase if phase in OWN_ROLES else "executor")
         self.armed = {"ticket": ident, "phase": phase, "dir": state["dir"], "reported": False, "snapshot": snapshot,
                       "wrote": {}}
         self._write_armed()
@@ -385,7 +408,8 @@ class Engine:
                 os.unlink(self.home / permits.FILE)
         self.armed["reported"] = True              # дальше IDE пишет в свою папку: прежний её снимок уже не годится
         self._write_armed()
-        self.say("Изменилось то, чем IDE проверяет таск %s:" % self.armed["ticket"])
+        self.say("Планировщик и ревью этого менять не должны:" if self.armed["phase"] in OWN_ROLES
+                 else "Изменилось то, чем IDE проверяет таск %s:" % self.armed["ticket"])
         for line in lines:
             self.say("  " + line)
 
@@ -418,9 +442,17 @@ class Engine:
             if self.armed and self.armed.get("foreign"):
                 self.say(self._foreign())
             return "stop"
-        if found.ask and self.human.ask("Принять эти изменения? Это настройки git, хуки или .claude",
+        if self.armed["phase"] in OWN_ROLES and any(PARTLY.search(run_core.redact_secrets(line)[0]) for line in found.ask):
+            self.say("Кнопкой это не принимается: разница показана не вся (в ней секрет, больше %d строк или это не текст). "
+                     "Посмотри сам (`git diff`), верни файлы руками и запусти IDE снова." % watch.DIFF_LINES)
+            return "stop"
+        if found.ask and self.human.ask("Принять эти изменения? Это настройки git, хуки, .claude или код проекта"
+                                        if self.armed["phase"] in OWN_ROLES else
+                                        "Принять эти изменения? Это настройки git, хуки или .claude",
                                         ["принять", "отклонить"]) != "принять":
-            self.say("Таск стоит. Верни это руками (git config, файлы хуков, .claude/) и запусти IDE снова.")
+            self.say("Дальше не идём. Верни файлы проекта и настройки руками и запусти IDE снова."
+                     if self.armed["phase"] in OWN_ROLES else
+                     "Таск стоит. Верни это руками (git config, файлы хуков, .claude/) и запусти IDE снова.")
             return "stop"
         if found.commits and self.human.ask("Продолжить или остановить? История git изменена не ядром",
                                             ["продолжить", "остановить"]) != "продолжить":
@@ -475,12 +507,12 @@ class Engine:
         self._quiet()
         with contextlib.suppress(OSError):
             self.journal.add("stopped", run=self.run_id, note="остановлен")
-        self.say("Остановлено. Начатый таск остаётся в работе: при следующем запуске IDE спросит, что с ним "
-                 "делать.")
+        self.say("Остановлено. " + self.stopped)
 
     # ── допуск, согласие, разрешение ────────────────────────────────────────
 
-    def _admit(self):
+    def _admit(self, unsigned=False):
+        """Можно ли вести этот прогон. `unsigned` — план ещё не утверждён: его ожидание не отказ."""
         state = run_core.read(self.base)
         if state is None:
             old = os.path.isfile(os.path.join(self.project, "." + brand.OLD_NAME, "state.js"))
@@ -497,7 +529,7 @@ class Engine:
                  "это изолированный прогон (worktree): IDE его не ведёт"),
                 (not tickets or not ((state.get("gates") or {}).get("G3") or {}).get("ok"),
                  "план не прошёл проверку (G3 не зелёный): доделай план в чате"),
-                (state.get("waiting"), self._waits(state.get("waiting") or {})),
+                (state.get("waiting") and not (unsigned and state["waiting"].get("kind") == "plan"), self._waits(state.get("waiting") or {})),
                 (kinds.of_state(state) == "bug" and any(t.get("repro") and not t.get("redproof") for t in tickets),
                  "это баг, и у воспроизводящего таска нет redproof: сделай его в чате")):
             if bad:
@@ -605,14 +637,22 @@ class Engine:
     def _grant(self):
         """Новое разрешение — только из ответов человека."""
         count = max(1, sum(t["status"] != "done" for t in run_core.read(self.base)["tickets"]))
+        values = self._numbers({key: default(count) for key, _, _, default in FIELDS})
+        if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
+            raise Stop("без разрешения модель не запускается")
+        self.permits.grant("build", **values)
+        self._count_left()
+
+    def _numbers(self, defaults):
+        """Пределы, которые набрал человек; Enter — как в `defaults`."""
         values = {}
-        for key, words, kind, default in FIELDS:
+        for key, words, kind, _ in FIELDS:
             for _ in range(3):
-                text = self.human.text("%s (Enter — %s):" % (words, default(count)))
+                text = self.human.text("%s (Enter — %s):" % (words, defaults[key]))
                 if text is None:
                     raise Stop("без разрешения человека модель не запускается: ответь в консоли")
                 try:
-                    values[key] = kind(text.strip().replace(" ", "").replace(",", ".") or default(count))
+                    values[key] = kind(text.strip().replace(" ", "").replace(",", ".") or defaults[key])
                     if 0 < values[key] < math.inf:
                         break
                 except ValueError:
@@ -620,19 +660,16 @@ class Engine:
                 self.say("нужно число больше нуля")
             else:
                 raise Stop("разрешение не выдано")
-        if self.human.ask("Выдать разрешение на эти пределы?", ["да", "нет"]) != "да":
-            raise Stop("без разрешения модель не запускается")
-        self.permits.grant("build", **values)
-        self._count_left()
+        return values
 
     def _count_left(self):
         with contextlib.suppress(permits.PermitError):
-            self.left = self.permits.left("build")
+            self.left = self.permits.left(self.kind)
 
     def _take(self):
         while True:
             try:
-                return self.permits.take("build")
+                return self.permits.take(self.kind)
             except permits.PermitError as exc:
                 self.say("%s — для следующего запуска нужно новое разрешение; сделанное остаётся" % exc)
                 self._grant()
@@ -793,7 +830,7 @@ class Engine:
         return "\n\n".join(parts)
 
     def _launch(self, ident, prompt, session):
-        """Один платный запуск: разрешение → журнал → снимок → модель → сверка → расход. → (итог, сверка)."""
+        """Один платный запуск исполнителя → (итог, сверка)."""
         self._halted()
         self._mine()
         state = run_core.read(self.base)
@@ -802,16 +839,24 @@ class Engine:
                                    run_land.targeted_check_command(self.base, state, ident)) if c)
         task = executors.Task("Таск %s. %s" % (ident, prompt), self.project, model, effort, checks=checks,
                               session=session, approved=self.approved, opus=opus)
-        launch = self._take()
+        return self._session(ident, task, self._take())
+
+    def _session(self, ident, task, launch, **hooks):
+        """Взятый запуск: журнал → снимок → модель → сверка → расход. → (итог, сверка). `hooks` — в `Claude.run`."""
         self._drop_reply()
-        self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=model)
+        self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=task.model)
         outcome, verdict = None, "stop"
         try:
-            self._arm(ident, "executor")
-            outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop,
-                                        feed=getattr(self.human, "feed", self.say))
+            self._arm(ident, task.role)
+            try:
+                outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop,
+                                            feed=getattr(self.human, "feed", self.say), **hooks)
+            finally:
+                if task.role in OWN_ROLES:
+                    self._remember()                   # state.js эта роль меняет законно, через ap.py
+            self._replied(outcome)
             self._save_reply(dict(self._row(ident, launch.ident, outcome), seconds=outcome.usage.seconds,
-                                  rejected=False))
+                                  rejected=False, kind=launch.kind))
             verdict = self._quiet() if outcome.ended == "stopped" else self._judge()
         finally:
             if self.armed and not self.armed["reported"]:
@@ -820,6 +865,9 @@ class Engine:
         if verdict == "stop" and outcome.ended != "stopped":
             raise Stop("сборка остановлена после сверки")
         return outcome, verdict
+
+    def _replied(self, outcome):
+        """Ответ модели получен, сверки ещё не было."""
 
     def _agent_asks(self, question, options):
         """Вопрос агента человеку. Остановка здесь — «без ответа»: программа ещё успеет сообщить расход."""
@@ -879,13 +927,13 @@ class Engine:
         saved = self._saved_reply()
         if not saved:
             return
-        seconds, rejected = saved.pop("seconds"), saved.pop("rejected")
+        seconds, rejected, kind = saved.pop("seconds"), saved.pop("rejected"), saved.pop("kind", "build")
         if not any(r["event"] == "end" and r.get("launch") == saved["launch"] and r.get("clean")
                    for r in self.journal.read()):
             self.journal.add("end", clean=not rejected, **saved)
         with contextlib.suppress(permits.PermitError):       # испорченный файл разрешений спросит новое сам
             permits.Permits(self.home, saved["run"], self.clock).close(
-                permits.Launch(saved["launch"], "build", 0, 0),
+                permits.Launch(saved["launch"], kind, 0, 0),
                 permits.Usage(saved["tokens"], saved["usd"], seconds))
         self._drop_reply()
 

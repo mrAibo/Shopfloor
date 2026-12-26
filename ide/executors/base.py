@@ -63,8 +63,8 @@ class Probe(NamedTuple):
 
 
 class Executor:
-    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop, choose)`, `usage(event)`,
-    `outcome(events)`. `find(имя)` — поиск программы."""
+    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop, choose, survey, opened)`,
+    `usage(event)`, `outcome(events)`. `find(имя)` — поиск программы."""
 
     name = ""
 

@@ -22,9 +22,11 @@ import test_ide_engine as t
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ide"))
+import plan  # noqa: E402
 import serve  # noqa: E402
 import web  # noqa: E402
 
+SIGN = {"План готов": plan.APPROVE["plan"]}               # план из чата: без этой кнопки сборка не начинается
 BAIT = "ghp_" + "Zz9Yy8Xx7W" * 4
 TOKEN = "test-token-0123456789"
 PAGE = ROOT / "ide" / "page"
@@ -95,6 +97,46 @@ class Cards(unittest.TestCase):
         self.assertTrue(self.hub.answer(card["card"], "SQLite, а потом решим"))
         thread.join(5)
         self.assertEqual(result, ["SQLite, а потом решим"])
+
+    def test_questions_of_one_call_are_open_together_and_every_answer_is_told_at_once(self):
+        told, questions = [], [{"question": "Вопрос %d" % n, "options": []} for n in range(4)]
+        thread, result = aside(self.hub.survey, questions, lambda *pair: told.append(pair))
+        cards = wait_for(lambda: (lambda c: c if len(c) == 4 else None)(
+            [e["data"] for e in self.hub.since(0) if e["kind"] == "card"]), 5)
+        for place in (2, 0):
+            self.assertTrue(self.hub.answer(cards[place]["card"], "ответ %d" % place))
+            wait_for(lambda: len(told) == (1 if place else 2), 5)
+        self.assertEqual((told, result), ([(2, "ответ 2"), (0, "ответ 0")], []))
+        for place in (3, 1):
+            self.assertTrue(self.hub.answer(cards[place]["card"], "ответ %d" % place))
+        thread.join(5)
+        self.assertEqual(result, [["ответ %d" % n for n in range(4)]])
+        self.assertEqual(self.hub.survey([]), [])
+
+    def test_stop_drops_the_unanswered_of_several_questions(self):
+        told = []
+        thread, result = aside(self.hub.survey, [{"question": "а"}, {"question": "б"}], lambda *pair: told.append(pair))
+        number = wait_for(lambda: self.card()["question"] == "б" and self.card()["card"], 5)
+        self.hub.answer(number, "есть")
+        wait_for(lambda: told, 5)
+        self.hub.close()
+        thread.join(5)
+        self.assertEqual((result, told), (["прервано"], [(1, "есть")]))
+        self.assertEqual([(x["card"], x["value"]) for x in self.closed()], [(number, "есть"), (number - 1, None)])
+        self.assertEqual(self.hub.cards, {})
+
+    def test_approval_is_the_button_or_a_remark_and_nothing_empty(self):
+        docs = [{"title": "spec.md", "text": "текст " + BAIT}]
+        for option, value in (("Утвердить", "Утвердить"), ("Утвердить", " нет, иначе "), (None, "Утвердить")):
+            thread, result = aside(self.hub.approve, "Готово?", option, docs)
+            card = wait_for(lambda: self.card()["card"] in self.hub.cards and self.card(), 5)
+            self.assertEqual((card["type"], [o["label"] for o in card["options"]]), ("approve", [option] if option else []))
+            self.assertEqual(card["docs"][0]["title"], "spec.md")
+            self.assertNotIn(BAIT, json.dumps(card))
+            self.assertFalse(self.hub.answer(card["card"], " "))
+            self.assertTrue(self.hub.answer(card["card"], value))
+            thread.join(5)
+            self.assertEqual(result, [value])
 
     def test_what_was_said_before_a_question_is_on_its_card(self):
         self.hub.say("старое")
@@ -328,7 +370,7 @@ class Window(t.Case):
 
     def person(self, rules=None):
         """Человек у страницы: отвечает на карточки по правилам `Human`; без правила карточка ждёт."""
-        rules = dict(t.Human.DEFAULT, **(rules or {}))
+        rules = dict(t.Human.DEFAULT, **SIGN, **(rules or {}))
 
         def live():
             with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
@@ -377,7 +419,7 @@ class Window(t.Case):
         everything = [e for e in self.hub.since(0)]
         self.assertNotIn(BAIT, json.dumps(everything) + "".join(self.client.seen))
         self.assertIn("REDACTED", self.output())
-        consent = next(e["data"] for e in everything if e["kind"] == "card")
+        consent = next(e["data"] for e in everything if e["kind"] == "card" and "Согласен" in e["data"]["question"])
         self.assertIn("Полная проверка", "\n".join(consent["context"]))      # на что «да» — на самой карточке
 
     def test_without_yes_and_without_a_permit_no_model_runs(self):
@@ -438,13 +480,13 @@ class Window(t.Case):
 
     def test_a_waiting_run_shows_its_question_and_the_project(self):
         with t.run_core.change(str(self.base)) as state:
-            state["waiting"] = {"kind": "plan", "since": "2026-01-01T10:00:00+03:00", "note": "два таска? " + BAIT}
-        self.assertEqual(self.client.state()["waiting"]["kind"], "plan")
+            state["waiting"] = {"kind": "action", "since": "2026-01-01T10:00:00+03:00", "note": "два таска? " + BAIT}
+        self.assertEqual(self.client.state()["waiting"]["kind"], "action")
         self.assertIn("два таска?", self.client.state()["waiting"]["note"])
         self.build()
         last = self.finished()
         self.assertEqual(last["code"], 1)
-        for part in ("утверждение плана", "два таска?", os.path.realpath(self.project)):
+        for part in ("действие за тобой", "два таска?", os.path.realpath(self.project)):
             self.assertIn(part, last["reason"])
         self.assertNotIn(BAIT, "".join(self.client.seen))
 
@@ -551,6 +593,7 @@ class Window(t.Case):
         self.assertEqual(actions, set(serve.ACTIONS))
         self.plan({1: [[t.answer("BLOCKED")]]})
         self.person({"не может продолжать": "", "Брать следующий": "нет"})
+        self.assertEqual(self.client.post("/api/action", name="check"), (200, {"ok": True}))
         self.build()
         self.finished()
         seen = {}
@@ -565,7 +608,8 @@ class Window(t.Case):
         state = section("GET /api/state")
         for name, value in self.client.state().items():
             self.assertIn("`%s`" % name, state)
-            for inner in (value if isinstance(value, dict) else value[0] if value and isinstance(value, list) else ()):
+            rows = value if isinstance(value, list) else [value]
+            for inner in rows[0] if rows and isinstance(rows[0], dict) else ():
                 self.assertIn("`%s`" % inner, state, name)
 
 
@@ -587,7 +631,7 @@ def page(url):
         for event in client.events():
             if event["kind"] == "card":
                 question = event["data"]["question"]
-                value = next((v for k, v in w.t.Human.DEFAULT.items() if k in question), None)
+                value = next((v for k, v in dict(w.t.Human.DEFAULT, **w.SIGN).items() if k in question), None)
                 client.post("/api/answer", card=event["data"]["card"], value=value)
 
     def interrupt():
@@ -651,6 +695,11 @@ class Command(t.Case):
         self.assertEqual(os.getcwd(), str(ROOT / "ide"))
         return code, urls, out.getvalue()
 
+    def test_it_starts_as_a_program_of_its_own(self):
+        r = subprocess.run([sys.executable, "-B", str(ROOT / "ide" / "serve.py"), "--help"], cwd=self.top, capture_output=True,
+                           env=dict(os.environ, PYTHONUTF8="1"), timeout=60)      # модули навыка ищет сама
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+
     def test_the_token_is_printed_only_on_request(self):
         here = os.getcwd()
         self.addCleanup(os.chdir, here)
@@ -710,15 +759,18 @@ const storage = new Proxy({}, {
                    removeItem: (x) => { delete store[x]; }})[k],
   ownKeys: () => Object.keys(store), getOwnPropertyDescriptor: () => ({enumerable: true, configurable: true})});
 let online = true;
-async function open(events) {
+const posts = [];
+async function open(events, more) {
   const ids = {}, sources = [];
   const document = {createElement: (t) => new Node(t), getElementById: (id) => (ids[id] ??= new Node(id)),
                     querySelectorAll: () => [], body: {}, activeElement: null};
   const state = {boot: "b1", project: "p", title: "t", problem: null, running: true, stopping: false, last: null, tickets: [],
-                 waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0}};
+                 waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0},
+                 phase: "build", checks: [], repo: true, planners: ["sonnet", "opus"], ...more};
   class EventSource { constructor() { sources.push(this); } }
   const fetch = async (url, o) => {
     if (o && !online) throw new Error("offline");
+    if (o) posts.push(JSON.parse(o.body));
     return {ok: true, json: async () => (o ? {ok: true} : state)};
   };
   const window = {};
@@ -730,7 +782,8 @@ async function open(events) {
   const send = (e) => sources[0].onmessage({data: JSON.stringify(e)});
   events.forEach(send);
   const words = () => document.getElementById("cards").querySelector("textarea");
-  return {send, words, type(v) { words().value = v; words().on.input({}); },
+  return {send, words, state, get: (id) => document.getElementById(id), again: async () => { send({seq: ++seq, kind: "say", at: 1,
+          data: {text: "x"}}); await new Promise((r) => setTimeout(r, 300)); }, type(v) { words().value = v; words().on.input({}); },
           submit() { return document.getElementById("cards").querySelector("form").requestSubmit(); }};
 }
 let seq = 0;
@@ -762,6 +815,40 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   tab.type("новый");
   tab = await open(past);
   out.sameQuestionReload = tab.words().value;
+
+  // первая проверка, задача и планировщик
+  const todo = [{name: "Git", ok: false, todo: "поставь"}, {name: "Python", ok: true, todo: ""}];
+  tab = await open([], {phase: "task", running: false, repo: false, checks: null, title: null,
+                        spend: {runs: 1, tokens: null, usd: null, no_data: 1}});
+  out.first = {check: posts.at(-1), repo: tab.get("repo").hidden, work: tab.get("work").hidden,
+               off: tab.get("plan").disabled, spend: tab.get("spend").textContent.includes("нет данных")};
+  tab.state.checks = todo;
+  await tab.again();
+  out.first.todo = tab.get("checks").textContent;
+  tab.get("task").value = "  сделай\nсписок ";
+  tab.get("task").on.input({});
+  const picks = tab.get("planners").querySelectorAll("input");
+  out.first.picked = picks.map((x) => x.checked);
+  picks[0].checked = false; picks[1].checked = true;
+  await tab.get("ask-plan").requestSubmit();
+  out.first.sent = posts.at(-1);
+  tab = await open([], {phase: "task", running: false, checks: todo});
+  out.first.kept = tab.get("task").value;
+  // утверждение: начатое замечание закрывает кнопку; документы — текстом
+  const approve = (options) => ({seq: ++seq, kind: "card", at: 1, data: {card: seq, type: "approve", question: "План готов", header: "",
+    options, multi: false, context: [], docs: [{title: "spec.md", text: "<b>x</b>"}]}});
+  const buttons = () => tab.get("cards").querySelectorAll("button");
+  const flags = () => buttons().map((b) => [b.textContent, Boolean(b.disabled)]);
+  tab = await open([approve([{label: "Утвердить план", description: ""}])], {phase: "planning"});
+  out.approve = {doc: tab.get("cards").querySelector("details").textContent, clean: flags()};
+  tab.type("поправь");
+  out.approve.typed = flags();
+  await tab.submit(); await wait();
+  out.approve.sent = posts.at(-1).value;
+  tab = await open([approve([])], {phase: "planning", running: false});
+  out.approve.none = flags();
+  await tab.get("start").on.click();
+  out.approve.resume = [tab.get("start").textContent, posts.at(-1)];
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -769,15 +856,33 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
 
 @unittest.skipUnless(NODE, "node is not installed")
 class Drafts(unittest.TestCase):
-    def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
+    @classmethod
+    def setUpClass(cls):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "page.js"
             script.write_text(DOM, encoding="utf-8")
             r = subprocess.run([NODE, str(script), str(PAGE)], capture_output=True, encoding="utf-8", timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-        self.assertEqual(json.loads(r.stdout), {
+        if r.returncode:
+            raise AssertionError(r.stderr[-2000:])
+        cls.seen = json.loads(r.stdout)
+
+    def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
+        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve")}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
+
+    def test_the_first_check_the_task_and_the_chosen_planner(self):
+        first = self.seen["first"]
+        self.assertIn("✗ Gitпоставь", first.pop("todo"))
+        self.assertEqual(first, {"check": {"name": "check"}, "repo": False, "work": True, "off": True, "spend": True,
+                                 "picked": [True, False], "kept": "  сделай\nсписок ",
+                                 "sent": {"name": "plan", "task": "  сделай\nсписок ", "model": "opus"}})
+
+    def test_the_approval_card(self):
+        self.assertEqual(self.seen["approve"], {
+            "doc": "spec.md<b>x</b>", "clean": [["Утвердить план", False], ["Вернуть с замечанием", True]],
+            "typed": [["Утвердить план", True], ["Вернуть с замечанием", False]], "sent": "поправь",
+            "none": [["Вернуть с замечанием", True]], "resume": ["Продолжить планирование", {"name": "plan"}]})
 
 
 class PageFiles(unittest.TestCase):
@@ -801,6 +906,10 @@ class PageFiles(unittest.TestCase):
                 self.assertNotIn(banned, text, name)
         self.assertEqual({"/" + p.name for p in PAGE.iterdir()} - {"/index.html"}, set(web.STATIC) - {"/"})
         self.assertNotRegex(self.read("index.html"), r"<script>|\son\w+=|style=")                # CSP их не пустит
+
+    def test_there_is_no_field_for_a_key(self):
+        self.assertEqual(re.findall(r"<(?:input|textarea)\b[^>]*>", self.read("index.html")), ['<textarea id="task" rows="6">'])
+        self.assertNotRegex(self.read("app.js"), r"password")
 
     def test_every_kind_has_words_on_the_page(self):
         strings = self.read("strings.ru.js")

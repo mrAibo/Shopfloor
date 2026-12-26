@@ -15,16 +15,19 @@ import webbrowser  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 IDE = Path(__file__).resolve().parent
-if str(IDE) not in sys.path:
-    sys.path.insert(0, str(IDE))
+for _folder in (str(IDE), str(IDE.parent / "skills" / "shopfloor" / "tools")):
+    if _folder not in sys.path:
+        sys.path.insert(0, _folder)
 
 import brand  # noqa: E402
 import claude_stream  # noqa: E402
-import engine  # noqa: E402
+import firstrun  # noqa: E402
+import home  # noqa: E402
+import plan  # noqa: E402
 import run_core  # noqa: E402
 import web  # noqa: E402
 
-ACTIONS = ("build", "stop", "return", "restore")
+ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore")
 STOP_WAIT = 20                # сек.: вежливая остановка модели — до 5 с на итог и 10 с на выход
 
 
@@ -36,7 +39,7 @@ class App:
         self.base = os.path.join(self.project, brand.FOLDER)
         self.boot = secrets.token_hex(8)         # страница отличает по нему черновики прошлого запуска
         self.lock = threading.Lock()
-        self.engine = self.thread = self.last = None
+        self.engine = self.thread = self.last = self.checks = None
         self.running, self.spent = False, []
 
     def state(self):
@@ -48,32 +51,42 @@ class App:
             problem = str(exc)
         except Exception as exc:
             problem = "прогон не читается (%s)" % type(exc).__name__
+        phase = ("build" if problem and os.path.lexists(os.path.join(self.base, "state.js")) else
+                 "task" if not run or run["run"]["finishedAt"] else
+                 "planning" if plan.current(self.project, run["run"]) else "build")
+        spent = lambda key: (None if self.spent and all(getattr(u, key) is None for u in self.spent)
+                             else sum(getattr(u, key) or 0 for u in self.spent))       # нет данных — не ноль
         why, left = (self.engine.why, self.engine.left) if self.engine else ({}, None)
         waiting = (run or {}).get("waiting")
         return {
-            "boot": self.boot, "project": self.project, "problem": problem,
+            "boot": self.boot, "project": self.project, "problem": problem, "phase": phase,
+            "checks": self.checks, "repo": firstrun.repo(self.project), "planners": list(plan.PLANNERS),
             "title": run and (run["run"]["title"] or run["run"]["slug"]),
             "running": self.running, "stopping": self.running and self.hub.stop.is_set(), "last": self.last,
             "tickets": [{"id": tk["id"], "title": tk["title"], "status": tk["status"], "why": why.get(tk["id"], "")}
                         for tk in run["tickets"]] if run else [],
             "waiting": waiting and {k: waiting.get(k) for k in ("kind", "note", "since")},
             "aside": self._aside(),
-            "spend": {"runs": len(self.spent), "tokens": sum(u.tokens or 0 for u in self.spent),
-                      "usd": sum(u.usd or 0 for u in self.spent), "no_data": sum(u.tokens is None for u in self.spent)},
+            "spend": {"runs": len(self.spent), "tokens": spent("tokens"), "usd": spent("usd"),
+                      "no_data": sum(u.tokens is None for u in self.spent)},
             "left": left}
 
     def _aside(self):
         try:
-            return sorted(p.name for p in (engine.home.folder(self.project) / "aside").iterdir() if p.is_dir())
+            return sorted(p.name for p in (home.folder(self.project) / "aside").iterdir() if p.is_dir())
         except OSError:
             return []
 
     def action(self, name, data):
         """Кнопка страницы → {"ok", "error"?}."""
-        ticket = data.get("ticket")
+        ticket, task, model = data.get("ticket"), data.get("task", ""), data.get("model", "sonnet")
         if name not in ACTIONS or name in ("return", "restore") and not (
-                isinstance(ticket, str) and re.fullmatch(r"[A-Za-z0-9]{1,10}(\.[0-9]{1,3})?", ticket)):
+                isinstance(ticket, str) and re.fullmatch(r"[A-Za-z0-9]{1,10}(\.[0-9]{1,3})?", ticket)) or not (
+                isinstance(task, str) and isinstance(model, str) and model in plan.PLANNERS):
             return {"ok": False, "error": "bad-request"}
+        if name == "check":                                    # модель не вызывается, прогон не нужен
+            self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]
+            return {"ok": True}
         with self.lock:
             if name == "stop":
                 if not self.running:
@@ -86,15 +99,21 @@ class App:
             self.running, self.last = True, None
             self.hub.open()
             self.hub.emit("run", {"state": "started", "code": None, "reason": ""})
-            call = {"return": {"return_ticket": ticket}, "restore": {"restore": ticket}}.get(name, {})
+            call = {"return": {"return_ticket": ticket}, "restore": {"restore": ticket}, "repo": {"repo": True},
+                    "plan": {"plan": {"task": task, "model": model}}}.get(name, {})
             self.thread = threading.Thread(target=self._run, args=(call,), daemon=True)
             self.thread.start()
             return {"ok": True}
 
+    def wake(self):
+        """Планирование прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""
+        if self.state()["phase"] == "planning":
+            self.action("plan", {})
+
     def _run(self, call):
         code = 1
         try:
-            self.engine = engine.Engine(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
+            self.engine = plan.Planning(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
             self.engine.spent = self.spent                     # расход — за всё время окна
             code = self.engine.run(**call)
         except Exception as exc:
@@ -146,6 +165,7 @@ def main(argv=None, browser=webbrowser.open):
         print("порт %d не открылся (%s): возьми другой или запусти без --port" % (args.port, type(exc).__name__))
         return 1
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    app.wake()
     address = "http://127.0.0.1:%d/" % server.server_port
     link = address + "?t=" + token
     try:

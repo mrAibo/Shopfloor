@@ -42,8 +42,9 @@ def clean(value):
 
 
 class Hub:
-    """Человек за страницей: договор `console.Console` (`say`, `ask`, `text`), ещё `choose` и `feed`. Вопрос — карточка
-    с номером; поток движка ждёт ответа на неё. `stop` — общий с движком: ожидание кончается KeyboardInterrupt."""
+    """Человек за страницей: договор `console.Console` (`say`, `ask`, `text`), ещё `choose`, `survey`, `approve` и `feed`.
+    Вопрос — карточка с номером; поток движка ждёт ответа на неё. `docs` — что прочитать до ответа: [{title, text}].
+    `stop` — общий с движком: ожидание кончается KeyboardInterrupt."""
 
     def __init__(self):
         self.stop = threading.Event()
@@ -66,42 +67,70 @@ class Hub:
             self.context.clear()
             self.emit("feed", {"text": str(text)})
 
-    def ask(self, question, options):
+    def ask(self, question, options, docs=()):
         """Один из `options`."""
         shown = [clean(o) for o in options]
-        return options[shown.index(self._card("ask", question, shown, options=[
-            {"label": label, "description": ""} for label in shown]))]
+        return options[shown.index(self._wait([self._card("ask", question, shown, docs=docs, options=[
+            {"label": label, "description": ""} for label in shown])])[0])]
 
     def text(self, question):
         """Строка человека; «» — пустой ответ."""
-        return self._card("text", question)
+        return self._wait([self._card("text", question)])[0]
+
+    def approve(self, question, option, docs):
+        """Утвердить (`option`) или вернуть с замечанием своими словами; `option` None — утвердить нельзя."""
+        return self._wait([self._card("approve", question, docs=docs, options=[
+            {"label": option, "description": ""}] if option else [])])[0]
 
     def choose(self, question):
         """Вопрос агента в форме `AskUserQuestion` → выбранные варианты через запятую или свой ответ."""
-        return self._card("choose", question.get("question", ""), header=question.get("header") or "",
-                          multi=bool(question.get("multiSelect")), options=[
-                              {"label": o.get("label", ""), "description": o.get("description") or ""}
-                              for o in question.get("options") or []])
+        return self.survey([question])[0]
 
-    def _card(self, kind, question, allowed=None, header="", multi=False, options=()):
+    def survey(self, questions, taken=None):
+        """Вопросы одного вызова `AskUserQuestion` сразу → ответы по порядку. `taken(место, ответ)` — на каждый ответ,
+        не дожидаясь остальных."""
+        with self.changed:                       # карточки — разом: между ними не вклинится остановка
+            numbers = [self._card("choose", q.get("question", ""), header=q.get("header") or "",
+                                  multi=bool(q.get("multiSelect")), options=[
+                                      {"label": o.get("label", ""), "description": o.get("description") or ""}
+                                      for o in q.get("options") or []]) for q in questions]
+        return self._wait(numbers, taken)
+
+    def _card(self, kind, question, allowed=None, header="", multi=False, options=(), docs=()):
+        """Показать карточку → её номер."""
         with self.changed:
             if self.stop.is_set():
                 raise KeyboardInterrupt
             self.number += 1
-            number, card = self.number, {"type": kind, "allowed": allowed}
-            self.cards[number] = card
-            self.emit("card", {"card": number, "type": kind, "question": str(question), "header": header,
-                               "options": options, "multi": multi, "context": list(self.context)})
+            self.cards[self.number] = {"type": kind, "allowed": allowed}
+            self.emit("card", {"card": self.number, "type": kind, "question": str(question), "header": header,
+                               "options": options, "multi": multi, "context": list(self.context), "docs": docs})
             self.context.clear()
-            try:
-                while "value" not in card:
-                    if self.stop.is_set():
-                        self.emit("answered", {"card": number, "value": None})
+            return self.number
+
+    def _wait(self, numbers, taken=None):
+        """Дождаться ответов на карточки `numbers` → ответы; остановка снимает неотвеченные."""
+        cards, told = [self.cards[n] for n in numbers], set()
+        try:
+            while len(told) < len(cards):
+                with self.changed:
+                    self.changed.wait_for(lambda: self.stop.is_set() or any(
+                        "value" in c for i, c in enumerate(cards) if i not in told))
+                    fresh = [i for i, c in enumerate(cards) if "value" in c and i not in told]
+                    if not fresh and self.stop.is_set():
+                        for number, card in zip(numbers, cards):
+                            if "value" not in card:
+                                self.emit("answered", {"card": number, "value": None})
+                                card["value"] = None                      # снята: ответ уже не примется
                         raise KeyboardInterrupt
-                    self.changed.wait()
-                return card["value"]
-            finally:
-                del self.cards[number]
+                for i in fresh:                  # без замка: `taken` пишет на диск
+                    told.add(i)
+                    if taken:
+                        taken(i, cards[i]["value"])
+            return [c["value"] for c in cards]
+        finally:
+            for number in numbers:
+                self.cards.pop(number, None)
 
     # ── сторона страницы ──
 
@@ -130,7 +159,7 @@ class Hub:
         with self.changed:
             found = self.cards.get(card)
             if (not found or "value" in found or found["allowed"] is not None and value not in found["allowed"]
-                    or found["type"] == "choose" and not value.strip()):
+                    or found["type"] in ("choose", "approve") and not value.strip()):
                 return False
             found["value"] = value
             self.emit("answered", {"card": card, "value": value})
