@@ -836,11 +836,12 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   out.first.kept = tab.get("task").value;
   // утверждение: начатое замечание закрывает кнопку; документы — текстом
   const approve = (options) => ({seq: ++seq, kind: "card", at: 1, data: {card: seq, type: "approve", question: "План готов", header: "",
-    options, multi: false, context: [], docs: [{title: "spec.md", text: "<b>x</b>"}]}});
+    options, multi: false, context: [], docs: [{title: "spec.md", text: "<b>x</b>", open: false}, {title: "Файл", text: "", open: false},
+           {title: "Отложенные", text: "R02", open: true}]}});
   const buttons = () => tab.get("cards").querySelectorAll("button");
   const flags = () => buttons().map((b) => [b.textContent, Boolean(b.disabled)]);
   tab = await open([approve([{label: "Утвердить план", description: ""}])], {phase: "planning"});
-  out.approve = {doc: tab.get("cards").querySelector("details").textContent, clean: flags()};
+  out.approve = {open: tab.get("cards").querySelectorAll("details").map((x) => x.open), doc: tab.get("cards").querySelector("details").textContent, clean: flags()};
   tab.type("поправь");
   out.approve.typed = flags();
   await tab.submit(); await wait();
@@ -880,7 +881,7 @@ class Drafts(unittest.TestCase):
 
     def test_the_approval_card(self):
         self.assertEqual(self.seen["approve"], {
-            "doc": "spec.md<b>x</b>", "clean": [["Утвердить план", False], ["Вернуть с замечанием", True]],
+            "open": [True, False, True], "doc": "spec.md<b>x</b>", "clean": [["Утвердить план", False], ["Вернуть с замечанием", True]],
             "typed": [["Утвердить план", True], ["Вернуть с замечанием", False]], "sent": "поправь",
             "none": [["Вернуть с замечанием", True]], "resume": ["Продолжить планирование", {"name": "plan"}]})
 

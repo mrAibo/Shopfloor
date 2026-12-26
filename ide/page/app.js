@@ -75,7 +75,7 @@
     }
     (data.docs || []).forEach((doc, index) => {
       const box = el("details", "doc");
-      box.open = index === 0;
+      box.open = doc.open || index === 0;
       box.append(el("summary", "", doc.title), el("pre", "", doc.text));
       node.append(box);
     });

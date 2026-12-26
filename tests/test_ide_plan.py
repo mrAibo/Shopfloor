@@ -291,6 +291,8 @@ class Way(Case):
         self.assertIn("План готов", self.begin())
         for part in ("Спецификация готова", "План готов"):
             text = "\n".join(d["title"] + "\n" + d["text"] for d in self.cards(part)[0]["docs"])
+            self.assertEqual([d["title"] for d in self.cards(part)[0]["docs"] if d["open"]],
+                             ["Отложенные и снятые требования: 1"])
             self.assertIn("требования: 1\nR02 — отложено: «Экспорт в PDF»\n  Основание: «Экспорт в PDF пока не трогай»", text)
         docs = {d["title"]: d["text"] for d in self.cards("План готов")[0]["docs"]}
         self.assertIn("check.py", docs["Команды проверки"])
@@ -564,6 +566,47 @@ class Killed(Case):
             self.assertIn(pair, said)
         self.assertEqual(self.resumed()[1], "fake-session-1")
 
+    def test_words_typed_before_a_turn_that_never_reached_the_model_are_sent_again(self):
+        """Каждый ход сперва дважды обрывается на снимке: модель задания не видела, ожидание уже закрыто."""
+        self.turns([ask_user(QUESTION), end()], [wait("briefing"), end("Нужен ли поиск?")], SPEC_TURN, SPEC_TURN, PLAN_TURN,
+                   PLAN_TURN)
+        self.rules.update({"Планировщик ждёт ответа": "поиск не нужен",
+                           "Спецификация готова": ["лучше SQLite", plan.APPROVE["spec"]],
+                           "План готов": ["назови понятнее", plan.APPROVE["plan"]]})
+        self.assertIn("Где хранить", self.begin())
+        self.app.action("stop", {})
+        self.assertTrue(window.wait_for(lambda: not self.app.running))
+        self.rules["Где хранить"] = "в файле рядом"
+        real, takes = plan.watch.take, []
+
+        def take(*args):
+            takes.append(1)
+            if len(takes) % 3:
+                self.app.action("stop", {})
+            return real(*args)
+        with mock.patch.object(plan.watch, "take", take):
+            for _ in range(20):
+                self.open_window()
+                self.app.wake()
+                last = self.go()
+                self.assertIsInstance(last, dict, "%s\n%s" % (last, self.prompts()[1:]))
+                if last["code"] != 130:
+                    break
+        self.done(last)
+        self.assertEqual(len(takes), 15)
+        said = self.prompts()[1:]
+        for words, prompt in zip(("- Где хранить дела?\n  в файле рядом", "Ответ пользователя: поиск не нужен",
+                                  "вернул спецификацию с замечанием:\nлучше SQLite", "утвердил спецификацию",
+                                  "вернул план с замечанием:\nназови понятнее"), said, strict=True):
+            self.assertEqual((prompt.count(words), prompt.count("Прошлый ход оборвался")), (1, 1), prompt)
+
+    def test_an_answer_to_a_card_of_a_cut_turn_goes_with_the_words_before_it(self):
+        cut = [*write_spec("SQLite"), wait("spec"), end("предел", subtype="error_max_budget_usd", is_error=True)]
+        self.turns(SPEC_TURN, cut, PLAN_TURN)
+        self.rules["Спецификация готова"] = ["лучше SQLite", plan.APPROVE["spec"]]
+        self.done(self.begin())
+        self.assertRegex(self.prompts()[2], r"(?s)оборвался.*лучше SQLite.*утвердил спецификацию")
+
     def test_a_turn_cut_in_the_middle_is_named_and_counted(self):
         self.turns([{"say": "работаю"}, {"interrupt": {}}], SPEC_TURN, PLAN_TURN)
         threading.Thread(target=lambda: (window.wait_for(lambda: "работаю" in self.output()), time.sleep(0.3),
@@ -703,8 +746,10 @@ class First(Case):
         self.app.action("check", {})
         self.assertEqual(self.begin(SPEC_TURN, PLAN_TURN)["code"], 1)
         self.assertFalse((self.project / ".git").exists())
+        self.assertIn("первым коммитом", self.work("repo"))
+        self.assertEqual([c for c in self.app.state()["checks"] if not c["ok"]], [])          # сразу, без «Проверить снова»
         self.rules["первым коммитом"] = "да"
-        self.done(self.work("repo"))
+        self.done(self.go())
         self.assertTrue(self.app.state()["repo"])
         self.assertEqual(lab.git(self.project, "ls-files").splitlines(), [".gitignore", "a.py"])
         self.assertEqual(self.rows(), {})

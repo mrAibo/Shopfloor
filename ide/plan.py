@@ -69,7 +69,8 @@ RULES = """Тебя запустила IDE: ты планировщик этог
 - Команды — по одной простой за раз, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`: дашборд не нужен.
 %(memo)s"""
 GO_ON = ("Прошлый ход оборвался. Посмотри, что уже сделано в файлах прогона, и продолжай с того же места по правилам IDE; "
-         "не заданные до конца вопросы задай снова.")
+         "не заданные до конца вопросы задай снова. Задание того хода — ещё раз, оно могло не дойти; сделанное по нему не "
+         "переделывай:\n\n")
 NEXT = "Ожидание закрыто. Продолжай по навыку и правилам IDE."
 
 
@@ -164,8 +165,9 @@ def _runs(number):
     return "%d %s" % (number, word)
 
 
-def _doc(title, text):
-    return {"title": title, "text": text.expandtabs(4).replace("\xa0", " ")}
+def _doc(title, text, shown=False):
+    """`shown` — страница покажет текст сразу, не свёрнутым."""
+    return {"title": title, "text": text.expandtabs(4).replace("\xa0", " "), "open": shown}
 
 
 def _hidden(text):
@@ -179,6 +181,7 @@ class Planning(engine.Engine):
     `human` — `web.Hub`: кроме договора консоли нужны `choose`, `survey`, `approve`."""
 
     book = None                                               # запись о сессии, пока она не закрыта
+    repo_made = staticmethod(lambda: None)                    # окно обновляет здесь первую проверку
 
     @property
     def refusals(self):                                       # свойство: `manifest_guard` сам импортирует этот модуль
@@ -221,6 +224,7 @@ class Planning(engine.Engine):
         made = subprocess.run(["git", "-C", self.project, "init", "-q"], capture_output=True, timeout=60)
         if made.returncode:
             raise engine.Stop("git init не вышел: " + run_land.last_line(made.stderr.decode("utf-8", "replace")))
+        self.repo_made()                                      # до слов: по ним страница перечитывает состояние
         self.say("Репозиторий создан.")
         files = [path for _, path in aside.changed(self.project)]
         if not files:
@@ -454,22 +458,28 @@ class Planning(engine.Engine):
         if book["step"] == "ready":
             return book["prompt"]
         wait = (run_core.read(self.base) or {}).get("waiting")
-        whole = book["step"] == "replied" and book["ended"] == "done"
-        if not whole:
-            self.say("Ход планировщика оборвался%s. Запуск засчитан потраченным." % (
-                " (%s)" % (book["text"] or book["ended"])[:500] if book["step"] == "replied" else ""))
-            asked = book.get("asked")
-            if asked and (None in asked["answers"] or not wait or wait.get("kind") == "briefing"):
-                self._ask_rest()
-                return GO_ON + " Ответы пользователя на твои вопросы:\n" + "\n".join(
-                    "- %s\n  %s" % (q.get("question", ""), a) for q, a in zip(asked["questions"], asked["answers"]))
-            if not wait:
-                return GO_ON if book["session"] else book["prompt"]
+        if book["step"] == "replied" and book["ended"] == "done":
+            return self._card(wait, book["text"])
+        self.say("Ход планировщика оборвался%s. Запуск засчитан потраченным." % (
+            " (%s)" % (book["text"] or book["ended"])[:500] if book["step"] == "replied" else ""))
+        again = GO_ON + book["prompt"].removeprefix(GO_ON)    # дошло ли задание до модели, не узнать: слова человека — в нём
+        asked = book.get("asked")
+        if asked and (None in asked["answers"] or not wait or wait.get("kind") == "briefing"):
+            self._ask_rest()
+            return again + "\n\nОтветы пользователя на твои вопросы:\n" + "\n".join(
+                "- %s\n  %s" % (q.get("question", ""), a) for q, a in zip(asked["questions"], asked["answers"]))
+        if not wait:
+            return again if book["session"] else book["prompt"]
+        words = self._card(wait, "")
+        return words and again + "\n\n" + words
+
+    def _card(self, wait, text):
+        """Карточка того, чем кончился ход, → задание следующего; None — план утверждён."""
         if wait and wait.get("kind") == "spec":
             return self._spec()
-        if wait and wait.get("kind") == "plan" or whole and not wait and self._ready():
+        if wait and wait.get("kind") == "plan" or not wait and self._ready():
             return self._sign(wait)
-        return self._talk(wait, book["text"] if whole else "")
+        return self._talk(wait, text)
 
     @staticmethod
     def _close_wait(base):
@@ -505,7 +515,7 @@ class Planning(engine.Engine):
         words = {"deferred": "отложено", "dropped": "снято"}
         return _doc("Отложенные и снятые требования: %d" % len(rows), "\n".join(
             "%s — %s: %s\n  Основание: %s" % (r["id"], words[r["status"]], r["quote"], r["why"].strip(" —-") or "не названо")
-            for r in rows) or "Нет: в работе все требования.")
+            for r in rows) or "Нет: в работе все требования.", shown=bool(rows))
 
     def _files(self, names):
         return [_doc(name, (self._run_folder() / name).read_text(encoding="utf-8-sig", errors="replace"))

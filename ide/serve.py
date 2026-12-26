@@ -85,7 +85,7 @@ class App:
                 isinstance(task, str) and isinstance(model, str) and model in plan.PLANNERS):
             return {"ok": False, "error": "bad-request"}
         if name == "check":                                    # модель не вызывается, прогон не нужен
-            self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]
+            self._check()
             return {"ok": True}
         with self.lock:
             if name == "stop":
@@ -105,6 +105,9 @@ class App:
             self.thread.start()
             return {"ok": True}
 
+    def _check(self):
+        self.checks = [{"name": n, "ok": ok, "todo": todo} for n, ok, todo in firstrun.check(self.project, self.find)]
+
     def wake(self):
         """Планирование прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""
         if self.state()["phase"] == "planning":
@@ -115,6 +118,7 @@ class App:
         try:
             self.engine = plan.Planning(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
             self.engine.spent = self.spent                     # расход — за всё время окна
+            self.engine.repo_made = self._check
             code = self.engine.run(**call)
         except Exception as exc:
             self.hub.say("стоп: сбой IDE (%s: %s)" % (type(exc).__name__, exc))
