@@ -106,3 +106,12 @@
 - `Permits.grant(..., opus=False)` — opus только для plan; `Launch.opus`. `Executor.run(..., choose, survey, opened)`.
 - Кнопки `check`, `repo`, `plan`; в `/api/state` — `phase`, `checks`, `repo`, `planners`; `tokens` и `usd` бывают null.
 - Оговорки: консольный `ide/run.py` собирает без утверждения плана; план из чата с замечанием возвращают в чате.
+
+### T04 — таблица плана и запуск
+
+- `views.plan_rows(project) -> [dict(id,title,difficulty,model,effort,advised_model,advised_effort,reviewer,reason,status)]`; `views.COLUMNS`.
+- `run_moves.route_ticket(base, ids, model=, effort=, reason=, planned=True)`; `route_to(..., planned=False)`.
+- `engine.route(state, tk, text) -> (model, effort, opus)`; `engine.advice(text) -> (model, effort)`; `engine.defaults(state) -> limits`; `engine.Routes(): lock, pending {(run_id, ticket): (model, effort)}`; `Engine.routes`, `Engine.limits`, `Engine.write_routes()`.
+- `POST /api/action {"name":"route","ticket","model","effort"}` -> ok | bad-request | started | текст отказа движка; `{"name":"build","limits"?:{runs,minutes,tokens,usd,hours}}`.
+- `/api/state`: у тасков `difficulty, model, effort, advised_model, advised_effort, reviewer, reason, pending{model,effort}|null`; `choices{models,efforts}|null`; `limits{...}|null`.
+- Отложенная правка строки живёт в памяти окна.
