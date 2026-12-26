@@ -39,7 +39,7 @@
 - IDE: коммит, который нельзя закрыть, останавливает всю сборку; после сбоя следующий запуск получает лишь часть суммы
 - Ядро: посадка из чата не замечает посторонний коммит самой проверки; на Linux и macOS отцепившийся процесс с открытым выводом даёт отказ
 - Тесты IDE на Windows оставляют в Temp тысячи папок «ide test *»; полная проверка идёт около 11 минут
-- Мигают: `test_ide_probe` (чтение `calls.jsonl`), `test_dashboard_actions…exactly_one_wins`, `test_ap.Run.test_resolved_blocker_cannot_be_accepted_on_old_ticket_commit`, `test_ap_audit.Server.test_control_characters…`, `test_ap.Run.test_run_log_gets_a_line_for_every_event_kind` (вероятно, `verified_commit` в `run_moves.py` за 10 с не дождался git и вернул «коммита нет»; не доказано)
+- Мигают: `test_ide_probe` (чтение `calls.jsonl`), `test_dashboard_actions…exactly_one_wins`, `test_ap.Run.test_resolved_blocker_cannot_be_accepted_on_old_ticket_commit`, `test_ap_audit.Server.test_control_characters…`, `test_ap.Run.test_run_log_gets_a_line_for_every_event_kind` (вероятно, `verified_commit` в `run_moves.py` за 10 с не дождался git и вернул «коммита нет»; не доказано), `test_ide_web.Door.test_a_post_needs_origin_json_and_a_small_body` (WinError 10053: при `Content-Length: -1` `reply` в `ide/web.py` не дочитывает тело)
 - Тест посадки может читать настоящую `~/.shopfloor` (`tests/test_one_command.py:306`)
 - `ide/probe.py`: экзотические флаги `git clone` проходят проверку команд
 - `Целевая проверка` берётся из файла таска без сверки отпечатка; `finish` с красной полной проверкой не снимается даже `--by-user`
@@ -50,3 +50,4 @@
 ## Правки без Shopfloor
 
 - 2026-12-26: окно IDE не предлагает утвердить план с сброшенными G1/G2; набранное во время сборки — слова пользователя; меньше ложных секретов перед коммитом и в списке первого коммита (`ide/plan.py`). Живьём не проверено.
+- 2026-12-26: сверка IDE сравнивает у ссылки `index.html` → `dashboard.html` только цель (на Linux и macOS запись дашборда останавливала планировщика); план окна без непустого брифа не утверждается (`ide/watch.py`, `ide/plan.py`).

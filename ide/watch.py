@@ -370,6 +370,9 @@ def _runs(before, project, expected):
     """(`.shopfloor/` из снимка, сейчас) без того, что вправе поменяться. `expected` — {путь: [sha256]}, записи
     самого ядра: не в счёт только файл ровно с таким содержимым."""
     old, new = dict(before["shopfloor"]), _tree(os.path.join(project, brand.FOLDER), _moving)
+    for side in (old, new):     # ссылка `bootstrap` на дашборд (Linux, macOS): цель пишет ядро — сверяется только путь
+        if str(side.get("index.html")).startswith("l:dashboard.html:"):
+            side["index.html"] = "l:dashboard.html"
     for key, written in expected.items():
         sha = content(new.get(key))
         if sha and sha in written:                          # убранный файл и ссылка на его месте — изменения

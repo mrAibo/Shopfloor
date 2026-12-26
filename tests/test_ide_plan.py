@@ -106,7 +106,8 @@ def write_plan(title="Таск 1"):
 
 # правка проверенного плана сбрасывает G1 и G2: планировщик повторяет сверку и отметку спецификации
 REDONE = [{"ap": "coverage found=0 fixed=0 deferred=0 --no-serve"}, {"ap": "stage spec done --no-serve"}]
-SPEC_TURN = [*write_spec(), wait("spec"), end("Спецификация готова")]
+BRIEF_FILE = {"write": ["RUN/2026-01-01-brief.md", TASK + "\n"]}
+SPEC_TURN = [BRIEF_FILE, *write_spec(), wait("spec"), end("Спецификация готова")]
 PLAN_TURN = [*write_plan(), wait("plan"), end("План готов")]
 
 
@@ -212,7 +213,7 @@ class Case(unittest.TestCase):
             shutil.copytree(source, copy, ignore=shutil.ignore_patterns("state.lock"))
         project = self.top / "kept project"
         shutil.rmtree(project, True)
-        shutil.copytree(self.base, project)
+        shutil.copytree(self.base, project, symlinks=True)          # index.html на Linux и macOS — ссылка
         room = Path(self.record()["room"])
         self.app.shutdown(20)
         self.assertFalse(self.app.running)
@@ -220,7 +221,7 @@ class Case(unittest.TestCase):
             shutil.rmtree(source, onerror=lab._writable)
             shutil.copytree(copy, source)
         shutil.rmtree(self.base, onerror=lab._writable)
-        shutil.copytree(project, self.base)
+        shutil.copytree(project, self.base, symlinks=True)
         self.calls_before = len(self.claude.sessions())
         self.open_window()
         return room
@@ -302,6 +303,17 @@ class Way(Case):
         self.assertIn("stage spec done", self.prompts()[-2])                    # замечание — с тем, что повторить
         self.assertIn("G1, G2", self.prompts()[-1])
         self.assertEqual([self.state()["gates"][g]["ok"] for g in ("G1", "G2", "G3")], [True] * 3)
+
+    def test_a_plan_without_a_brief_is_not_approved(self):
+        """Без брифа приёмке не с чем сверять: отказ нужен до оплаченной сборки, а не после неё."""
+        blank = {"write": [BRIEF_FILE["write"][0], " \n"]}
+        self.turns([*write_spec(), wait("spec"), end()], PLAN_TURN, [blank, wait("plan"), end()],
+                   [BRIEF_FILE, wait("plan"), end()])
+        self.rules["План не сходится"] = "запиши задачу в бриф"
+        self.done(self.begin())
+        self.assertEqual([c["options"] for c in self.cards("План не сходится")], [[], []])
+        self.assertEqual([("*-brief.md" in p) for p in self.prompts()[-2:]], [True, True])
+        self.assertTrue(plan.approved(self.project))
 
     def test_the_card_lists_deferred_and_dropped_rows_with_the_reason(self):
         self.turns(SPEC_TURN, PLAN_TURN)

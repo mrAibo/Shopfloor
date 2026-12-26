@@ -789,6 +789,8 @@ class Planning(engine.Engine):
         if red:                                               # с такими ядро сборку не сдаст
             found.append(ui.GATES_RED % ", ".join(red))
         found += run_core.plan_problems(state, run)
+        if not any(p.read_text(encoding="utf-8-sig", errors="replace").strip() for p in briefs(run)):
+            found.append(ui.NO_PLAN_BRIEF)
         if not run_land.full_check_command(self.base, state):
             found.append(ui.NO_FULL_CHECK)
         return found + [ui.SECRET_FILE % path.relative_to(run).as_posix()

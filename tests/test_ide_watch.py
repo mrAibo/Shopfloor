@@ -160,6 +160,18 @@ class Compare(Watched):
             self.put(rel, "x\n")
             self.assertTrue(any(rel.split("/")[-1] in line for line in self.compare(before).fatal), rel)
 
+    def test_a_dashboard_link_is_compared_by_its_target_only(self):
+        """`bootstrap` на Linux и macOS делает index.html ссылкой: запись дашборда ядром — не подмена ссылки."""
+        to, real = ["dashboard.html"], watch.link_target
+        self.put(".shopfloor/index.html", "было\n")
+        with mock.patch.object(watch, "link_target",
+                               lambda path: to[0] if os.path.basename(path) == "index.html" else real(path)):
+            before = self.take()
+            self.put(".shopfloor/index.html", "стало\n")          # содержимое цели за ссылкой
+            self.assertEqual(self.compare(before).fatal, [])
+            to[0] = "чужое.html"
+            self.assertEqual(self.compare(before).fatal, [".shopfloor, изменён: index.html"])
+
     def test_the_ide_folder_and_the_closed_list(self):
         self.put("permits.json", "{}", top=self.home)
         for path in (self.home / "permits.json", self.home / "journal.jsonl", self.home.parent / "closed.txt",
