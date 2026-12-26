@@ -1429,67 +1429,122 @@ def _read_tool(ctx, tool, data):
         return _read(ctx, path, True)
     if tool == "Glob":
         found = [_read(ctx, path, True)]
-        pattern = str(data.get("pattern") or "")
-        if os.path.isabs(shell.native(pattern)) or ".." in pattern:
-            prefix = re.split(r"[*?\[{]", pattern)[0] or "."
-            found.append(_read(ctx, os.path.join(_full(path, ctx.cwd)[0], shell.native(prefix)), True))
+        for pattern in _braces(str(data.get("pattern") or "")):
+            if os.path.isabs(shell.native(pattern)) or ".." in pattern:
+                prefix = re.split(r"[*?\[{]", pattern)[0]
+                found.append(_read(ctx, os.path.join(_full(path, ctx.cwd)[0], shell.native(prefix or ".")), True))
+                if ".." in pattern[len(prefix):]:            # после маски `..` ведёт неизвестно куда
+                    found.append(_ask(OUTSIDE))
         return _worst(found)
     globs = re.findall(r"(?:\{[^{}]*\}|[^\s,{}])+", str(data.get("glob") or ""))
     types = (str(data["type"]),) if data.get("type") else ()
     return _search(ctx, [path], _Filter(globs=tuple(globs), types=types))
 
 
-# чем приёмка ставит и запускает проект: только это она может спросить у человека
+# Приёмка. Здесь белый список: что не узнано — «нельзя», а не вопрос. Новую форму добавлять в него только с тестом.
 STARTERS = frozenset("npm npx pnpm yarn bun node deno pip pip3 uv poetry pipenv pytest make go cargo dotnet mvn gradle docker "
-                     "docker-compose bundle ruby php java flask uvicorn curl".split())
-INTERPRETERS = ("node", "bun", "ruby", "php")               # и python: сразу за ними бывает код строкой
-CODE_FLAG = re.compile(r"-\w*[cepr]\w*|--(eval|print)(=.*)?")
-CODE = re.compile(r"[()$`;|&<>{}]|%\w+%")
+                     "docker-compose bundle ruby php flask uvicorn curl".split())      # чем ставят и запускают проект
+INTERPRETERS = ("node", "bun", "deno", "ruby", "php")      # и python
+MODULES = ("pip", "venv", "http.server", "flask", "uvicorn", "pytest", "unittest", "streamlit", "django")   # и модули копии
+LOCAL = r"(?:localhost|127\.0\.0\.1)(?::\d+)?(?:[/?][\w./%?=&+-]*)?"
+SEPARATOR = r"[\s'\",;:=@+]"
+PLAIN = re.compile(r"[\w .,:=@+^'\"!/\\?&-]*")            # аргумент запуска; `(`, `$`, `;` и прочее — уже код
+CODE_FLAG = re.compile(r"-[A-Za-z]*[cep].*|exec")          # `npx -c`, `tsx -e`, `ts-node -p`, `bun exec`
+CODE_OPTION = re.compile(r"--(eval|print|call|exec|command)\b.*")
+CURL_BARE = re.compile(r"-[sSifLvI]+|--(silent|show-error|include|fail|location|verbose|head)")
+CURL_VALUE = ("-X", "-H", "-d", "-o", "-m", "--request", "--header", "--data", "--data-raw", "--json", "--output", "--max-time")
+DOCKER = re.compile(r"(compose )?(up|down|build|ps|logs|stop|start|pull)( .*)?"
+                    r"|run (-d |--rm |-p \d+:\d+ |--name [\w-]+ )*\w[\w./:-]*")      # у `run` — только образ, без команды
+GLOB = re.compile(r"[\w\s.*?{},/!-]*")
 
 
 def _at_home(ctx, word):
-    """Слово — путь внутри копии или временной папки."""
+    """Настоящий путь слова — внутри копии, временной папки или навыка."""
     real = _full(word, ctx.cwd)[1]
-    return _inside(ctx, real) or bool(ctx.scene.scratch) and not _network(real) and _under(real, ctx.scene.scratch)
+    return not _network(real) and any(_under(real, p) for p in (ctx.root, ctx.scene.scratch, SKILL) if p)
 
 
-def _leads_out(ctx, word):
-    """Есть ли где-то в слове путь за пределы копии: и после `=`, `:`, `@`, и слитно с ключом. Лишнее «да» безопасно."""
-    text = re.sub(r"https?://[^\s'\"]*", "", word).replace("\\", "/")
-    for folder in filter(None, (ctx.root, ctx.scene.scratch)):      # своя папка полным путём: в нём бывают пробелы
+def _outward(ctx, word):
+    """Есть ли в слове путь за пределы копии — в любом его месте. Можно только относительное имя, полный путь к своей папке
+    и адрес своего сервера, и только отдельной частью слова: в ключе со слитным значением `/` и `:` не бывает."""
+    text = word.replace("\\", "/")
+    if re.search(r"\.\.|[~{}]|(file|data):", text, re.I):
+        return True
+    for folder in filter(None, (ctx.root, ctx.scene.scratch, SKILL)):      # в полном пути бывают пробелы: до деления
         drive, rest = os.path.splitdrive(folder.replace("\\", "/"))
         start = "(?:%s|/%s)" % (drive, drive[0]) if re.fullmatch("[A-Za-z]:", drive) else re.escape(drive)
-        text = re.sub(start + re.escape(rest) + r"(?=[/:,;'\"]|$)", ".", text, flags=re.I if os.name == "nt" else 0)
-    if re.search(r"\.\.(/|$)|~|(?<![A-Za-z])[A-Za-z]:(?!/)\w*[A-Za-z]", text):
+        text = re.sub(r"(^|%s)%s%s(?=/|%s|$)" % (SEPARATOR, start, re.escape(rest), SEPARATOR), r"\1.", text,
+                      flags=re.I if os.name == "nt" else 0)
+    text = re.sub(r"(^|%s)https?://%s(?=%s|$)" % (SEPARATOR, LOCAL, SEPARATOR), r"\1.", text)
+    if re.search(r"(?<![\w.-])/|(?<!\w)[A-Za-z]:|(?:^|[\s'\",;=@])-[^\s'\",;=@]*:", text):
         return True
-    parts = [p for part in re.split(r"[\s'\"=,;:@<>(){}\[\]|&]+", text) for p in (part, re.sub(r"^-+[A-Za-z]?", "", part)) if p]
-    return any(not _at_home(ctx, p) for p in parts)
+    for part in filter(None, re.split(SEPARATOR, text)):
+        if part.startswith("-"):                           # `-Clink`: где кончаются ключи, не гадаем — судим каждый хвост
+            if "/" in part or part[1] != "-" and any(not _at_home(ctx, part[i:]) for i in range(1, len(part))):
+                return True
+        elif not _at_home(ctx, part):
+            return True
+    return False
 
 
-def _starts(ctx, command):
+def _runs_code(ctx, words):
+    """Интерпретатор в любом месте команды: сразу за ним — только файл или модуль копии."""
+    for i, word in enumerate(words):
+        base, rest = _base(word), words[i + 1:]
+        if base in SHELLS or base in AGENTS:
+            return True
+        python = PYTHON.fullmatch(base)
+        if not python and base not in INTERPRETERS or len(rest) == 1 and rest[0] in ("--version", "-V", "-v"):
+            continue
+        while python and rest and (re.fullmatch(r"-(3(\.\d+)?|[uB]+)", rest[0]) or rest[:2] == ["-X", "utf8"]):
+            del rest[:2 if rest[0] == "-X" else 1]
+        if python and rest[:1] == ["-m"] and len(rest) > 1:
+            path = os.path.join(ctx.cwd, *rest[1].split("."))
+            if rest[1] in MODULES or os.path.isdir(path) or os.path.isfile(path + ".py"):
+                continue
+        if not rest or rest[0].startswith("-") and not (base == "php" and rest[0] == "-S") or base == "deno" and rest[0] == "repl":
+            return True
+    return False
+
+
+def _curl(args):
+    """curl — только к своему серверу и только известными ключами, каждый отдельно от значения."""
+    i = 0
+    while i < len(args):
+        if args[i] in CURL_VALUE:
+            i += 1
+        elif not (CURL_BARE.fullmatch(args[i]) or re.fullmatch("(?:https?://)?" + LOCAL, args[i])):
+            return False
+        i += 1
+    return True
+
+
+def _starts(ctx, links, substitutions):
     """Одна понятная команда, которая ставит или запускает проект в своей копии."""
-    links, substitutions = shell.scan(command)
-    if len(links) != 1 or substitutions or not _at_home(ctx, ctx.cwd):
+    if len(links) != 1 or substitutions or not _at_home(ctx, ctx.cwd) or any(_write(ctx, t) != ALLOW for t in links[0].targets):
         return False
     words = list(links[0].words)
-    if any(_leads_out(ctx, w) for w in words[1:] + [w for w in words[:1] if ASSIGN.match(w)]) or any(
-            _write(ctx, t) != ALLOW for t in links[0].targets):
-        return False
     while words and ASSIGN.match(words[0]):
-        del words[0]
+        if not PLAIN.fullmatch(words.pop(0)):
+            return False
     if not words:
         return False
     name, args, base = words[0], words[1:], _base(words[0])
-    if "/" in name or "\\" in name:                        # у `.venv/bin/python` цель ссылки снаружи: важно, где она сама
-        known = _under(_full(name, ctx.cwd)[0], ctx.root) and base not in (
-            WRAPPERS | READERS | set(SHELLS + CHANGERS + SEARCHERS))
-    else:
-        known = base in STARTERS or PYTHON.fullmatch(base)
-    if not known or base == "curl":
-        return bool(known)
-    flags = args[:next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))]
-    return not (any(a == "-" or CODE.search(a) or _base(a) in SHELLS for a in args)
-                or (base in INTERPRETERS or PYTHON.fullmatch(base)) and any(CODE_FLAG.fullmatch(f) for f in flags))
+    if "/" in name or "\\" in name:                        # у `.venv/bin/python` цель ссылки снаружи: важна сама папка
+        if not _at_home(ctx, os.path.dirname(_full(name, ctx.cwd)[0])) or base in (
+                WRAPPERS | READERS | set(SHELLS + CHANGERS + SEARCHERS)):
+            return False
+    elif base not in STARTERS and not PYTHON.fullmatch(base):
+        return False
+    if base == "curl":
+        return _curl(args)
+    if base in ("docker", "docker-compose") and not DOCKER.fullmatch(
+            " ".join((["compose"] if base == "docker-compose" else []) + args)):
+        return False
+    # у pip, pytest, make, docker и у скрипта проекта такие ключи значат другое
+    launcher = not (PYTHON.fullmatch(base) or base in ("node", "ruby", "php", "pip", "pip3", "pytest", "make", "docker", "docker-compose"))
+    return (all(PLAIN.fullmatch(a) and a != "-" and not CODE_OPTION.fullmatch(a) for a in args)
+            and not (launcher and any(CODE_FLAG.fullmatch(a) for a in args)) and not _runs_code(ctx, words))
 
 
 def _blind(scene, tool, data):
@@ -1499,10 +1554,21 @@ def _blind(scene, tool, data):
         return _deny("приёмка навыки не вызывает")
     scene = scene._replace(role="executor")
     got = _decide(scene, tool, data)
-    if got.verdict != "ask" or tool == "Bash" and _starts(_context(scene), data["command"]):
-        return got
-    return _deny("приёмка работает только в своей копии проекта; команда — одна, простая, без кода в строке: установка или "
-                 "запуск проекта. Файлы читай инструментом Read, пиши — Write")
+    fine = got.verdict == "allow"
+    if tool in SHELL_TOOLS and got.verdict != "deny":
+        ctx = _context(scene)
+        links, substitutions = shell.scan(data["command"])
+        # программу, названную путём, судит `_starts`; у остального путь наружу закрывает и чтение
+        words = [w for link in links for i, w in enumerate(link.words)
+                 if ASSIGN.match(w) or i and not all(ASSIGN.match(x) for x in link.words[:i])]
+        inside = not any(_outward(ctx, w) for w in words + [t for link in links for t in link.targets])
+        fine = inside and (fine or tool == "Bash" and _starts(ctx, links, substitutions))
+    elif tool == "Glob":
+        pattern = str(data.get("pattern") or "")
+        fine = fine and bool(GLOB.fullmatch(pattern)) and not any(re.search(r"\.\.|^\s*/", p) for p in _braces(pattern))
+    return got if fine or got.verdict == "deny" else _deny(
+        "приёмка работает только в своей копии проекта. Команда — одна, простая: установка или запуск; пути — относительные; "
+        "без кода в строке; curl — только к localhost, тело запроса — файлом (`-d @body.json`). Файлы — Read и Write")
 
 
 def _context(scene):
