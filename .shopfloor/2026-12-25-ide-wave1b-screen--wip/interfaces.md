@@ -123,3 +123,11 @@
 - Права: роль `acceptance`; в `manual` `finish` из сессии закрыт без ответа `accept`. Записи `<IDE>.run/review.json`, `acceptance.json`.
 - `/api/state`: `landed`, `waiting.here`; новая карточка `approve` «Принять сдачу» (только `manual`); новых действий в `/api/action` нет.
 - После ремонта T05: `Scene.round`, `Task.round: int = 0`; ревью не делает `finish`, `tests`, `ticket … done|review|repair`; `blind` — пока `blindRounds < round`; у `acceptance` всё, что было бы «спросить», — «нельзя», кроме одной простой команды запуска внутри копии; `review.json`: `was`, `landing`, `kept`; `/api/state` `landed` = `{result, report, caveats}`.
+
+### T06 — результат и слова пользователя
+
+- `GET /api/ticket?ticket=NN` → `{files, diff, tests, commit}`; `POST /api/words {kind: drop|reset|finish, ident, text}`; действие `open {path}`.
+- `/api/state.report` = `{requirements:[{id,quote,status,why}], empty, start, by_user} | null`.
+- `views.ticket_detail(project, ident)`, `views.report(project)`, `views.open_file(project, path)`, `views.ViewError`; `words.apply(app, kind, ident, text)`, `words.Said(plan.Planning)`; `review.drop(e, ident, prompt)`, `review.land_as_is(e, words)`; `report.md` обязан иметь раздел «**Запустить:**».
+- После ремонта T06: `manifest_guard.dropping(project, ident, words)`, `left(project)`, `forget(project, back=False)`, `violations(before, after, words, approved, drops=())`; `review.drop(e, ident="", words="", prompt="")`, `review.replan(e)`; на Linux без VS Code — `views.EDITORS`, не `xdg-open`.
+- После второго ремонта T06: отмена снятия только пока ход не начинался; `manifest_guard.forget(project)` без `back`; `review.replan` удалена.
