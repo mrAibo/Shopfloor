@@ -140,6 +140,14 @@ class Cards(unittest.TestCase):
             thread.join(5)
             self.assertEqual(result, [value])
 
+    def test_only_auto_is_the_main_button_of_a_question(self):
+        thread, result = aside(self.hub.ask, "Как?", ["Авто", "Спрашивать", "нет"])
+        card = wait_for(lambda: self.card()["card"] in self.hub.cards and self.card(), 5)
+        self.assertEqual([o.get("main", False) for o in card["options"]], [True, False, False])
+        self.hub.answer(card["card"], "Авто")
+        thread.join(5)
+        self.assertEqual(result, ["Авто"])
+
     def test_what_was_said_before_a_question_is_on_its_card(self):
         self.hub.say("старое")
         self.hub.feed("Read: a.py")                      # модель пошла работать: прежнее к вопросу не относится
@@ -882,6 +890,12 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   out.approve.none = flags();
   await tab.get("start").on.click();
   out.approve.resume = [tab.get("start").textContent, posts.at(-1)];
+  // согласие: жирным только вопрос, пояснения пунктами, «Авто» — основная кнопка
+  tab = await open([{seq: ++seq, kind: "card", at: 1, data: {card: seq, type: "ask", question: "Согласен?\n• первый\n• второй",
+    header: "", options: [{label: "Авто", description: "", main: true}, {label: "нет", description: ""}], multi: false, context: []}}]);
+  const cards = tab.get("cards");
+  out.consent = {title: cards.querySelector("h2").textContent, points: cards.querySelectorAll("li").map((x) => x.textContent),
+                 main: cards.querySelectorAll("button").map((b) => b.className === "main")};
   // таблица плана: смена модели и запуск только со всеми пределами
   const row = {id: "02", title: "<b>т</b>", status: "pending", why: "", difficulty: "normal", model: "sonnet", effort: "medium",
                advised_model: "haiku", advised_effort: "high", reviewer: "", reason: "потому", pending: null};
@@ -918,7 +932,7 @@ class Drafts(unittest.TestCase):
         cls.seen = json.loads(r.stdout)
 
     def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
-        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve", "table")}, {
+        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve", "table", "consent")}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
 
@@ -934,6 +948,9 @@ class Drafts(unittest.TestCase):
             "open": [True, False, True], "doc": "spec.md<b>x</b>", "clean": [["Утвердить план", False], ["Вернуть с замечанием", True]],
             "typed": [["Утвердить план", True], ["Вернуть с замечанием", False]], "sent": "поправь",
             "none": [["Вернуть с замечанием", True]], "resume": ["Продолжить планирование", {"name": "plan"}]})
+
+    def test_the_consent_card_is_a_bold_question_points_and_a_main_auto(self):
+        self.assertEqual(self.seen["consent"], {"title": "Согласен?", "points": ["первый", "второй"], "main": [True, False]})
 
     def test_the_plan_table_changes_a_row_and_starts_only_with_every_limit(self):
         self.assertEqual(self.seen["table"], {

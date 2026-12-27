@@ -235,7 +235,7 @@ class Engine:
         self.human.say(run_core.redact_secrets(str(text))[0])
 
     def _say_lines(self, lines):
-        """Строки, на которые человек ответит «да» → спрятано ли в них что-то (секрет); прячется только значение."""
+        """Строки, на которые человек даст согласие → спрятано ли в них что-то (секрет); прячется только значение."""
         hidden = False
         for line in lines:
             shown = run_core.mask_secrets(str(line))

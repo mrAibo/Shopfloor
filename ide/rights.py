@@ -107,7 +107,9 @@ CODE_ASKS = re.compile(                                  # сеть, запус�
     r"\b(?:subprocess|socket|urllib|requests|httpx|aiohttp|ftplib|smtplib|webbrowser|ctypes|pip|ensurepip)\b"
     r"|\bhttp\.(?:client|server)\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile|remove)\b"
     r"|\b(?:rmtree|unlink|rmdir|removedirs|send2trash)\b"
-    r"""|\bexpanduser\b|\bPath\.home\b|\.\.[/\\]|['"](?:[A-Za-z]:[/\\]|/\w|~)""")
+    r"""|\bexpanduser\b|\bPath\.home\b|\.\.[/\\]""")
+CODE_PATHS = re.compile(                                 # полный путь в кавычках: диск, `/…`, сеть, `~` — судится по месту
+    r"""(['"])((?:[A-Za-z]:[/\\]|~|/\w|[/\\]{2,}(?=(?:[\w.$-]{2,}|[?.])[/\\]))(?:(?!\1)[^\n])*)""")
 CODE_WRITES = re.compile(                                # запись из кода строкой: ревью и планировщику — вопрос
     r"""\b(?:write_text|write_bytes|shutil\.\w+|os\.(?:rename|replace))\b"""
     r"""|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]""")
@@ -1151,6 +1153,24 @@ def _auto_run(ctx, args):
     return _worst(found)
 
 
+def _code_path(ctx, path):
+    """Полный путь, записанный в коде: в проекте и своей временной папке — можно, остальное — вопрос, ключ — «нельзя»."""
+    drive = bool(re.match(r"[A-Za-z]:", path))
+    if path.startswith("~") or _network(path) or drive != (os.name == "nt"):    # `/c/…` в коде Python — не диск C:
+        return _ask(OUTSIDE)
+    lexical, real = _full(path, ctx.cwd)
+    if _is_key(lexical, real):
+        return _deny(KEY_REFUSED)
+    if _scratched(ctx, real):
+        return ALLOW
+    if not _inside(ctx, real):
+        return _ask(OUTSIDE)
+    kept = set(brand.FOLDERS) | {".git"}
+    if any(kept & set(_segments(os.path.relpath(p, ctx.root))) for p in (lexical, real)):
+        return _ask("в коде путь в папку прогона или .git/")
+    return ALLOW
+
+
 def _auto_code(ctx, code, args):
     found = [_act(ctx), _mentions(code), _auto_run(ctx, args)]
     if CODE_TOOLS.search(code):
@@ -1159,6 +1179,7 @@ def _auto_code(ctx, code, args):
         real = _full(literal, ctx.cwd)[1]
         if not _network(real) and os.path.isfile(real) and _is_key(real):
             found.append(_deny(KEY_REFUSED))
+    found += [_code_path(ctx, match[2]) for match in CODE_PATHS.finditer(code)]
     if CODE_ASKS.search(code) or ctx.scene.role != "executor" and CODE_WRITES.search(code):
         found.append(_ask("в коде видны сеть, запуск программ, удаление, запись или выход из проекта"))
     return _worst(found)

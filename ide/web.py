@@ -82,7 +82,8 @@ class Hub:
         """Один из `options`."""
         shown = [clean(o) for o in options]
         return options[shown.index(self._wait([self._card("ask", question, shown, docs=docs, options=[
-            {"label": label, "description": ""} for label in shown])])[0])]
+            dict({"label": label, "description": ""}, **({"main": True} if label == ui.AUTO else {}))
+            for label in shown])])[0])]
 
     def text(self, question):
         """Строка человека; «» — пустой ответ."""

@@ -272,6 +272,26 @@ class Live(Case):
                    auto=True, scratch=str(self.scratch))
         self.table("ask", ["rm %s/a.txt" % scratch], auto=False, scratch=str(self.scratch))
 
+    def test_auto_judges_a_full_path_in_code_by_its_place(self):
+        project, scratch, other = self.project.as_posix(), self.scratch.as_posix(), (self.top / "other").as_posix()
+        kw = dict(auto=True, scratch=str(self.scratch))
+        live = 'cd %s && python -I -c "import sys; sys.path.insert(0,\'%s\'); %s"'
+        uses = ("import todo; print(todo)", "import todo; todo.main(['--file', 'e.json', 'add', 'x'])",
+                "import todo, os; print(os.path.exists('%s/a.txt'))" % scratch)
+        inside = [live % (scratch, project, use) for use in uses]
+        if os.name == "nt":                                  # обратные косые: в коде одна или две
+            back = str(self.project)
+            inside += ["python -c 'import sys; sys.path.insert(0, r\"%s\")'" % back,
+                       "python -c 'import sys; sys.path.insert(0, \"%s\")'" % back.replace("\\", "\\\\")]
+        self.table("allow", inside, **kw)
+        code = "python -c \"open('%s')\""
+        self.table("ask", [live % (scratch, other, "import todo"), code % (project + "/../x"), code % (project + "/.."),
+                           code % (project + "/.shopfloor/2026-01-01-x/spec.md"), code % "~/notes.txt", code % "/etc/hosts",
+                           code % "//server/share/x", "python -c 'open(r\"\\\\server\\share\\x\")'",
+                           code % ("C:/Windows/win.ini" if os.name == "nt" else "C:/x")], **kw)
+        self.table("deny", [code % (project + "/.env"), code % (project + "/.git/config"),
+                            code % (scratch + "/key.pem"), code % (project + "/.shopfloor/state.js")], **kw)
+
     def test_auto_still_asks_and_refuses(self):
         scratch = self.scratch.as_posix()
         kw = dict(auto=True, scratch=str(self.scratch))

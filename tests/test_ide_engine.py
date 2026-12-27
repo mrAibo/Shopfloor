@@ -285,6 +285,10 @@ class LiveRun(Case):
                 self.assertEqual(options, ["Авто", "Спрашивать", "нет"])
                 for part in ("по умолчанию", "может больше, чем видно по команде", "приёмка без вопроса", "Файлы зависимостей"):
                     self.assertIn(part, question)
+                head, *points = question.split("\n• ")         # жирным в окне — только вопрос
+                self.assertTrue(head.endswith("Как работать агенту?"), head)
+                self.assertEqual((len(points) > 3, "\n" in head), (True, False))
+                self.assertNotIn("«да»", human.output())
                 self.assertEqual(sum("Согласен" in q for q, _ in seen), 1)
                 self.assertEqual(sum("Агент просит" in q for q, _ in seen), asked)
                 scene = self.claude.calls("scene")[0]["scene"]

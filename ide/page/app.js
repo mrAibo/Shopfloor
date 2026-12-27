@@ -68,11 +68,17 @@
 
   function drawCard(data) {
     const node = el("article", "card");
-    const title = el("h2", "", data.question);
+    const [question, ...points] = data.question.split("\n• ");   /* жирным — только вопрос, пояснения — пунктами */
+    const title = el("h2", "", question);
     title.id = "card-" + data.card;
     node.setAttribute("aria-labelledby", title.id);
     if (data.header) node.append(el("p", "quiet", data.header));
     node.append(title);
+    if (points.length) {
+      const list = el("ul", "points");
+      list.append(...points.map((point) => el("li", "", point)));
+      node.append(list);
+    }
     if (data.context.length) {
       const box = el("div", "context");
       box.append(el("p", "quiet", T.context), el("pre", "", data.context.join("\n")));
@@ -106,7 +112,7 @@
   function drawChoices(data, send) {
     const row = el("div", "choices");
     for (const option of data.options) {
-      const button = el("button", "", option.label);
+      const button = el("button", option.main ? "main" : "", option.label);
       button.type = "button";
       button.addEventListener("click", () => send(option.label));
       row.append(button);

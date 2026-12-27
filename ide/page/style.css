@@ -16,6 +16,7 @@ html { scrollbar-gutter: stable; }
 body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
 h1 { font-size: 1.3rem; margin: 0; }
 h2 { font-size: 1.05rem; margin: 0 0 .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.points { margin: 0 0 .6rem; padding-left: 1.2rem; overflow-wrap: anywhere; }
 h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 p { margin: .3rem 0; }
 .path, .quiet { color: var(--quiet); font-size: .9rem; overflow-wrap: anywhere; }
