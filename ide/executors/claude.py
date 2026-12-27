@@ -270,7 +270,7 @@ class Claude(Executor):
         """Один запуск → Outcome. `ask(вопрос, варианты)` — человек, None — спросить некого; `feed(строка)` — ход
         работы; `stop` — threading.Event; `choose(вопрос)` — карточка вопроса агента в форме `AskUserQuestion`,
         `survey(вопросы) -> ответы` — все вопросы одного вызова вместе; `opened(номер)` — сессия открылась;
-        `on_rate(поля) -> прервать ли` — пришло событие лимита подписки (`quota.fields`).
+        `on_rate(строка) -> прервать ли` — событие лимита подписки, по строке на окно (`quota.rows`).
         PermitError и ExecutorError — отказ до старта, модель не запускалась."""
         feed = feed or (lambda line: None)
         stop = stop or threading.Event()
@@ -302,11 +302,11 @@ class Claude(Executor):
 
         def rated(event):
             """Событие лимита подписки: запомнить по окнам и отдать `on_rate` → прервать ли ход."""
-            row = quota.fields(event)
-            if row is None:
-                return False
-            rates[row.get("rateLimitType", "")] = row
-            return bool(on_rate and on_rate(row))
+            stop = False
+            for row in quota.rows(event):
+                rates[row.get("rateLimitType", "")] = row
+                stop = bool(on_rate and on_rate(row)) or stop
+            return stop
         ended, problem, ready, session, final = None, "", False, None, False
         guard = claude_stream.ModelGuard(opus_main=task.opus)
         limit = min(TIME_LIMIT, launch.seconds)

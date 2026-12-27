@@ -685,14 +685,11 @@ class Engine:
         if self._money():
             return
         rows, now = self._rates(), self.clock()
-        last = quota.newest(rows)
+        last = quota.newest([r for r in rows if not r.get("unified")])
         if last and quota.overage(last) and not quota.stale(last, now) and not self.overage_ok:
             self._ask_overage()
-        found = quota.concern(rows, quota.reserve(self.side), now)
-        if found:
-            kind, row = found
-            if (kind, row.get("rateLimitType"), row.get("resetsAt")) not in self.allowed:
-                self._ask_rate(kind, row)
+        while found := quota.concern(rows, quota.reserve(self.side), now, self.allowed):      # окон может быть несколько
+            self._ask_rate(*found)
 
     def _ask_rate(self, kind, row):
         row = row or {}
@@ -700,7 +697,8 @@ class Engine:
         why = ui.RATE_WHY[kind] % (ui.RATE_NO_SHARE if share is None else ui.RATE_LEFT % round((1 - share) * 100))
         if self.human.ask(ui.RATE_ASK % (why, _when(row)), [ui.RATE_WAIT, ui.RATE_GO]) != ui.RATE_GO:
             raise Stop(ui.RATE_STOPPED % _when(row))
-        self.allowed.add((kind, row.get("rateLimitType"), row.get("resetsAt")))
+        for covered in ("rejected", "reserve", "warning") if kind == "rejected" else (kind,):
+            self.allowed.add(quota.key(covered, row))      # «кончился» и продолжают — об остатке того же окна не спрашивать
         self.pressed = True
 
     def _ask_overage(self):

@@ -748,7 +748,7 @@
       if (row.overage) parts.push(T.quotaOverage);
     }
     if (row.seen !== null) parts.push(T.quotaSeen + " " + moment(row.seen));
-    return name + ": " + parts.join(" · ");
+    return name + ": " + parts.filter(Boolean).join(" · ");
   }
 
   function drawQuota() {

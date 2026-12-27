@@ -6,6 +6,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import test_ide_engine as t
 import test_ide_executors as x
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide"))
 import quota  # noqa: E402
 import forecast  # noqa: E402
 import permits  # noqa: E402
+import strings_ru as ui  # noqa: E402
 
 PLAN_LOGIN = {"loggedIn": True, "authMethod": "claude.ai"}
 NOW = 1_900_000_000
@@ -27,6 +29,16 @@ def rate(status="allowed", **more):
     return {"rate": dict({"status": status, "resetsAt": RESET, "rateLimitType": "five_hour"}, **more)}
 
 
+def window(utilization, status="allowed", resets=RESET):
+    """Окно из `unifiedWindows`."""
+    return {"utilization": utilization, "resetsAt": resets, "status": status}
+
+
+def got(status="allowed", **more):
+    """Строки лимита из одного события."""
+    return [dict(row, seen=NOW) for row in quota.rows({"type": "rate_limit_event", "rate_limit_info": rate(status, **more)["rate"]})]
+
+
 REFUSED = [rate("rejected"), {"result": {"subtype": "success", "is_error": True, "result": "You've hit your limit"}}]
 
 
@@ -35,13 +47,58 @@ class Event(unittest.TestCase):
         event = {"type": "rate_limit_event", "rate_limit_info": {
             "status": "allowed", "utilization": 0.4, "resetsAt": "soon", "isUsingOverage": 1, "secretField": "x",
             "rateLimitType": "five_hour", "overageStatus": None}}
-        self.assertEqual(quota.fields(event), {"status": "allowed", "utilization": 0.4, "rateLimitType": "five_hour"})
+        self.assertEqual(quota.rows(event), [{"status": "allowed", "utilization": 0.4, "rateLimitType": "five_hour",
+                                              "unknown": ["secretField"]}])          # имя, без значения
         for bad in ({}, {"rate_limit_info": []}, {"rate_limit_info": {"utilization": 0.1}}, None):
-            self.assertIsNone(quota.fields(bad), bad)
+            self.assertEqual(quota.rows(bad), [], bad)
 
-    def test_without_a_share_there_is_no_data_and_percent_and_milliseconds_are_understood(self):
+    def test_a_full_week_is_seen_past_a_calm_five_hour_window(self):
+        rows = got(utilization=0.2, unifiedWindows={"five_hour": window(0.2), "seven_day": window(0.97, "allowed_warning")})
+        self.assertEqual([(r["rateLimitType"], r["utilization"], r.get("unified", False)) for r in rows],
+                         [("five_hour", 0.2, False), ("seven_day", 0.97, True)])
+        kind, row = quota.concern(rows, 10, NOW)
+        self.assertEqual((kind, row["rateLimitType"]), ("reserve", "seven_day"))
+        self.assertEqual([(r["window"], r["left"]) for r in quota.view(rows, NOW)], [("five_hour", 80), ("seven_day", 3)])
+
+    def test_the_top_fields_belong_to_their_window_only(self):
+        five, week = got("allowed_warning", isUsingOverage=True, rateLimitType="seven_day",
+                         unifiedWindows={"seven_day": window(0.5), "five_hour": window(0.1)})
+        self.assertEqual((five["rateLimitType"], five["status"], five["utilization"]), ("seven_day", "allowed_warning", 0.5))
+        self.assertEqual((week["rateLimitType"], week["status"], week["utilization"]), ("five_hour", "allowed", 0.1))
+        self.assertNotIn("isUsingOverage", week)
+        other, = got(unifiedWindows={"five_hour": window(0.3), "new_window": {"utilization": 0.4}})[1:]
+        self.assertEqual((other["rateLimitType"], other["status"]), ("new_window", ""))       # имя как есть
+
+    def test_more_than_the_whole_window_is_nothing_left_and_not_percent(self):
+        rows = got(utilization=1.02, unifiedWindows={"seven_day": window(1.02)})
+        self.assertEqual([r["left"] for r in quota.view(rows, NOW)], [0, 0])
+
+    def test_a_window_alone_refusing_is_the_reserve_and_not_the_end_of_the_limit(self):
+        rows = got(unifiedWindows={"seven_day": window(0.5, "rejected"), "overage": window(0.1)})
+        self.assertFalse(any(quota.exhausted(r) or quota.overage(r) for r in rows))
+        self.assertEqual(quota.concern(rows, 0, NOW)[0], "reserve")              # и при выключенном резерве
+
+    def test_without_the_field_or_with_another_shape_the_top_is_as_before(self):
+        plain = got(utilization=0.4)
+        self.assertEqual([(r["rateLimitType"], r.get("unknown")) for r in plain], [("five_hour", None)])
+        for bad, names in ((["five_hour"], ["unifiedWindows"]), ("x", ["unifiedWindows"]), (5, ["unifiedWindows"]),
+                           ({"seven_day": 0.9}, ["unifiedWindows.seven_day"]),
+                           ({"seven_day": {"utilization": "0.9", "weight": 2}},
+                            ["unifiedWindows.seven_day", "unifiedWindows.weight"])):
+            rows = got(utilization=0.4, unifiedWindows=bad)
+            self.assertEqual((len(rows), rows[0]["unknown"]), (1, names), bad)
+            self.assertIsNone(quota.concern(rows, 10, NOW))
+
+    def test_each_window_is_asked_about_on_its_own(self):
+        rows = got(utilization=0.95, unifiedWindows={"seven_day": window(0.97)})
+        first = quota.concern(rows, 10, NOW)
+        second = quota.concern(rows, 10, NOW, {quota.key(*first)})
+        self.assertEqual((first[1]["rateLimitType"], second[1]["rateLimitType"]), ("five_hour", "seven_day"))
+        self.assertIsNone(quota.concern(rows, 10, NOW, {quota.key(*first), quota.key(*second)}))
+
+    def test_without_a_share_there_is_no_data_and_milliseconds_are_understood(self):
         rows = [{"status": "allowed", "rateLimitType": "seven_day", "seen": NOW},
-                {"status": "allowed", "rateLimitType": "five_hour", "utilization": 25, "resetsAt": RESET * 1000,
+                {"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.25, "resetsAt": RESET * 1000,
                  "seen": NOW}]
         five, week = quota.view(rows, NOW)
         self.assertEqual((five["left"], five["resets"], week["left"], week["resets"]), (75, RESET, None, None))
@@ -131,6 +188,7 @@ class Money(x.Case):
         self.assertEqual(outcome.ended, "done")
         self.assertEqual([row.get("utilization") for row in seen], [0.4, None])
         self.assertNotIn("nothing", seen[0])
+        self.assertEqual(seen[0]["unknown"], ["nothing"])
 
     def test_a_refused_turn_ends_as_the_limit_and_not_as_a_crash(self):
         self.assertEqual(self.run_limited([], *REFUSED).ended, "rate")
@@ -197,6 +255,18 @@ class Build(t.Case):
                 self.assertEqual(self.statuses(), ["done", "pending"])
                 self.assertIn(why, " ".join(self.human.asked))
 
+    def test_a_full_week_asks_before_the_next_ticket_and_the_journal_names_new_fields(self):
+        event = rate(utilization=0.2, surprise="ценное",
+                     unifiedWindows={"five_hour": window(0.2), "seven_day": window(0.97, "allowed_warning")})
+        self.by_plan([event, *t.work(1)])
+        self.assertEqual(self.run_ide({CARD: "подождать сброса"}), 1, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "pending"])
+        self.assertIn("меньше резерва (остаток 3%)", " ".join(self.human.asked))
+        rows = self.rows("rate")
+        self.assertEqual([(r["rateLimitType"], r.get("unknown")) for r in rows],
+                         [("five_hour", ["surprise"]), ("seven_day", None)])
+        self.assertNotIn("ценное", str(rows))
+
     def test_the_extra_charge_only_after_a_separate_consent(self):
         self.by_plan([rate(isUsingOverage=True), {"interrupt": {}}])
         self.assertEqual(self.run_ide({OVERAGE: "разрешить доплату"}), 0, self.human.output())
@@ -230,6 +300,23 @@ class Window(p.Case):
             self.assertEqual(self.app.action("reserve", {"reserve": wrong}), {"ok": False, "error": "bad-request"}, wrong)
         self.assertEqual(self.app.action("reserve", {"reserve": 25}), {"ok": True})
         self.assertEqual(self.app.state()["reserve"], 25)
+
+    def test_the_stop_reason_does_not_repeat_the_word(self):
+        said = []
+
+        class Stopped:
+            why, left, billing, rates = {}, None, None, []
+
+            def run(me):
+                self.app.hub.say(said[-1])
+                return 1
+        for text, shown in ((ui.RATE_STOPPED % "01.01 10:00", "ход сохранён, "), (ui.STOP_PREFIX % "что-то сломалось",
+                                                                                "что-то сломалос")):
+            said.append(text)
+            with mock.patch.object(self.app, "_engine", Stopped):
+                self.app.launch({})
+                self.app.thread.join(5)
+            self.assertEqual(self.app.state()["last"]["reason"][:len(shown)], shown)
 
 
 

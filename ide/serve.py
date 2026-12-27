@@ -275,7 +275,10 @@ class App:
             self.hub.say(ui.IDE_FAILED % (type(exc).__name__, exc))
         finally:
             with self.lock:                                    # причина остановки — последнее, что сказал движок
-                self.last = {"code": code, "reason": self.hub.last if code == 1 else ""}
+                reason = self.hub.last if code == 1 else ""
+                for said in (ui.STOPPED_WORD, ui.STOP_PREFIX % ""):    # «Остановились: » уже на странице
+                    reason = reason.removeprefix(said)
+                self.last = {"code": code, "reason": reason}
                 self.running = False
                 try:                                           # смены, которые движок не успел записать
                     error = self._flush()
