@@ -114,6 +114,13 @@ class Groups(Case):
                              "git log --oneline -5", "git show HEAD", "git show HEAD:src/app.py", "git --no-pager log",
                              "git rev-parse --short HEAD", "git -C src status"])
 
+    def test_git_check_ignore_reads_with_the_same_path_checks(self):
+        self.table("allow", ["git check-ignore -v src/app.py", "git check-ignore -q --no-index README.md",
+                             "git -C src check-ignore app.py", "rtk git check-ignore src/app.py"])
+        self.table("deny", ["git check-ignore .env", "git check-ignore -v key.pem"])
+        self.table("ask", ["git check-ignore ../../outside.txt"])
+        self.assertIn("может менять индекс", self.verdict("Bash", {"command": "git push"}, "executor").reason)
+
     def test_agreed_checks_and_the_same_runner(self):
         self.table("allow", ["python tools/run-tests.py", "py -3 tools/run-tests.py -j 4", "python3 tools/run-tests.py",
                              "python -X utf8 tools/run-tests.py --list", "python tools/run-tests.py > docs/log.txt 2>&1",

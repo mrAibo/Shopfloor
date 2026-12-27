@@ -115,7 +115,7 @@ CODE_WRITES = re.compile(                                # запись из к�
     r"""|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]""")
 
 GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "describe", "shortlog", "merge-base",
-            "rev-list")
+            "rev-list", "check-ignore")
 GIT_TREE = ("checkout", "restore", "rm", "mv", "clean", "apply", "switch", "reset", "stash", "merge", "rebase", "pull",
             "cherry-pick", "revert")                     # меняют рабочие файлы
 GIT_PATHS = ("checkout", "restore", "rm", "mv", "clean")   # из них: слова после команды — сами эти файлы
@@ -778,7 +778,7 @@ def _git(ctx, args):
     if verb == "grep":
         return _worst(found + [_git_grep(ctx, rest)])
     if verb not in GIT_READ:
-        found.append(_ask("эта команда git меняет индекс, историю или уходит в сеть"))
+        found.append(_ask("эта команда git может менять индекс, историю или уходить в сеть"))
     paths, takes, written = [], False, False
     keys = GIT_VALUE.get(verb, ())
     for i, arg in enumerate(rest):
