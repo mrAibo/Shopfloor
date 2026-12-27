@@ -18,6 +18,7 @@ import claude_stream  # noqa: E402
 import land_guard  # noqa: E402
 import permits  # noqa: E402
 import rights  # noqa: E402
+import shell  # noqa: E402
 from executors.base import (ALWAYS, NO, UNANSWERED, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
                             parse_reply)
 from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
@@ -150,12 +151,14 @@ def _decide(scene, tool, data, ask, feed, approved, choose=None, survey=None):
 HEADS = {"pip": " -m pip", "pip3": " -m pip", "pytest": " -m pytest"}
 
 
-def in_venv(command, python, checks=()):
-    """Голова команды приёмки → Python окружения копии: `pip` и `python` на машине бывают разными установками. В команде
-    проверки меняется голова каждого звена, в остальных — только первая: дальше идут аргументы программы."""
-    where = r"((?:^|&&|\|\||;)[ \t]*)" if command.strip() in (c.strip() for c in checks) else r"(^[ \t]*)"
+def in_venv(command, python):
+    """Голова каждого звена команды приёмки → Python окружения копии: `pip` и `python` на машине бывают разными
+    установками. Аргументы программы и текст в кавычках не трогаются."""
     quoted = shlex.quote(python.replace("\\", "/"))
-    return re.sub(where + r"(py -3|python3?|pip3?|pytest)(?=\s|$)", lambda m: m[1] + quoted + HEADS.get(m[2], ""), command)
+    pieces = shell.pieces(command)
+    pieces[::2] = [re.sub(r"^(\s*)(py -3|python3?|pip3?|pytest)(?=\s|$)", lambda m: m[1] + quoted + HEADS.get(m[2], ""), p)
+                   for p in pieces[::2]]
+    return "".join(pieces)
 
 
 def _write_scene(scene, folder):
@@ -308,7 +311,7 @@ class Claude(Executor):
                     if stop.is_set() and verdict[0] == "deny":       # вопрос сняла остановка, а не человек
                         verdict = "deny", UNANSWERED
                     if task.python and tool == "Bash" and verdict[0] == "allow":
-                        command = in_venv(str(verdict[1].get("command") or ""), task.python, scene.checks)
+                        command = in_venv(str(verdict[1].get("command") or ""), task.python)
                         verdict = "allow", dict(verdict[1], command=command)
                     if wait and wait[0] == "briefing" and verdict[0] == "allow" and verdict[1]["answers"]:
                         scene = scene._replace(answers=(*scene.answers, wait))

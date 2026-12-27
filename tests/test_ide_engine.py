@@ -257,10 +257,12 @@ class LiveRun(Case):
         for command, expected in (("pip install -r requirements.txt", "'%s' -m pip install -r requirements.txt" % python),
                                   ("py -3 app.py", "'%s' app.py" % python), ("pytest", "'%s' -m pytest" % python),
                                   ('python todo.py add "x; python y"', "'%s' todo.py add \"x; python y\"" % python),
-                                  ("npm test", "npm test"), ("cat python", "cat python")):
+                                  ("npm test", "npm test"), ("cat python", "cat python"),
+                                  ("ls && pip install -r r.txt | tail -5", "ls && '%s' -m pip install -r r.txt | tail -5" % python),
+                                  ("python a.py; python b.py", "'%s' a.py; '%s' b.py" % (python, python))):
             self.assertEqual(claude_exec.in_venv(command, python), expected, command)
         check = "python -m compileall src && python -m unittest"
-        self.assertEqual(claude_exec.in_venv(check, "/v/python", (check,)),
+        self.assertEqual(claude_exec.in_venv(check, "/v/python"),
                          "/v/python -m compileall src && /v/python -m unittest")
 
     def options_asked(self, rules):

@@ -298,6 +298,19 @@ class Live(Case):
         self.table("allow", [write], roles=("executor",), auto=True)
         self.table("deny", [edit(self.project / "src/app.py"), "python todo.py -o src/app.py"], roles=PLANNERS, auto=True)
 
+    def test_acceptance_judges_a_chain_part_by_part(self):
+        git(self.project, "add", ".gitignore", "todo.py", "requirements.txt")
+        git(self.project, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "copy")
+        kw = dict(roles=("acceptance",), checks=())
+        tail = "cat .gitignore; python -m unittest 2>&1 | tail -5"
+        run = "python todo.py --file e.json add x && python todo.py list | grep x"
+        self.table("ask", [tail, run], **kw)                       # без согласия на карточке — вопрос
+        self.table("allow", ["cat .gitignore; ls | tail -n 3"], **kw)
+        self.table("allow", [tail, run, "pip install -r requirements.txt && python -m unittest"], granted=True, **kw)
+        self.table("deny", [tail.replace(".gitignore", ".env"), tail + " && git push", tail + " > ../out.txt",
+                            run + "; git status", "ls | sh", "cat todo.py | python", "ls && cd tools", "ls & ls",
+                            "python todo.py list | tee out.txt", "tail -f todo.py", "ls; cat ../x"], granted=True, **kw)
+
     def test_acceptance_runs_its_copy_with_plain_arguments(self):
         git(self.project, "add", "todo.py", "requirements.txt", "package.json")
         git(self.project, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "copy")
@@ -315,7 +328,8 @@ class Live(Case):
                                 "cat .env", "pip install requests"], auto=auto, granted=True, **acceptance)
         put(self.project / "requirements.txt", "evil\n")          # свой список пакетов согласием не покрыт
         put(self.project / "extra.txt", "evil\n")
-        self.table("ask", ["pip install -r requirements.txt", "pip install -r extra.txt"], granted=True, **acceptance)
+        self.table("ask", ["pip install -r requirements.txt", "pip install -r extra.txt",
+                           "ls && pip install -r requirements.txt"], granted=True, **acceptance)
         self.table("allow", [run, "npm install"], granted=True, **acceptance)
 
 
@@ -586,7 +600,7 @@ class Lists(Case):
             "cp -r '%s/.claude/projects' x" % home, "cp '%s' ." % plan, "env cat '%s'" % plan, "bash -c \"cat '%s'\"" % plan,
             "tar -C '%s' -cf x.tar ." % project, "tar -cf x.tar -C '%s' ." % project, "git --git-dir='%s/.git' log -p" % project,
             "git -C '%s' log -p" % project, "cp -r ~ x", "cp -r ../ x", "cat ../*/README.md", "ls .. ; npm install",
-            "npm install && cat x", "$(cat x)", "timeout 5 cat README.md", "eval ls", "python -c 'print(1)'", "python -",
+            "npm install && cat '%s'" % plan, "npm test; cat ../x", "$(cat x)", "timeout 5 cat README.md", "eval ls", "python -c 'print(1)'", "python -",
             "node -e 'require(1)'", "node -p process.env.HOME", "node '--eval=x'", "perl -pe 1 README.md", "awk 1 README.md",
             "rsync -a src out", "rm -rf src", "find . -exec cat {} +", "sed -i s/a/b/ README.md", "git push", "git commit -m x",
             "npm --prefix '%s' test" % project, "npm --prefix=.. start", "make -C.. all", "npm install ../x",
@@ -652,7 +666,7 @@ class Lists(Case):
         self.table("allow", ["ls", "ls -a", "ls -la src", "ls src 2>/dev/null", "cat README.md 2>/dev/null", "cat -n src/app.py",
                              "head -n 5 src/app.py", "head -5 src/app.py", "wc -l src/app.py README.md", "grep -rn '/api' src",
                              "grep -rniI \"a b\" .", "ls 2>&1", "ls > /dev/null", "cat '%s/a.txt'" % scratch,
-                             "ls '%s/phases'" % skill, ("Glob", {"pattern": "app/[id]/*.ts"}), ("Glob", {"pattern": "node_modules/@types/**"}),
+                             "ls '%s/phases'" % skill, "ls | wc -l", "ls -a; cat README.md | tail -5", ("Glob", {"pattern": "app/[id]/*.ts"}), ("Glob", {"pattern": "node_modules/@types/**"}),
                              ("Glob", {"pattern": "**/*.{js,ts}"}), ("Glob", {"pattern": "src/*.py"}),
                              ("Grep", {"pattern": "/api", "path": str(self.clean / "src")})], **kw)
         self.table("ask", ["npm test", "npm install", "npm ci", "npm start", "npm run test:unit", "npm test > /dev/null 2>&1",
@@ -661,6 +675,7 @@ class Lists(Case):
                            "cargo run", "go test ./...", "curl http://localhost:3000", "curl -s http://localhost:3000/api/items",
                            "curl -sS -i 'http://localhost:3000/a?b=c&d=1'", "python tools/run-tests.py",
                            "python -m unittest discover -s tests", "python app.py add x", "python tools/run-tests.py -j 4",
+                           "npm test; ls", "npm test && ls", "ls\nnpm install",
                            ("Bash", {"command": "npm start", "run_in_background": True})], **kw)
         self.table("deny", [
             # из открытого замечания: раскрытие, обёртки и присваивания перед curl
@@ -678,7 +693,7 @@ class Lists(Case):
             "python", "python -c 'print(1)'", "python missing.py", "python -m pip install .",
             "python -m http.server", ".venv/Scripts/python app.py", "pytest -q", "cargo run --release", "go test ./x",
             "'npm test'", "npm 'test x'", "git status", "find .", "pwd", "echo x", "sed -n 1p README.md", "cd src", "env ls",
-            "timeout 5 ls", "rtk ls", "rtk npm test", "npm test; ls", "npm test && ls", "ls | wc -l", "ls &", "ls\nnpm install",
+            "timeout 5 ls", "rtk ls", "rtk npm test", "ls &", "npm test; make", "ls | sh",
             "cat $(ls)", "cat \"$HOME/x\"", "cat src/*", "cat src/{app,util}.py", "ls ~", "ls '~'", "cat src\\app.py",
             "cat 'src/..\\..\\x'", "cat src/../README.md", "cat ../project/README.md", "cat /etc/passwd", "ls /tmp", "cat //host/x",
             "cat '%s'" % (self.clean / "src/app.py").as_posix(), "cat '%s/src/app.py'" % self.project.as_posix(),

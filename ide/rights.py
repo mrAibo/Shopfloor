@@ -1590,16 +1590,17 @@ def _read_tool(ctx, tool, data):
 
 
 # Приёмка. Точная грамматика разрешённого: чего в ней нет целиком — «нельзя», а не вопрос. Новую форму — только с тестом.
-BLIND_FORMS = ("ls, cat, head, wc, grep по своей копии (пути — относительные); npm install, npm ci, npm test, npm start, "
+BLIND_FORMS = ("ls, cat, head, tail, wc, grep по своей копии (пути — относительные); npm install, npm ci, npm test, npm start, "
                "npm run <имя>; pip install -r <файл копии>, pip install -e .; python <файл копии> с простыми аргументами "
                "(без подстановок и путей наружу), python -m pytest, python -m unittest, pytest; cargo test, cargo build, cargo run; go test ./...; "
                "curl [-s -i -S] http://localhost:<порт>/<путь>; команда проверки из задания — дословно. "
-               "Без присваиваний, обёрток, `;`, `&&`, `|` и подстановок; перенаправления — только `2>/dev/null`, "
-               "`>/dev/null` и `2>&1`")
+               "Цепочку через `;`, `&&`, `||` и `|` — можно, если каждая часть из этого списка. Без присваиваний, обёрток и "
+               "подстановок; перенаправления — только `2>/dev/null`, `>/dev/null` и `2>&1`")
 BLIND_RUN = "приёмка ставит зависимости или запускает код своей копии"
 # читающие программы и их ключи без значения; `grep -R` ходит по ссылкам наружу, поэтому его здесь нет
 BLIND_READ = {"ls": r"-[1aAhlR]+", "cat": r"-n", "head": r"-[nc]|-[nc]?\d+", "wc": r"-[clmw]+",
               "grep": r"-[cEFhHiIlnorvwx]+"}
+BLIND_READ["tail"] = BLIND_READ["head"]
 BLIND_RUNS = frozenset(tuple(c.split()) for c in (
     "npm install", "npm ci", "npm test", "npm start", "pip install -e .", "pytest", "python -m pytest",
     "python -m unittest", "cargo test", "cargo build", "cargo run", "go test ./..."))
@@ -1660,11 +1661,23 @@ def _deps_kept(ctx, command):
     return not done.returncode and not done.stdout.strip()
 
 
+def _parts(command):
+    return [p.strip() for p in shell.pieces(command)[::2] if p.strip()]
+
+
 def _granted(ctx, command):
-    """→ `allow` — чтение копии, `ask` — установка, проверка и запуск, None — такой команды в грамматике нет."""
+    """→ `allow` — чтение копии, `ask` — установка, проверка и запуск, None — такой команды в грамматике нет. Цепочка
+    судится по частям, решает самая строгая; `cd` в списке нет, так что все части идут из одной папки."""
     if not _inside(ctx, ctx.cwd):
         return None
     command = command.strip()
+    if command in (c.strip() for c in ctx.scene.checks):
+        return _ask(BLIND_RUN)
+    found = [_granted_part(ctx, part) for part in _parts(command)]
+    return _worst(found) if found and None not in found else None
+
+
+def _granted_part(ctx, command):
     if command in (c.strip() for c in ctx.scene.checks):
         return _ask(BLIND_RUN)
     line = BLIND_REDIRECTS.sub("", command)
@@ -1711,13 +1724,13 @@ def _blind(scene, tool, data):
         granted = _granted(_context(scene), str(data.get("command") or ""))
         if granted:                                        # запреты уже проверены: согласие снимает только вопрос
             if scene.granted and granted.verdict == "ask":
-                if _deps_kept(_context(scene), str(data.get("command") or "")):
+                if all(_deps_kept(_context(scene), p) for p in _parts(str(data.get("command") or ""))):
                     return ALLOW
                 return _ask("файл зависимостей изменён после копирования проекта: согласие на карточке было не на него")
             return _worst([granted, got])
     elif tool not in SHELL_TOOLS and got.verdict == "allow" and (tool != "Glob" or _own_glob(_context(scene), data)):
         return got
-    return _deny("приёмка работает только в своей копии проекта. Bash — одна команда из списка: %s. Файлы — Read, Grep, "
+    return _deny("приёмка работает только в своей копии проекта. Bash — команды из списка: %s. Файлы — Read, Grep, "
                  "Glob, Write" % BLIND_FORMS)
 
 

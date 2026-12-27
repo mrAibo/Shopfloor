@@ -85,6 +85,20 @@ def scan(command):
     return links, substitutions
 
 
+def pieces(command):
+    """Команда как написана: [звено, знак, звено, …]; непонятное — вся одним куском."""
+    found, start, position = [], 0, 0
+    while command[position:].strip(" \t"):
+        token = TOKEN.match(command, position)
+        if not token:
+            return [command]
+        position = token.end()
+        if token.lastgroup == "op":
+            found += [command[start:token.start("op")], token["op"]]
+            start = position
+    return found + [command[start:]]
+
+
 def split(command):
     """→ [Link(words, targets, op)] или None, если непонятно."""
     try:
