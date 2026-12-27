@@ -835,7 +835,7 @@ def status(base):
         "requirements": {"counts": state.get("requirements") or {}, "items": state.get("reqList") or []},
         "tickets": [dict(_pick(t, "id title status wave blockedBy requirements zone tests commit retries repairs "
                                   "startedAt finishedAt"),
-                         route=_pick(t["routing"], "model effort agentType") if t.get("routing") else None,
+                         route=_pick(t["routing"], "model effort agentType provider") if t.get("routing") else None,
                          worktree=_pick(t["worktree"], "status cwd") if t.get("worktree") else None)
                     for t in state.get("tickets") or []],
         "gates": state.get("gates") or {},

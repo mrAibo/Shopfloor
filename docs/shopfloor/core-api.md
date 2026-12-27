@@ -23,7 +23,7 @@ while `state.js` is being replaced: try again.
 | `run` | `slug dir title mode kind rev startedAt updatedAt finishedAt result`; `rev` grows with every write |
 | `stages` | list of `id status startedAt finishedAt` |
 | `requirements` | `counts` and `items` (`id text status`, `why` for placeholder, deferred and dropped) |
-| `tickets` | list of `id title status wave blockedBy requirements zone tests commit retries repairs startedAt finishedAt`, `route` (`model effort agentType`) and `worktree` (`status cwd`) or `null` |
+| `tickets` | list of `id title status wave blockedBy requirements zone tests commit retries repairs startedAt finishedAt`, `route` (`model effort agentType provider`) and `worktree` (`status cwd`) or `null` |
 | `gates` | `G1`–`G4` as in `state.js` |
 | `tests` | last full run: `passed`, `failed`, or `null` |
 | `waiting` | what the run waits for from the user, or `null` |
@@ -177,6 +177,21 @@ always refused. The program starts the agent itself, with `route` from `status`.
 
 `planned=True` changes the model of a `pending` ticket in an ordinary run: the route is written without an agent profile. A
 ticket in any other status and a strict run are `RunError`. `ap.py ticket NN route` does not pass it.
+
+An external provider, now only `deepseek` (the constant `run_moves.EXTERNAL_PROVIDERS`), is routed the same way, with or
+without `planned`; `ap.py ticket NN route --provider deepseek ...` goes through the same rule:
+
+```python
+run_moves.route_ticket(base, "03", provider="deepseek", model="flash-test", effort="high", reason="chosen")
+```
+
+The route is written as `{provider, model, effort, reason}` — no agent profile, no signature, no `agentType`; a
+`plannedRouting` advisory of the ticket is dropped. Only the shape of `model` and `effort` is checked
+(`[A-Za-z0-9][A-Za-z0-9._:-]{0,99}`), and `reason` must not be empty; the core knows no exact model names of the provider.
+It is `RunError` for a strict run (`strictRouting`, `gateSigned`, `gateMark`), for a ticket that is not `pending`, for
+a model name with `opus`, `fable` or `astra` anywhere in it (any case), for an unknown provider, and for `capabilities`,
+`policy` or `scores` given with it. `status` shows `provider` in `route`; the program starts the executor itself, as with
+any other route. `API_VERSION` does not change.
 
 `move_tree` takes the steps of `ap.py worktree`: `prepare`, `status`, `verify`, `finalize`, `land`, `release`, `recover`. The order
 is prepare, `move_ticket` start, the agent works in `cwd`, verify, finalize, land, `move_ticket` done with the commit, release.

@@ -818,6 +818,15 @@ def opus_repair_entry(base, name):
             "profileSha": hashlib.sha256(raw).hexdigest()}
 
 
+EXTERNAL_PROVIDERS = ("deepseek",)      # реестр внешних исполнителей обычного прогона
+
+
+def is_external_premium(model):
+    """Имя с семейством Opus, Fable или Astra в любом месте и регистре: у чужого провайдера оно закрыто."""
+    import model_router
+    return model_router.is_premium_model(model) or "astra" in str(model).casefold()
+
+
 def route_to(base, state, ids, provider=None, model=None, effort=None, reason=None, capabilities=None, policy=None,
              scores=None, planned=False):
     """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON.
@@ -831,6 +840,24 @@ def route_to(base, state, ids, provider=None, model=None, effort=None, reason=No
             raise RunError("таска %s нет — сначала `ap.py tickets`" % i)
         if state.get("sequentialHost"):
             raise RunError("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
+        if provider in EXTERNAL_PROVIDERS:
+            # Внешний исполнитель (его запускает IDE): только обычный прогон, неначатый таск, без профиля и подписи.
+            if state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"):
+                raise RunError("route: в строгом прогоне внешний исполнитель не допускается")
+            if tk.get("status") != "pending":
+                raise RunError("route: таск %s уже взят: модель меняется, только пока он не начат" % i)
+            if capabilities is not None or policy is not None or scores is not None:
+                raise RunError("route: --capabilities, --policy и --scores с внешним исполнителем не работают")
+            if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
+                       for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
+                raise RunError("route: таск %s требует --model --effort --reason" % i)
+            if is_external_premium(model):
+                raise RunError("route: модель %s не допускается: имена Opus, Fable и Astra закрыты у любого "
+                               "провайдера" % model)
+            tk["routing"] = {"provider": provider, "model": model.strip(), "effort": effort.strip(),
+                             "reason": reason.strip()}
+            tk.pop("plannedRouting", None)
+            continue
         if planned:
             if state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"):
                 raise RunError("route: в строгом прогоне модель так не меняется")

@@ -409,7 +409,54 @@ class PlanAndLand(Harness):
         self.refused(run_moves.route_ticket, h.a, "01", model="sonnet", **fields)          # нужен provider
         run_moves.route_ticket(h.a, "F1", model="sonnet", **fields)
         routes = {t["id"]: t["route"] for t in run_core.status(h.a)["tickets"]}
-        self.assertEqual((routes["01"], routes["F1"]), (None, {"model": "sonnet", "effort": "high", "agentType": None}))
+        self.assertEqual((routes["01"], routes["F1"]),
+                         (None, {"model": "sonnet", "effort": "high", "agentType": None, "provider": "anthropic"}))
+        self.assertEqual(run_core.API_VERSION, 1)
+
+    EXTERNAL = {"provider": "deepseek", "model": "flash-test", "effort": "high", "reason": "выбрано"}
+
+    def test_an_external_provider_route_is_written_without_a_profile(self):
+        h = self.project()
+        h.write("tickets/F1-fix.md", test_ap.ticket("F1", "Ремонт", "R01", "—", ["src/core/"], 1))
+        run_moves.publish_plan(h.a)
+        run_moves.route_ticket(h.a, "01", **self.EXTERNAL)
+        run_moves.route_ticket(h.a, "F1", **self.EXTERNAL)
+        self.assertEqual(h.state()["tickets"][0]["routing"], {k: self.EXTERNAL[k] for k in self.EXTERNAL})
+        route = {t["id"]: t["route"] for t in run_core.status(h.a)["tickets"]}["01"]
+        self.assertEqual((route["provider"], route["model"], route["agentType"]), ("deepseek", "flash-test", None))
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["plannedRouting"] = {"model": "sonnet"}
+        run_moves.route_ticket(h.a, "01", **dict(self.EXTERNAL, model="pro-test"))
+        self.assertNotIn("plannedRouting", h.state()["tickets"][0])
+        self.assertEqual(h.state()["tickets"][0]["routing"]["model"], "pro-test")
+
+    def test_an_external_provider_route_is_refused_in_a_strict_run_and_for_a_started_ticket(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        for key in ("strictRouting", "gateSigned", "gateMark"):
+            with run_core.change(h.a) as state:
+                state[key] = True
+            self.assertIn("строг", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+            self.assertNotIn("routing", h.state()["tickets"][0])
+            with run_core.change(h.a) as state:
+                del state[key]
+        run_moves.move_ticket(h.a, "01", "start")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+        run_moves.move_ticket(h.a, "02", "fail", note="нет")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "02", **self.EXTERNAL)))
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"] = "done"
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+
+    def test_an_external_provider_does_not_open_the_premium_models_or_other_options(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        for model in ("opus", "fable", "astra", "Claude-OPUS-4", "x-Fable-1", "deepseek-astra"):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(self.EXTERNAL, model=model))
+        for bad in ({"provider": "mistral"}, {"reason": ""}, {"reason": "  "}, {"model": "bad name"}, {"effort": ""},
+                    {"capabilities": "c.json"}, {"policy": "p.json"}, {"scores": "{}"}):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(self.EXTERNAL, **bad))
+        self.assertNotIn("routing", h.state()["tickets"][0])
 
 
 class Trees(Harness):
