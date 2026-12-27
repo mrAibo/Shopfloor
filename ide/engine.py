@@ -25,6 +25,7 @@ for _folder in (str(IDE), str(TOOLS)):
 import aside  # noqa: E402
 import brand  # noqa: E402
 import executors  # noqa: E402
+from executors.base import UNANSWERED  # noqa: E402
 import home  # noqa: E402
 import journal  # noqa: E402
 import kinds  # noqa: E402
@@ -128,6 +129,17 @@ def defaults(state, more=0):
     return {key: default(count) for key, _, _, default in FIELDS}
 
 
+# файлы зависимостей в корне проекта: их называет карточка согласия
+DEPENDENCIES = re.compile(r"requirements[\w.-]*\.txt|pyproject\.toml|setup\.py|package\.json|Cargo\.toml|go\.mod")
+
+
+LOW_USD = 1.0               # меньше — ход на остатке обрывается: первой предлагается «выдать новое»
+
+
+def _usable(left):
+    return bool(left and left["runs"] and left["minutes"] and left["tokens"] and left["usd"] >= 0.02 and left["hours"])
+
+
 class Engine:
     refusals = (run_core.RunError, watch.WatchError, aside.AsideError, permits.PermitError, executors.ExecutorError,
                 OSError, ValueError, subprocess.SubprocessError)
@@ -140,6 +152,9 @@ class Engine:
         self.home, self.side = home.folder(self.project), home.side(self.project)
         self.journal = journal.Journal(self.home)
         self.approved = set()                    # «да, до конца сборки» — на все запуски
+        self.withdrawn = False                   # за этот запуск остановка сняла вопрос без ответа
+        self.low_ok = False                      # на малый остаток разрешения человек уже ответил
+        self.auto = None                         # выбор на карточке согласия: «Авто» — True; None — согласия не было
         self.pause = 2.0                         # между повторами при занятом state.lock
         self.seen = self.armed = self.consent = self.permits = self.run_id = None
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
@@ -441,7 +456,12 @@ class Engine:
     def _compare(self, commit=True):
         """Что изменилось с последнего снимка → (Changes, снимок). `commit=False` — коммита ядра ещё быть не может."""
         before, wrote = self.armed["snapshot"], self.armed["wrote"]
+        swept, held = watch.sweep(self.project, before)
+        if swept:
+            self.say(ui.SWEPT % (len(swept), run_core.redact_secrets(", ".join(swept[:10]))[0]))
         found = watch.compare(self.project, self.home, before, wrote)
+        if held:
+            found.fatal.append(ui.SWEEP_FAILED % run_core.redact_secrets(", ".join(held[:10]))[0])
         if (self.armed["phase"] == "land" and commit and found.commits and not found.ask
                 and self._core_commit(before["refs"]["head"])):
             before = dict(before, refs=dict(before["refs"], head=self._git("rev-parse", "--verify", "HEAD")))
@@ -610,10 +630,11 @@ class Engine:
     def _agree(self, lines):
         if any(run_core.mask_secrets(line) != line for line in lines):
             raise Stop(ui.SECRET_IN_CHECK)
-        answer = self.human.ask(CONSENT, [ui.YES, ui.NO])
-        if answer != ui.YES:
+        found = [n for n in sorted(os.listdir(self.project)) if DEPENDENCIES.fullmatch(n)]
+        answer = self.human.ask(CONSENT % (", ".join(found) or ui.NO_DEPS), [ui.AUTO, ui.ASK_MODE, ui.NO])
+        if answer not in (ui.AUTO, ui.ASK_MODE):
             raise Stop(ui.NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
-        self.consent, self.pressed = watch.approval(lines), True
+        self.consent, self.pressed, self.auto = watch.approval(lines), True, answer == ui.AUTO
 
     def _consent(self, state):
         probe = self.executor.probe(self.project)
@@ -661,15 +682,25 @@ class Engine:
         except permits.PermitError:
             left = None
         self.left = left
-        if left and left["runs"] and left["minutes"] and left["tokens"] and left["usd"] >= 0.02 and left["hours"]:
-            self.say(ui.PERMIT_LEFT % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
-            answer = self.human.ask(ui.PERMIT_EXISTS, list(ui.PERMIT_OPTIONS))
-            if answer == ui.PERMIT_OPTIONS[0]:
-                self.limits = None
-                return
-            if answer != ui.PERMIT_OPTIONS[1]:
-                raise Stop(ui.PERMIT_KEPT)
+        if _usable(left) and not self._offer("build", left):
+            self.limits = None
+            return
         self._grant()
+
+    def _offer(self, kind, left):
+        """Разрешение с остатком есть: брать его или выдать новое → True — новое. Остаток меньше $1 — первым
+        предлагается новое: ход на нём обрывается, а деньги за него уходят."""
+        self.say(ui.PERMIT_LEFT % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
+        use, new, stop = ui.PERMIT_OPTIONS
+        question, options = ui.PERMIT_EXISTS % permits.KINDS[kind], [use, new, stop]
+        if left["usd"] < LOW_USD:
+            question = ui.PERMIT_LOW % (left["usd"], left["usd"] * permits.SHARE) + "\n" + question
+            options = [new, use, stop]
+        answer = self.human.ask(question, options)
+        if answer not in (use, new):
+            raise Stop(ui.PERMIT_KEPT)
+        self.low_ok = left["usd"] < LOW_USD
+        return answer == new
 
     def _grant(self):
         """Новое разрешение — только из ответов человека: пределы с кнопки запуска (один раз) или набранные на
@@ -680,6 +711,7 @@ class Engine:
             if self.human.ask(ui.GRANT_ASK, [ui.YES, ui.NO]) != ui.YES:
                 raise Stop(ui.NO_PERMIT)
         self.permits.grant("build", **values)
+        self.low_ok = False
         self._count_left()
 
     _defaults = staticmethod(defaults)
@@ -710,10 +742,24 @@ class Engine:
     def _take(self):
         while True:
             try:
+                left = self.permits.left(self.kind)
+                # остаток стал малым по ходу работы (выданное маленьким с начала — выбор человека)
+                if not self.low_ok and _usable(left) and left["usd"] < LOW_USD <= self.permits.size(self.kind):
+                    if self._offer(self.kind, left):
+                        self._grant()
                 return self.permits.take(self.kind)
             except permits.PermitError as exc:
                 self.say(ui.PERMIT_NEEDED % exc)
                 self._grant()
+
+    def _say_held(self):
+        """Что числится за прерванным запуском прошлого раза: IDE сняли посреди хода или он не дошёл до конца."""
+        last = next((r for r in reversed(self.journal.read()) if r["event"] in ("start", "end", "held")), {})
+        held = last.get("usd") if last.get("event") == "held" and last.get("run") == self.run_id else 0
+        with contextlib.suppress(permits.PermitError):
+            held = permits.Permits(self.home, self.run_id, self.clock).held() or held
+        if held:
+            self.say(ui.HELD % held)
 
     # ── цикл ────────────────────────────────────────────────────────────────
 
@@ -721,6 +767,7 @@ class Engine:
         state = self._admit()
         if self.journal.unfinished():
             self.say(ui.LAUNCH_CUT)
+        self._say_held()
         self._built_notes()
         self._apply_routes()
         state = run_core.read(self.base)
@@ -870,6 +917,8 @@ class Engine:
         session = last.get("session")
         prompt = CONTINUE if session else (self._task(ident)
                                            + "\n\nЧасть работы уже может быть в дереве: прочитай её и доделай.")
+        if session and last.get("withdrawn"):
+            prompt += " " + UNANSWERED
         if last.get("status") in ("BLOCKED", "NEEDS_CONTEXT"):
             words = self._words(ui.ASK_BLOCKED % ident)
             if not words:
@@ -906,12 +955,14 @@ class Engine:
         checks = tuple(c for c in (run_land.full_check_command(self.base, state),
                                    run_land.targeted_check_command(self.base, state, ident)) if c)
         task = executors.Task("Таск %s. %s" % (ident, prompt), self.project, model, effort, checks=checks,
-                              session=session, approved=self.approved, opus=opus)
+                              session=session, approved=self.approved, opus=opus, auto=bool(self.auto),
+                              granted=self.auto is not None)
         return self._session(ident, task, self._take())
 
     def _session(self, ident, task, launch, **hooks):
         """Взятый запуск: журнал → снимок → модель → сверка → расход. → (итог, сверка). `hooks` — в `Claude.run`."""
         self._drop_reply()
+        self.withdrawn = False
         self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=task.model)
         outcome, verdict = None, "stop"
         try:
@@ -943,6 +994,7 @@ class Engine:
         try:
             return self.human.ask(question, options)
         except KeyboardInterrupt:
+            self.withdrawn = True                        # не отказ: при продолжении агенту так и скажут
             if self.stop and self.stop.is_set():
                 return None
             raise
@@ -961,8 +1013,11 @@ class Engine:
         if outcome and outcome.usage:
             self.spent.append(outcome.usage)
         clean = verdict != "stop"
-        self.journal.add("end", clean=clean, **self._row(ident, launch.ident, outcome))
-        self.permits.close(launch, outcome.usage if outcome else None)
+        self.journal.add("end", clean=clean, withdrawn=self.withdrawn, **self._row(ident, launch.ident, outcome))
+        held = self.permits.close(launch, outcome.usage if outcome else None)
+        if held and (not outcome or outcome.ended != "done"):
+            self.say(ui.HELD % held)
+            self.journal.add("held", run=self.run_id, ticket=ident, usd=held)
         self._count_left()
         if clean or (self._saved_reply() or {}).get("rejected"):
             self._drop_reply()                    # иначе ответ ждёт: человек разберётся, и он сядет без запуска

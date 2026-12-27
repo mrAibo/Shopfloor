@@ -26,6 +26,8 @@ import engine  # noqa: E402
 import home  # noqa: E402
 import journal  # noqa: E402
 import permits  # noqa: E402
+from executors import claude as claude_exec
+from executors.base import UNANSWERED
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
@@ -108,7 +110,7 @@ def build_template(top, count):
 class Human:
     """Человек за консолью: `rules` — {часть вопроса: ответ или список ответов по очереди}."""
 
-    DEFAULT = {"Согласен": "да", "Разрешение на сборку уже есть": "использовать остаток", "Выдать разрешение": "да",
+    DEFAULT = {"Согласен": "Спрашивать", "Разрешение на сборку уже есть": "использовать остаток", "Выдать разрешение": "да",
                "Брать следующий": "да", "Запусков модели": "", "Минут работы": "", "Токенов": "",
                "Долларов": "", "Срок разрешения": ""}
 
@@ -245,6 +247,88 @@ class Build(Case):
                            cwd=str(self.project), capture_output=True, text=True, encoding="utf-8", errors="replace",
                            env=dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class LiveRun(Case):
+    """Что показал живой запуск: режим «Авто», вопрос, снятый остановкой, малый остаток разрешения."""
+
+    def test_pip_and_python_of_the_acceptance_go_to_the_python_of_the_copy(self):
+        python = "C:/a b/.venv/Scripts/python.exe"
+        for command, expected in (("pip install -r requirements.txt", "'%s' -m pip install -r requirements.txt" % python),
+                                  ("py -3 app.py", "'%s' app.py" % python), ("pytest", "'%s' -m pytest" % python),
+                                  ('python todo.py add "x; python y"', "'%s' todo.py add \"x; python y\"" % python),
+                                  ("npm test", "npm test"), ("cat python", "cat python")):
+            self.assertEqual(claude_exec.in_venv(command, python), expected, command)
+        check = "python -m compileall src && python -m unittest"
+        self.assertEqual(claude_exec.in_venv(check, "/v/python", (check,)),
+                         "/v/python -m compileall src && /v/python -m unittest")
+
+    def options_asked(self, rules):
+        """Человек, запоминающий варианты карточек."""
+        human, seen = Human(rules), []
+        real = human.ask
+        human.ask = lambda question, options: (seen.append((question, list(options))), real(question, options))[1]
+        return human, seen
+
+    def test_the_consent_card_offers_auto_and_the_session_runs_project_code_in_it(self):
+        run = {"ask": ["Bash", {"command": "python check.py --only t1"}]}
+        for choice, asked in (("Авто", 0), ("Спрашивать", 1)):
+            with self.subTest(choice):
+                project = self.make(choice)
+                self.plan({1: [work(1, run)], 2: [work(2)]})
+                human, seen = self.options_asked({"Согласен": choice, "Агент просит": "да"})
+                self.assertEqual(self.ide(human, project=project).run(), 0, human.output())
+                question, options = next(x for x in seen if "Согласен" in x[0])
+                self.assertEqual(options, ["Авто", "Спрашивать", "нет"])
+                for part in ("по умолчанию", "может больше, чем видно по команде", "приёмка без вопроса", "Файлы зависимостей"):
+                    self.assertIn(part, question)
+                self.assertEqual(sum("Согласен" in q for q, _ in seen), 1)
+                self.assertEqual(sum("Агент просит" in q for q, _ in seen), asked)
+                scene = self.claude.calls("scene")[0]["scene"]
+                self.assertEqual((scene["auto"], scene["granted"]), (choice == "Авто", True))
+
+    def test_a_card_withdrawn_by_the_stop_is_not_a_refusal(self):
+        ask = {"ask": ["Bash", {"command": "frobnicate --all"}]}
+        self.plan({1: [[ask, {"interrupt": {"total_cost_usd": 0.1}}], work(1)], 2: [work(2)]})
+        stop = threading.Event()
+
+        def closing(question):
+            if "Агент просит" in question:
+                stop.set()
+                raise KeyboardInterrupt
+        human = Human(on_ask=closing)
+        codes = []
+        thread = threading.Thread(target=lambda: codes.append(self.ide(human, stop=stop).run()), daemon=True)
+        thread.start()
+        thread.join(60)
+        self.assertEqual(codes, [130], human.output())
+        reply, = self.claude.calls("reply")
+        self.assertEqual((reply["reply"]["behavior"], reply["reply"]["message"]), ("deny", UNANSWERED))
+        self.assertTrue(self.rows("end")[-1]["withdrawn"])
+        self.assertIn("удержано $0.10", human.output())
+        again = Human({"Таск 01 в работе": "продолжить"})
+        self.assertEqual(self.ide(again).run(), 0, again.output())
+        self.assertIn("Таск 01. " + engine.CONTINUE + " " + UNANSWERED, self.prompts())
+        self.assertIn("удержано $0.10", again.output())                 # и при следующем запуске видно
+
+    def test_a_small_rest_offers_a_new_permit_first_and_says_what_a_cut_launch_holds(self):
+        self.plan({1: [[{"exit": 3}], work(1)], 2: [work(2)]})
+        first, _ = self.options_asked({"Долларов": "1.5"})
+        self.ide(first).run()
+        self.assertIn("не дошёл до конца", first.output())
+        self.assertIn("удержано $1.20", first.output())                 # сумму программа не сообщила: весь предел запуска
+        human, seen = self.options_asked({"Разрешение на сборку уже есть": "выдать новое", "Таск 01 в работе": "начать заново"})
+        self.assertEqual(self.ide(human).run(), 0, human.output())
+        question, options = next(x for x in seen if "уже есть" in x[0])
+        self.assertEqual(options, ["выдать новое", "использовать остаток", "остановить"])
+        self.assertIn("Остаток разрешения мал: $0.30. На один запуск уходит не больше $0.24", question)
+
+    def test_the_rest_that_runs_low_during_the_build_is_asked_about(self):
+        self.plan({1: [work(1)[:-1] + [{"result": {"result": REPLY.format(n=1), "total_cost_usd": 0.9}}]], 2: [work(2)]})
+        human, seen = self.options_asked({"Долларов": "1.5"})
+        self.assertEqual(self.ide(human).run(), 0, human.output())
+        low = [options for question, options in seen if "Остаток разрешения мал" in question]
+        self.assertEqual(low, [["выдать новое", "использовать остаток", "остановить"]])
 
 
 class Admission(Case):
@@ -881,7 +965,7 @@ class Landing(Case):
             if "таск 01 посажен" in text:
                 path = self.run_folder() / "interfaces.md"
                 path.write_text(path.read_text(encoding="utf-8").replace("check.py", "./check.py"), encoding="utf-8")
-        human = Human({"Согласен": ["да", "нет"]}, on_say=say, on_ask=change)
+        human = Human({"Согласен": ["Спрашивать", "нет"]}, on_say=say, on_ask=change)
         self.assertEqual(self.run_ide(human=human), 1, human.output())
         self.assertEqual(self.statuses(), ["done", "pending"], human.output())
         self.assertEqual(sum("Согласен" in q for q in human.asked), 2)

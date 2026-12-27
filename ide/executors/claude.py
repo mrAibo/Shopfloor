@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import claude_stream  # noqa: E402
 import land_guard  # noqa: E402
 import permits  # noqa: E402
 import rights  # noqa: E402
-from executors.base import (ALWAYS, NO, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
+from executors.base import (ALWAYS, NO, UNANSWERED, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
                             parse_reply)
 from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
 from run_core import mask_secrets, redact_secrets  # noqa: E402
@@ -146,6 +147,17 @@ def _decide(scene, tool, data, ask, feed, approved, choose=None, survey=None):
     return "allow", data
 
 
+HEADS = {"pip": " -m pip", "pip3": " -m pip", "pytest": " -m pytest"}
+
+
+def in_venv(command, python, checks=()):
+    """Голова команды приёмки → Python окружения копии: `pip` и `python` на машине бывают разными установками. В команде
+    проверки меняется голова каждого звена, в остальных — только первая: дальше идут аргументы программы."""
+    where = r"((?:^|&&|\|\||;)[ \t]*)" if command.strip() in (c.strip() for c in checks) else r"(^[ \t]*)"
+    quoted = shlex.quote(python.replace("\\", "/"))
+    return re.sub(where + r"(py -3|python3?|pip3?|pytest)(?=\s|$)", lambda m: m[1] + quoted + HEADS.get(m[2], ""), command)
+
+
 def _write_scene(scene, folder):
     (folder / "scene.json").write_text(json.dumps(scene._asdict()), encoding="utf-8")
 
@@ -154,7 +166,8 @@ def session_files(task, folder):
     """Обстановка для хука и настройки сессии — вне проекта, на время запуска."""
     root = os.path.realpath(task.root)
     scene = rights.Scene(root, root, task.role, tuple(task.checks), tuple(task.words), task.opus, tuple(task.answers),
-                         (*task.readable, *([task.add_dir] if task.add_dir else [])), task.scratch, task.round)
+                         (*task.readable, *([task.add_dir] if task.add_dir else [])), task.scratch, task.round,
+                         task.auto, task.granted)
     _write_scene(scene, folder)
     settings = rights.session_settings(task.role, sys.executable)
     settings["hooks"]["PreToolUse"][0]["hooks"][0].update(       # без оболочки: пробелы в путях и Windows
@@ -292,6 +305,11 @@ class Claude(Executor):
                 wait = rights.waiting(scene.root) if tool == "AskUserQuestion" else None      # до вопроса: ответ — на него
                 try:
                     verdict = _decide(scene, tool, data, ask, feed, approved, choose, survey)
+                    if stop.is_set() and verdict[0] == "deny":       # вопрос сняла остановка, а не человек
+                        verdict = "deny", UNANSWERED
+                    if task.python and tool == "Bash" and verdict[0] == "allow":
+                        command = in_venv(str(verdict[1].get("command") or ""), task.python, scene.checks)
+                        verdict = "allow", dict(verdict[1], command=command)
                     if wait and wait[0] == "briefing" and verdict[0] == "allow" and verdict[1]["answers"]:
                         scene = scene._replace(answers=(*scene.answers, wait))
                         _write_scene(scene, folder)          # хук — отдельный процесс, он читает файл
@@ -302,6 +320,9 @@ class Claude(Executor):
             env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
             env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"             # байт-код рядом с ap.py сверка сочла бы подменой
+            if task.python:                                  # и то, что программа запускает сама
+                env["VIRTUAL_ENV"] = os.path.dirname(os.path.dirname(task.python))
+                env["PATH"] = os.path.dirname(task.python) + os.pathsep + env.get("PATH", "")
             if task.role in ("planner", "review"):
                 env["CI"] = "1"                              # ap.py не поднимает дашборд: тот пережил бы и сессию, и окно
             session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)

@@ -73,7 +73,7 @@ def fixed(number=1):
 
 CLEAN = [said("замечаний нет")]
 CLOSED = [ap('blocker resolve --id B01 --commit @HEAD --tests 3/0 --note "проверил дифф правки, условие выполнено"'), said()]
-SEEN = [said("ВЕРДИКТ-ПРИЁМКИ: всё реализовано\nКоманды: python check.py")]
+SEEN = [said("ВЕРДИКТ-ПРИЁМКИ: всё реализовано\nКоманды: python check.py\nСЦЕНАРИЙ: пройден запуском")]
 LAND = [ap("blind checked=5 matched=5"), {"write": ["RUN/report.md", REPORT]}, {"write": ["AGENTS.md", "памятка проекта\nзапуск: check.py\n"]},
         said()]
 ASKED = [*LAND[:-1], ap('ask accept --note "принять сдачу"'), said()]
@@ -174,6 +174,45 @@ class Case(lab.Case):
             self.assertIn(part, last["reason"])
 
 
+class LiveRun(Case):
+    def test_the_answer_of_the_acceptance_about_the_main_scenario(self):
+        self.assertIsNone(review.scenario("STATUS: DONE\n**СЦЕНАРИЙ:** пройден запуском\n"))
+        self.assertEqual(review.scenario("STATUS: DONE\nвсё есть"),
+                         (review.ui.NO_SCENARIO, review.ui.NO_COMMANDS))
+        self.assertEqual(review.scenario("СЦЕНАРИЙ: не пройден запуском — отказ\nПроверить руками: python a.py\n\nещё"),
+                         ("отказ", "python a.py"))
+
+    def test_new_bytecode_of_a_turn_is_removed_and_the_old_one_stays(self):
+        self.built()
+        old = self.project / "src" / "__pycache__" / "old.cpython-312.pyc"
+        old.parent.mkdir(exist_ok=True)
+        old.write_bytes(b"old")
+        new = ["src/__pycache__/evil.cpython-312.pyc", "tools/__pycache__/t.cpython-312.pyc",
+               ".shopfloor/__pycache__/ap.cpython-312.pyc"]
+        self.turns([*({"write": [name, "x"]} for name in new), *CLEAN], SEEN, LAND)
+        self.done(self.work("build"))
+        self.assertEqual(old.read_bytes(), b"old")
+        self.assertEqual([name for name in new if (self.project / name).exists()], [], self.output())
+        self.assertIn("убран кэш байт-кода", self.output())
+
+    def test_the_copy_of_the_acceptance_gets_its_own_python(self):
+        self.built()                     # проект может прийти из кэша соседнего теста: свой файл — после
+        (self.project / "requirements.txt").write_text("", encoding="utf-8")
+        lab.git(self.project, "add", "requirements.txt")
+        lab.git(self.project, "commit", "-qm", "зависимости")
+        look = [{"ask": ["Bash", {"command": "pip install -r requirements.txt"}]}, *SEEN]
+        self.turns(CLEAN, look, LAND)
+        self.done(self.work("build"))
+        self.assertIn("requirements.txt", self.cards("Согласен")[0]["question"])
+        self.assertEqual(self.cards("Агент просит"), [])
+        reply, = self.claude.calls("reply")
+        command = reply["reply"]["updatedInput"]["command"]
+        self.assertIn(".venv", command)
+        self.assertTrue(command.endswith(" -m pip install -r requirements.txt"), command)
+        scene, = [r["scene"] for r in self.claude.calls("scene") if r["scene"]["role"] == "acceptance"]
+        self.assertTrue(scene["granted"])
+
+
 class Way(Case):
     def test_five_tickets_reach_the_landing(self):
         self.turns(CLEAN, CLEAN, SEEN, LAND)
@@ -239,11 +278,11 @@ class Way(Case):
         self.assertTrue(os.path.normcase(blind["cwd"]).endswith("project"))
         self.assertNotIn("--add-dir", blind["args"])
         self.assertNotIn("--resume", blind["args"])
-        # команду проверки приёмка знает из задания и прогоняет с карточки
+        # команду проверки приёмка знает из задания; согласие на неё уже дано на карточке перед сборкой
         scene, = [r["scene"] for r in self.claude.calls("scene") if r["scene"]["role"] == "acceptance"]
         self.assertEqual(scene["checks"], [full])
         self.assertIn("`%s`" % full, prompt)
-        self.assertEqual([r["verdict"] for r in self.claude.calls("hook")], ["deny", None, "ask"])
+        self.assertEqual([r["verdict"] for r in self.claude.calls("hook")], ["deny", None, None])
 
     def test_no_brief_stops_before_the_paid_launch(self):
         self.built()
@@ -656,6 +695,16 @@ class Killed(Case):
     def setUp(self):
         super().setUp()
         self.built()
+
+    def test_the_accept_card_says_plainly_that_the_main_scenario_was_not_run(self):
+        unrun = [said("ВЕРДИКТ-ПРИЁМКИ: сделано частично\nСЦЕНАРИЙ: не пройден запуском — отказ на запуск с аргументами\n"
+                      "Проверить руками:\n```\npython todo.py --file e.json add x\npython todo.py list\n```\n")]
+        self.turns(CLEAN, unrun, ASKED)
+        self.assertIn("Принять сдачу?", self.work("build"))
+        question = self.cards("Принять сдачу")[-1]["question"]
+        for part in ("основной сценарий запуском не пройден — отказ на запуск с аргументами",
+                     "python todo.py --file e.json add x\npython todo.py list"):
+            self.assertIn(part, question)
 
     def test_manual_waits_for_the_button_with_the_report(self):
         tries = [*LAND[:-1], ap("finish --result готово"), ap('ask accept --note "принять сдачу"'), ap("answered"),

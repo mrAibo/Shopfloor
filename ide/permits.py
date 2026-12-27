@@ -147,7 +147,8 @@ class Permits:
         return launch                                         # только после записи: не записано — запуска нет
 
     def close(self, launch, usage):
-        """Записать расход вместо удержанного предела. Второй раз и после нового разрешения — ничего."""
+        """Записать расход вместо удержанного предела. Второй раз и после нового разрешения — ничего.
+        → сколько долларов числится за запуском."""
         started = _OPEN.pop(launch.ident, None) is None      # убрал `use`; после перезапуска IDE — тоже «начат»
         usage = usage or Usage()
         with self._data() as data:
@@ -158,6 +159,19 @@ class Permits:
                     usd = record["usd"] if started else 0
                 record.update(closed=True, tokens=_number(usage.tokens), usd=usd,
                               seconds=_number(usage.seconds) or 0)
+                return usd
+        return None
+
+    def held(self):
+        """Деньги за запусками этого прогона, которые никто не закрыл: IDE сняли посреди хода."""
+        with self._data() as data:
+            return sum(x["usd"] for permit in data.values() if permit["run"] == self.run
+                       for x in permit["launches"].values() if not x["closed"])
+
+    def size(self, kind):
+        """Сколько долларов было выдано разрешением."""
+        with self._data() as data:
+            return self._permit(data, kind)["usd"]
 
     def left(self, kind):
         """Остаток: runs, minutes, tokens, usd, hours до конца срока; no_data — запусков без данных о токенах."""

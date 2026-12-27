@@ -305,6 +305,40 @@ def _code_changes(project, home, before):
     return out
 
 
+def _pycache(project):
+    """Файлы кэша байт-кода проекта и `.shopfloor/`, пути через `/`. По ссылкам не ходим: сама ссылка в кэше — тоже файл."""
+    found = set()
+    for folder, dirs, files in os.walk(project):
+        links = [d for d in dirs if link_target(os.path.join(folder, d)) is not None]
+        dirs[:] = [d for d in dirs if d not in links and d != ".git"]
+        for name in (*files, *links):
+            rel = os.path.relpath(os.path.join(folder, name), project).replace("\\", "/")
+            if "__pycache__" in rel.casefold().split("/"):
+                found.add(rel)
+    return found
+
+
+def sweep(project, before):
+    """Кэш байт-кода, появившийся за ход роли, убирается: подложенный `.pyc` остаться не должен. Что было до хода, не
+    трогаем. → (убранные пути, не убранные)."""
+    gone, held = [], []
+    if "pycache" not in before:                               # ход исполнителя: его кэш судит обычная сверка
+        return gone, held
+    project = os.path.realpath(project)
+    for rel in sorted(_pycache(project) - set(before["pycache"])):
+        path = os.path.join(project, *rel.split("/"))
+        try:
+            os.unlink(path)                                   # ссылку и junction убирает саму, без цели
+        except OSError:
+            held.append(rel)
+            continue
+        gone.append(rel)
+        if os.path.basename(os.path.dirname(path)).casefold() == "__pycache__":
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.dirname(path))               # пустую; с файлами не уберётся
+    return gone, held
+
+
 def take(project, home, role="executor"):
     """Снимок до агента (пригоден для JSON); копии `.shopfloor/` — в `home/before`. Не вышло — WatchError. Роль,
     которая код проекта не пишет, запоминается в снимке: `compare` и `restore` судят по ней сами."""
@@ -329,6 +363,7 @@ def take(project, home, role="executor"):
             found.update(_take_code(project, copies, os.path.join(
                 project, "".join(_rev(project, "--git-common-dir")), "info", "exclude")))
             found["blind"] = role == "acceptance"
+            found["pycache"] = sorted(_pycache(project))
         found["ide"] = _ide(home)                           # последним: копии уже лежат
         return found
     except (OSError, subprocess.SubprocessError) as exc:

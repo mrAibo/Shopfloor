@@ -212,15 +212,111 @@ class Groups(Case):
         self.table("allow", ["git log -U5", "git log --cc", "git status -v", "git log -L1,1:src/app.py"],
                    root=self.clean)
 
-    def test_a_compound_command_is_never_allowed(self):
-        self.table("ask", ["git status && git log", "ls ; pwd", "ls | head -5", "cat src/app.py || true", "ls\npwd",
-                           "echo $(git rev-parse HEAD)", "git log \"$(git rev-parse HEAD)\"", "ls & pwd", "(ls)",
-                           "cat <(ls)", "ls `pwd`", "python tools/run-tests.py && git status"])
-        self.table("ask", ["python -m compileall src && python -m unittest"],
+    def test_a_compound_command_is_judged_part_by_part(self):
+        self.table("allow", ["git status && git log", "ls ; pwd", "ls | head -5", "cat src/app.py || true", "ls\npwd",
+                             "python tools/run-tests.py && git status", "cd src && ls", "cd src; ls"])
+        self.table("allow", ["python -m compileall src && python -m unittest"],
                    checks=("python -m compileall src && python -m unittest",))
+        self.table("ask", ["echo $(git rev-parse HEAD)", "git log \"$(git rev-parse HEAD)\"", "ls & pwd", "(ls)",
+                           "cat <(ls)", "ls `pwd`", "git status && git push", "ls; frobnicate",
+                           # переход не наверняка: остальные части судились бы не из той папки
+                           "cd nowhere; ls", "cd src || ls", "ls | cd src", "cd src | ls", "true || cd src && ls"])
         self.table("deny", ["git status && rm -rf .git", "ls ; cat .env", "ls | cat .env", "true || echo x > .env",
                             "ls; echo x > .shopfloor/state.js", "echo $(cat .env)", "echo `cat ~/.ssh/id_rsa`",
                             "(cat .env)", "ls & cat key.pem"])
+
+
+class Live(Case):
+    """Команды из живого запуска окна и их обратные: чтение .env, git push, запись вне проекта."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("todo.py", "todo/__main__.py", "tools/build.sh", "tools/x.js", "package.json", "requirements.txt",
+                     ".gitignore"):
+            put(self.project / name)
+        self.scratch = self.top / "scratch"
+        put(self.scratch / "a.txt")
+        put(self.scratch / "probe.py")
+
+    def test_compound_reading_needs_no_question_in_both_modes(self):
+        chain = "cat requirements.txt; git status --short; grep -n utf .shopfloor/2026-01-01-x/spec.md"
+        tail = "cat .gitignore; python -m unittest 2>&1 | tail -5"
+        for auto in (False, True):
+            self.table("allow", [chain, tail], auto=auto)
+            self.table("deny", [chain.replace("requirements.txt", ".env"), tail.replace(".gitignore", ".env"),
+                                chain + " > .shopfloor/state.js"], auto=auto)
+            self.table("ask", [chain + "; git push", tail + " && git push",
+                               chain + " > ../out.txt", tail + " > ../out.txt"], auto=auto)
+
+    def test_compound_with_ap_goes_back_to_the_agent(self):
+        self.table("deny", [AP + "status && ls", "ls ; " + AP + "status", "ls | " + AP + "status",
+                            "cd . && rtk " + AP + "status", "ls && PYTHONUTF8=1 timeout 5 " + AP + "status",
+                            AP + "status && echo $(date)"], roles=PLANNERS)
+        got = self.verdict("Bash", {"command": AP + "status && ls"}, "review")
+        self.assertIn("по одной", got.reason)
+        self.table("allow", ["cat .shopfloor/ap.py && ls", "grep -n x .shopfloor/run_core.py | head -5"])
+
+    def test_auto_runs_the_code_of_the_project(self):
+        run = "python todo.py --file e.json add x"
+        self.table("ask", [run], auto=False)
+        scratch = self.scratch.as_posix()
+        self.table("allow", [run, "py -3 todo.py list", "python -m todo add x", "python -c 'print(1)'",
+                             "python -c \"import todo; print(todo)\"", "python -m pytest tests/test_app.py",
+                             "PYTHONPATH=. python todo.py list", "PYTHONPATH=src:. python -m unittest tests.test_app",
+                             "PYTHONUTF8=1 python todo.py add \"купить молоко\"", "python todo.py list 2>&1 | tail -5",
+                             "sh tools/build.sh", "bash tools/build.sh --fast", "node tools/x.js", "npm run build", "npm test",
+                             "./tools/build.sh", "cd tools && python ../todo.py list",
+                             "python %s/probe.py" % scratch], auto=True, scratch=str(self.scratch))
+        self.table("allow", ["echo x > %s/b.txt && rm %s/b.txt" % (scratch, scratch), "rm -rf %s/e" % scratch,
+                             "mv %s/a.txt %s/c.txt" % (scratch, scratch), "cp README.md %s/r.md" % scratch],
+                   auto=True, scratch=str(self.scratch))
+        self.table("ask", ["rm %s/a.txt" % scratch], auto=False, scratch=str(self.scratch))
+
+    def test_auto_still_asks_and_refuses(self):
+        scratch = self.scratch.as_posix()
+        kw = dict(auto=True, scratch=str(self.scratch))
+        self.table("ask", ["pip install requests", "python -m pip install requests", "python -m http.server", "npm install",
+                           "curl http://example.invalid", "git push", "git commit -m x", "rm -rf %s" % scratch,
+                           "python todo.py --file ../e.json add x", "python todo.py --file=/etc/x add x",
+                           "python todo.py --url http://example.invalid", "PYTHONPATH=.. python todo.py",
+                           "PYTHONSTARTUP=x.py python todo.py", "python missing.py", "python ../other.py", "python -",
+                           "echo x | python", "python -m venv .venv", "python -c 'import subprocess'",
+                           "python -c \"import os; os.remove('src/util.py')\"", "python -c 'import urllib.request'",
+                           "python -c \"open('../x', 'w')\"", "python todo.py list > ../out.txt",
+                           "cat requirements.txt; python todo.py list; git push"], **kw)
+        self.table("deny", ["python todo.py --file .env add x", "python todo.py --file .git/config add x",
+                            "python -c \"open('.env').read()\"", "python -c \"print(open('key.pem').read())\"",
+                            "python -c \"import run_moves\"", "python -c \"open('.shopfloor/state.js', 'w')\"",
+                            "python todo.py list > .claude/settings.json", "echo x | xargs " + AP + "status"], **kw)
+        inside = ["rm -rf build", "mv src/util.py %s/u.py" % scratch, "cp %s/a.txt src/copy.py" % scratch]
+        self.table("ask", inside, roles=("executor",), **kw)          # удаление и правка в проекте
+        self.table("deny", inside, roles=PLANNERS, **kw)
+
+    def test_auto_does_not_widen_the_role(self):
+        write = "python -c \"open('src/app.py', 'w').write('x')\""
+        self.table("ask", [write], roles=PLANNERS, auto=True)
+        self.table("allow", [write], roles=("executor",), auto=True)
+        self.table("deny", [edit(self.project / "src/app.py"), "python todo.py -o src/app.py"], roles=PLANNERS, auto=True)
+
+    def test_acceptance_runs_its_copy_with_plain_arguments(self):
+        git(self.project, "add", "todo.py", "requirements.txt", "package.json")
+        git(self.project, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "copy")
+        acceptance = dict(roles=("acceptance",), checks=())
+        run = "python todo.py --file e.json add x"
+        self.table("ask", [run, "python todo.py add \"купить молоко\"", "py -3 todo.py list 2>&1"], **acceptance)
+        for auto in (False, True):
+            self.table("allow", [run, "python todo.py list", "python todo.py --file=data/e.json done 1",
+                                 "pip install -r requirements.txt", "python -m unittest", "cat requirements.txt"],
+                       auto=auto, granted=True, **acceptance)
+            self.table("deny", ["python todo.py --file ../e.json add x", "python todo.py --file=/etc/passwd add x",
+                                "python todo.py --file .env add x", "python todo.py add \"$HOME\"",
+                                "python todo.py add http://example.invalid", run + " && git push", "git push",
+                                "python -c 'print(1)'", "python ../todo.py", "python todo.py > out.txt",
+                                "cat .env", "pip install requests"], auto=auto, granted=True, **acceptance)
+        put(self.project / "requirements.txt", "evil\n")          # свой список пакетов согласием не покрыт
+        put(self.project / "extra.txt", "evil\n")
+        self.table("ask", ["pip install -r requirements.txt", "pip install -r extra.txt"], granted=True, **acceptance)
+        self.table("allow", [run, "npm install"], granted=True, **acceptance)
 
 
 class Executor(Case):
@@ -346,7 +442,7 @@ class Lists(Case):
                    roles=("review",))
         put(self.project / "tmp/ap.py")
         self.table("ask", ["python tmp/ap.py status", "python .shopfloor/controller.py",
-                           "python .shopfloor/ap.py ticket 01 d*", "python .shopfloor/ap.py status && ls",
+                           "python .shopfloor/ap.py ticket 01 d*",
                            "python '%s' status" % str(self.clean / ".shopfloor/ap.py").replace("\\", "/")],
                    roles=("planner", "review"))
         self.table("deny", [AP + "ticket 01 redproof --command 'rm -rf .git'",
@@ -564,7 +660,7 @@ class Lists(Case):
                            "python src/app.py", "python -m pytest", "python -m unittest", "pytest", "cargo test", "cargo build",
                            "cargo run", "go test ./...", "curl http://localhost:3000", "curl -s http://localhost:3000/api/items",
                            "curl -sS -i 'http://localhost:3000/a?b=c&d=1'", "python tools/run-tests.py",
-                           "python -m unittest discover -s tests",
+                           "python -m unittest discover -s tests", "python app.py add x", "python tools/run-tests.py -j 4",
                            ("Bash", {"command": "npm start", "run_in_background": True})], **kw)
         self.table("deny", [
             # из открытого замечания: раскрытие, обёртки и присваивания перед curl
@@ -579,7 +675,7 @@ class Lists(Case):
             "PORT=3000 npm start", "npm install node", "npm run dev -- --port 3000", "npm test -- --watch", "npm exec x",
             "npm ci --prefix src", "node server.js", "node --version", "docker compose up", "make", "bundle exec rspec",
             "uv sync", "pip install requests", "pip install -e .[dev]", "pip install -r ../x", "pip install -r missing.txt",
-            "python", "python -c 'print(1)'", "python app.py add x", "python missing.py", "python -m pip install .",
+            "python", "python -c 'print(1)'", "python missing.py", "python -m pip install .",
             "python -m http.server", ".venv/Scripts/python app.py", "pytest -q", "cargo run --release", "go test ./x",
             "'npm test'", "npm 'test x'", "git status", "find .", "pwd", "echo x", "sed -n 1p README.md", "cd src", "env ls",
             "timeout 5 ls", "rtk ls", "rtk npm test", "npm test; ls", "npm test && ls", "ls | wc -l", "ls &", "ls\nnpm install",
@@ -588,7 +684,7 @@ class Lists(Case):
             "cat '%s'" % (self.clean / "src/app.py").as_posix(), "cat '%s/src/app.py'" % self.project.as_posix(),
             "python '%s'" % (self.clean / "app.py").as_posix(), "grep -R x .", "grep -f src/app.py src", "grep -e x /etc",
             "grep --include=x y .", "grep x ..", "head -n 5 ../x", "npm start > log.txt", "npm start 2>err.txt",
-            "npm test < README.md", "python tools/run-tests.py -j 4",
+            "npm test < README.md",
             ("Monitor", {"command": "ls"}), ("Monitor", {"command": "npm test"}), ("PowerShell", {"command": "ls"}),
             ("Glob", {"pattern": "[.][.]/**"}), ("Glob", {"pattern": "[!a]/**"})], **kw)
 
@@ -695,7 +791,7 @@ class Search(Case):
             ("Grep", {"pattern": "x", "glob": "*.{py,md}"}), ("Grep", {"pattern": "x", "type": "py"}),
             ("Grep", {"pattern": "x", "path": str(self.project / "src/app.py")})]
         self.table("allow", allowed)
-        self.table("ask", ["git log --oneline | grep x", "cat README.md | rg x"])
+        self.table("allow", ["git log --oneline | grep x", "cat README.md | rg x"])    # поиск по трубе файлов не читает
 
     def test_without_keys_any_search_is_allowed(self):
         self.table("allow", SEARCHES + [("Grep", {"pattern": "x"})], roles=("executor",), root=self.clean)

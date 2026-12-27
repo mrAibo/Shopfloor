@@ -43,6 +43,15 @@ def clean(value):
     return value
 
 
+def unread(header):
+    """Сколько байт непрочитанного тела дочитать перед закрытием; длина кривая — до того же предела."""
+    try:
+        length = int(header or 0)
+    except ValueError:
+        length = -1
+    return 2 * BODY_MAX if length < 0 else min(length, 2 * BODY_MAX)
+
+
 class Hub:
     """Человек за страницей: договор `console.Console` (`say`, `ask`, `text`), ещё `choose`, `survey`, `approve` и `feed`.
     Вопрос — карточка с номером; поток движка ждёт ответа на неё. `docs` — что прочитать до ответа: [{title, text}].
@@ -214,7 +223,7 @@ def make_server(hub, app, token, port=0):
             self.close_connection = True
             if not self.body_taken:           # непрочитанное тело: закрытый сокет слал бы RST и рвал ответ
                 try:
-                    left = min(int(self.headers.get("Content-Length") or 0), 2 * BODY_MAX)
+                    left = unread(self.headers.get("Content-Length"))
                     self.connection.settimeout(0.2)
                     while left > 0:
                         chunk = self.rfile.read1(left)

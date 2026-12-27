@@ -312,6 +312,9 @@ class Door(unittest.TestCase):
             self.assertEqual(self.status("POST", "/api/action", ok, Content_Type=kind), 403)
         self.assertEqual(self.status("POST", "/api/action", raw=b"x" * (web.BODY_MAX + 1)), 413)
         self.assertEqual(self.status("POST", "/api/action", ok, Content_Length="-1"), 400)
+        for header in ("-1", "abc"):                              # кривая длина: тело всё равно дочитывается
+            self.assertEqual(web.unread(header), 2 * web.BODY_MAX, header)
+        self.assertEqual([web.unread(x) for x in (None, "0", "5", str(10 ** 9))], [0, 0, 5, 2 * web.BODY_MAX])
         self.assertEqual(self.status("POST", "/api/action"), 400)                    # длины нет
         for raw in (b"{", b"[]", b"{}", b'{"name": 1}', b"[" * 5000, b"\xff"):
             self.assertEqual(self.status("POST", "/api/action", raw=raw), 400, raw[:10])

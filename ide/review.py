@@ -15,6 +15,7 @@
 Записанному в `state.js` мимо IDE не верим (`_after`): круг приёмки без переданного вердикта убирается (`was` — что было до
 него), а сдача считается сдачей, только если её начала сама IDE (`landing`).
 """
+import glob
 import hashlib
 import os
 import re
@@ -44,6 +45,10 @@ import strings_ru as ui  # noqa: E402
 from executors.base import parse_reply  # noqa: E402
 
 MODEL = "sonnet"
+PYTHON_DEPS = ("requirements*.txt", "pyproject.toml", "setup.py")
+SCENARIO = re.compile(r"(?m)^[ \t>*_`#-]*СЦЕНАРИЙ[*_`]*[ \t]*:[ \t*_`]*(.*)$")
+NOT_RUN = re.compile(r"(?i)^не пройден(\s+запуском)?[\s—–:,.-]*")
+BY_HAND = re.compile(r"(?m)^[ \t>*_`#-]*Проверить руками[*_`]*[ \t]*:[*_`]*[ \t]*(.*)$")
 EXTRA = 2                           # ревью ветки и приёмка в пределах сборки — как ещё два таска
 REPORT = "report.md"
 ACCEPT = ui.ACCEPT
@@ -122,6 +127,10 @@ BLIND = """Приёмка. Ниже — задача заказчика цели
 %(forms)s.%(check)s Файлы читай и пиши инструментами Read, Grep, Glob и Write; временное — в `%(scratch)s`.
 
 %(what)s
+Основной сценарий задачи пройди запуском самой программы, не только тестами. Окружение Python копии, если у проекта есть
+зависимости, — `.venv` в ней: `pip` и `python` IDE направляет в него сама. Отдельной строкой напиши `СЦЕНАРИЙ: пройден
+запуском` или `СЦЕНАРИЙ: не пройден запуском — почему`; во втором случае добавь `Проверить руками:` и команды для человека,
+по одной в строке, без пустых строк между ними.
 Не оценивай качество кода, не предлагай улучшений, не ищи оправданий — только факт.
 
 Первой строкой последнего сообщения — `STATUS: DONE`, дальше ответ по требованиям и отдельно команды, которыми ты поднимал
@@ -522,6 +531,42 @@ def _copy(e, target):
     git("-C", target, "init", "-q")
     git("-C", target, "add", "-A")
     git("-C", target, "commit", "-qm", "Проект", "--allow-empty")
+    if any(glob.glob(os.path.join(glob.escape(target), name)) for name in PYTHON_DEPS):
+        _venv(target)
+
+
+def _venv(target):
+    """Своё окружение копии: `pip install` и запуск идут одним Python. Вне git копии — файлы окружения ей не проект."""
+    with open(os.path.join(target, ".git", "info", "exclude"), "a", encoding="utf-8") as f:
+        f.write("\n.venv/\n")
+    done = subprocess.run([sys.executable, "-m", "venv", os.path.join(target, ".venv")], capture_output=True, timeout=600)
+    if done.returncode:
+        said = (done.stderr or done.stdout).decode("utf-8", "replace")
+        raise engine.Stop(ui.COPY_FAILED + run_core.redact_secrets(run_land.last_line(said))[0])
+
+
+def venv_python(root):
+    """Python окружения копии или пусто: у проекта без зависимостей Python его нет."""
+    path = os.path.join(root, ".venv", *(("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")))
+    return path if os.path.isfile(path) else ""
+
+
+def scenario(text):
+    """Пройден ли основной сценарий запуском, по ответу приёмки → None или (почему нет, команды для ручной проверки)."""
+    said = SCENARIO.findall(text)
+    if said and said[-1].strip().casefold().startswith("пройден"):
+        return None
+    commands, found = [], list(BY_HAND.finditer(text))
+    for line in ([found[-1][1], *text[found[-1].end():].splitlines()] if found else []):
+        line = line.strip()
+        if line.startswith("```"):
+            continue
+        if not line and commands or SCENARIO.match(line) or line.startswith(("STATUS", "ВЕРДИКТ")):
+            break
+        if line:
+            commands.append(line)
+    why = NOT_RUN.sub("", said[-1].strip()) if said else ""      # «не пройден запуском» карточка говорит сама
+    return why or ui.NO_SCENARIO, "\n".join(commands[:20]) or ui.NO_COMMANDS
 
 
 def _second(e, state):
@@ -571,12 +616,15 @@ def _verdict(e, state, number):
     main = e.book
     text = _blind(e, state, number)
     fixed = _fixed(state, main)
+    unrun = scenario(text)
+    if unrun:
+        e.say(ui.UNRUN % unrun)
     blind, e.book = e.book, main
     ask = ASK if state.get("mode") == "manual" else ""
     _send(e, "verdict", VERDICT % {
         "round": number, "text": text, "next": (FIRST if number == 1 else "Третьего круга нет: что осталось — в отчёт. Теперь ")
         + FINISH % {"ask": ask}, "fixed": "Перед этим кругом IDE посадила:\n%s\nЗакрой их блокеры, если они были (`ap.py blocker "
-        "resolve`).\n" % fixed if fixed else ""}, round=number)
+        "resolve`).\n" % fixed if fixed else ""}, round=number, unrun=unrun)
     e.book = blind                                            # ответ приёмки уже в задании ревью: её запись не нужна
     e._close_book()
     e.book = main
@@ -601,7 +649,9 @@ def _accepted(e):
         secret = any(plan._hidden(d["text"]) for d in docs)
         if secret:
             e.say(ui.CANNOT_ACCEPT)
-        words = e.human.approve(ui.ACCEPT_ASK, None if secret else ACCEPT, docs)
+        unrun = e.book.get("unrun")                            # прямо в вопросе: отчёт читают не до конца
+        ask = ui.UNRUN % tuple(unrun) + "\n\n" + ui.ACCEPT_ASK if unrun else ui.ACCEPT_ASK
+        words = e.human.approve(ask, None if secret else ACCEPT, docs)
         if words != ACCEPT or secret:
             manifest_guard.heard(e.project, words)
             e.pressed = True

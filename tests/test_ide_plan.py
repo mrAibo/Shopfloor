@@ -776,7 +776,7 @@ class FromChat(lab.Case):
         self.assertTrue(plan.approved(self.project))
         self.app.shutdown()
         self.open_window()
-        self.rules["Согласен"] = "да"
+        self.rules["Согласен"] = "Спрашивать"
         self.assertEqual(self.work("build")["code"], 0, self.output())
         self.assertEqual((self.cards("План готов"), self.statuses()), ([], ["done", "done"]))
 

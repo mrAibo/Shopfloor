@@ -29,6 +29,7 @@ import aside  # noqa: E402
 import brand  # noqa: E402
 import engine  # noqa: E402
 import executors  # noqa: E402
+from executors.base import UNANSWERED  # noqa: E402
 import firstrun  # noqa: E402
 import home  # noqa: E402
 import land_guard  # noqa: E402
@@ -600,7 +601,9 @@ class Planning(engine.Engine):
         task = executors.Task(prompt, self.book.get("root") or self.project, self.book["model"], EFFORT, role=role,
                               checks=(full,) if full else (), opus=launch.opus, session=self.book["session"],
                               approved=self.approved, add_dir=folder, scratch=str(room / "tmp"),
-                              round=self.book.get("round", 0))
+                              round=self.book.get("round", 0), auto=role != "planner" and bool(self.auto),
+                              granted=role == "acceptance" and self.auto is not None,
+                              python=review.venv_python(self.book["root"]) if role == "acceptance" else "")
         manifest_guard.begin(self.project)
         before = self.book.get("before")
         self._write_book(step="running", asked=None, before=None)
@@ -625,7 +628,7 @@ class Planning(engine.Engine):
     def _replied(self, outcome):
         if self.turning:
             self._write_book(step="replied", ended=outcome.ended, session=outcome.session or self.book["session"],
-                             text=run_core.redact_secrets(outcome.text)[0])
+                             text=run_core.redact_secrets(outcome.text)[0], withdrawn=self.withdrawn)
 
     def _agent_surveys(self, questions):
         """Вопросы агента человеку; остановка здесь — «без ответа», как в `_agent_asks`."""
@@ -690,6 +693,8 @@ class Planning(engine.Engine):
             NAMES[book["role"]][2], " (%s)" % (book["text"] or book["ended"])[:500] if book["step"] == "replied" else ""))
         go_on = review.GO_ON if book["role"] == "acceptance" else GO_ON
         again = go_on + book["prompt"].removeprefix(go_on)    # дошло ли задание до модели, не узнать: слова человека — в нём
+        if book.get("withdrawn") and book["session"] and UNANSWERED not in again:
+            again += "\n\n" + UNANSWERED
         asked = book.get("asked")
         if asked and (None in asked["answers"] or not wait or wait.get("kind") == "briefing"):
             self._ask_rest()

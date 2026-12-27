@@ -41,6 +41,8 @@ class Scene(NamedTuple):
     readable: tuple = ()        # папки вне проекта, которые можно читать (копия навыка)
     scratch: str = ""           # своя временная папка сессии вне проекта: читать и писать
     round: int = 0              # сколько кругов приёмки IDE уже отдала этому ревью
+    auto: bool = False          # человек выбрал «Авто»: код проекта запускается без вопроса
+    granted: bool = False       # человек согласился: приёмка ставит зависимости и запускает свою копию без вопроса
 
 
 class Decision(NamedTuple):
@@ -95,6 +97,20 @@ LAUNCHER = re.compile(r"((uv|poetry|pipenv) run |bundle exec |pnpm exec |npx |do
 ASSIGN = re.compile(r"([A-Za-z_]\w*)\+?=")
 SAFE_ENV = frozenset("PYTHONUTF8 PYTHONIOENCODING PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED CI NO_COLOR FORCE_COLOR LANG "
                      "LC_ALL TZ TERM COLUMNS".split())
+
+# «Авто»: судится только то, что видно в команде — запущенный код может больше, об этом сказано на карточке согласия, а
+# ревью и приёмку после хода проверяет сверка. Защита от ошибки, а не от умысла.
+AUTO_MODULES = ("unittest", "pytest", "py_compile", "compileall", "json.tool")
+AUTO_SCRIPTS = (".py", ".sh", ".js")
+CODE_TOOLS = re.compile(r"(?<![\w-])(?:ap|controller)\.py\b|\b(?:run_core|run_moves|run_life|run_land|state_io|gate_sign)\b")
+CODE_ASKS = re.compile(                                  # сеть, запуск программ, удаление, выход из проекта
+    r"\b(?:subprocess|socket|urllib|requests|httpx|aiohttp|ftplib|smtplib|webbrowser|ctypes|pip|ensurepip)\b"
+    r"|\bhttp\.(?:client|server)\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile|remove)\b"
+    r"|\b(?:rmtree|unlink|rmdir|removedirs|send2trash)\b"
+    r"""|\bexpanduser\b|\bPath\.home\b|\.\.[/\\]|['"](?:[A-Za-z]:[/\\]|/\w|~)""")
+CODE_WRITES = re.compile(                                # запись из кода строкой: ревью и планировщику — вопрос
+    r"""\b(?:write_text|write_bytes|shutil\.\w+|os\.(?:rename|replace))\b"""
+    r"""|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]""")
 
 GIT_READ = ("status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "describe", "shortlog", "merge-base",
             "rev-list")
@@ -220,6 +236,7 @@ NOT_YOURS = ("планировщик и ревью код проекта не м
              ".env.example или свою временную папку")
 BRIEF_KEPT = "бриф читает слепая приёмка: его пишет планировщик, а слова пользователя из окна дописывает сама IDE"
 ASK_ALONE = "`ap.py ask` — только отдельной простой командой: после неё сборка ждёт пользователя"
+ONE_BY_ONE = "составная команда с ap.py не проходит: давай по одной простой команде без подстановок"
 
 
 def _act(ctx):
@@ -607,6 +624,8 @@ def _opaque(ctx, text):
             found.append(_deny(ASK_ALONE))
         elif re.search(r"--by-user|\banswered\b|\bopus\b.*\bapprove\b|\bmode=(?!manual\b)", text, re.S):
             found.append(_deny("слова человека проверяются только в простой команде ap.py"))
+        elif re.search(r"&&|\|\||[;|\n]", text):
+            found.append(_deny(ONE_BY_ONE))
     folders = []
     for token in filter(None, (t.strip("{}") for t in re.split(r"[\s'\"`;|&()<>,=$]+", text))):
         if re.search(r"[*?\[]", token):
@@ -1017,7 +1036,13 @@ def _change(ctx, base, args):
             operands.append(arg)
     if base in ("mkdir", "touch"):
         return _worst(found + [_write(ctx, p) for p in operands])
-    found.append(_ask("команда меняет, переносит или удаляет файлы"))
+    touched = [target] if base == "cp" and target is not None else operands[-1:] if base == "cp" else operands + (
+        [target] if target is not None else [])
+    inner = ctx.scene.auto and base in DELETERS + ("cp", "mv") and touched and all(   # своя временная папка, не она сама
+        _scratched(ctx, real) and os.path.normcase(real) != os.path.normcase(ctx.scene.scratch)
+        for real in (_full(p, ctx.cwd)[1] for p in touched))
+    if not inner:
+        found.append(_ask("команда меняет, переносит или удаляет файлы"))
     if base in ("cp", "mv", "ln", "install", "rsync", "scp"):
         sources = operands if target is not None else operands[:-1]
         found += [_read(ctx, p) for p in sources]
@@ -1064,8 +1089,79 @@ def _python(ctx, args):
         return ALLOW
     if rest and rest[0].startswith("-c"):
         code = rest[0][2:] or (rest[1] if len(rest) > 1 else "")
+        if ctx.scene.auto:
+            return _auto_code(ctx, code, rest[1 if rest[0][2:] else 2:])
         return _worst([_ask("python -c: код из строки"), _opaque(ctx, code), _unknown(ctx, rest[2:])])
+    if ctx.scene.auto and rest:
+        if rest[0].startswith("-m"):
+            module, more = (rest[0][2:], rest[1:]) if rest[0][2:] else ("".join(rest[1:2]), rest[2:])
+            if module in AUTO_MODULES or _own_module(ctx, module):
+                return _auto_run(ctx, more)
+        elif _own_script(ctx, rest[0]):
+            return _auto_run(ctx, rest[1:])
     return _unknown(ctx, rest)
+
+
+# ── «Авто»: код проекта без вопроса ─────────────────────────────────────────
+
+def _scratched(ctx, real):
+    return bool(ctx.scene.scratch) and not _network(real) and _under(real, ctx.scene.scratch)
+
+
+def _own_script(ctx, word):
+    """Файл кода проекта или своей временной папки: не инструмент прогона и не установленный пакет."""
+    if word.startswith("-"):
+        return False
+    real = _full(word, ctx.cwd)[1]
+    if _network(real) or not os.path.isfile(real):
+        return False
+    return _scratched(ctx, real) or _inside(ctx, real) and not (
+        set(_segments(os.path.relpath(real, ctx.root))) & (set(brand.FOLDERS) | set(DEPS)))
+
+
+def _own_module(ctx, module):
+    if not re.fullmatch(r"\w+(\.\w+)*", module):
+        return False
+    parts = module.split(".")
+    return any(_own_script(ctx, os.path.join(base, *parts) + ".py")
+               or _own_script(ctx, os.path.join(base, *parts, "__main__.py")) for base in ("", "src"))
+
+
+def _venv_python(ctx, name):
+    path = _full(name, ctx.cwd)[0]                        # ссылка venv ведёт на системный Python: судится сама она
+    return _under(path, ctx.root) and bool({".venv", "venv"} & set(_segments(os.path.relpath(path, ctx.root))))
+
+
+def _auto_run(ctx, args):
+    """Аргументы запуска: ключ и запретное — «нельзя», адрес и путь наружу — вопрос, остальное без вопроса."""
+    refused = _unknown(ctx, args)
+    if refused.verdict == "deny":
+        return refused
+    found = [_act(ctx)]
+    for word in args:
+        value = word.split("=", 1)[1] if "=" in word else word
+        if re.match(r"-[a-zA-Z].", value):
+            value = value[2:]
+        if "://" in value:
+            found.append(_ask("в аргументах адрес: это сеть"))
+        elif value:
+            real = _full(value, ctx.cwd)[1]
+            if not (_inside(ctx, real) or _scratched(ctx, real)):
+                found.append(_ask(OUTSIDE))
+    return _worst(found)
+
+
+def _auto_code(ctx, code, args):
+    found = [_act(ctx), _mentions(code), _auto_run(ctx, args)]
+    if CODE_TOOLS.search(code):
+        found.append(_deny("инструменты прогона из своего кода не зовут: ap.py — отдельной простой командой"))
+    for literal in re.findall(r"""['"]([^'"\n]{1,200})['"]""", code):
+        real = _full(literal, ctx.cwd)[1]
+        if not _network(real) and os.path.isfile(real) and _is_key(real):
+            found.append(_deny(KEY_REFUSED))
+    if CODE_ASKS.search(code) or ctx.scene.role != "executor" and CODE_WRITES.search(code):
+        found.append(_ask("в коде видны сеть, запуск программ, удаление, запись или выход из проекта"))
+    return _worst(found)
 
 
 # ── проверки проекта ────────────────────────────────────────────────────────
@@ -1339,6 +1435,8 @@ def _command(ctx, words, piped, depth):
             found.append(_search(ctx, ["."]))
         return _worst(found)
     if base in SHELLS:
+        if ctx.scene.auto and base in ("sh", "bash") and args and _own_script(ctx, args[0]):
+            return _auto_run(ctx, args[1:])
         found = [_ask("оболочка внутри команды"), _unknown(ctx, args)]
         if base == "eval":
             found.append(_shell(ctx, " ".join(args), depth + 1))
@@ -1364,6 +1462,11 @@ def _command(ctx, words, piped, depth):
         return _run_check(ctx, args)
     result = _known(ctx, base, args, piped)
     if not plain and not (PYTHON.fullmatch(base) and _outside(ctx, name)):
+        if ctx.scene.auto:
+            if PYTHON.fullmatch(base) and _venv_python(ctx, name):
+                return result
+            if name.casefold().endswith(AUTO_SCRIPTS) and _own_script(ctx, name):
+                return _auto_run(ctx, args)
         result = _worst([_ask("программа названа путём, а не из PATH"), result, _unknown(ctx, [name])])
     return result
 
@@ -1372,6 +1475,12 @@ def _known(ctx, base, args, piped):
     args = _long(args, LONG.get(base, ()))
     if base in ("cd", "pushd"):
         return _operand(ctx, args[-1], True) if args else _ask(OUTSIDE)
+    if ctx.scene.auto:                                     # скрипты проекта не на Python
+        if base == "node" and args and _own_script(ctx, args[0]):
+            return _auto_run(ctx, args[1:])
+        if (base in ("npm", "pnpm", "yarn") and (args[:1] in (["test"], ["start"]) or args[:1] == ["run"] and args[1:])
+                and os.path.isfile(os.path.join(ctx.cwd, "package.json"))):
+            return _auto_run(ctx, args[1:])
     if base == "git":
         return _git(ctx, args)
     if base in SEARCHERS:
@@ -1398,10 +1507,26 @@ def _known(ctx, base, args, piped):
 def _link(ctx, words, piped, depth):
     found = []
     while words and ASSIGN.match(words[0]):
-        if ASSIGN.match(words[0])[1] not in SAFE_ENV:
+        name, value = ASSIGN.match(words[0])[1], words[0].split("=", 1)[1]
+        # разделитель списка путей: `;` или `:`, но не после буквы диска
+        ours = ctx.scene.auto and name == "PYTHONPATH" and all(
+            _inside(ctx, _full(p, ctx.cwd)[1])
+            for p in re.split(r";|(?<!^[A-Za-z])(?<![;:][A-Za-z]):", value) if p)
+        if name not in SAFE_ENV and not ours:
             found.append(_ask("переменная окружения перед командой"))
         words = words[1:]
     return _worst(found + [_command(ctx, words, piped, depth) if words else _ask("присваивание")])
+
+
+def _calls_tool(ctx, words):
+    """Зовёт ли звено инструмент Shopfloor — и за присваиваниями, обёртками и `rtk`."""
+    for i, word in enumerate(words):
+        if _tool_call(ctx, words[i:]):
+            return True
+        if not (ASSIGN.match(word) or word.startswith("-") or word.isdigit()
+                or _base(word) in WRAPPERS | {"rtk", "proxy", "test", "err", "summary"}):
+            break
+    return False
 
 
 def _shell(ctx, command, depth=0):
@@ -1420,14 +1545,20 @@ def _shell(ctx, command, depth=0):
             found.append(_write(here, target))
         found.append(_link(here, list(link.words), piped, depth))
         words = link.words
-        if len(links) > 1 and "ask" in words and any(_is_tool(here, w) for w in words):
-            found.append(_deny(ASK_ALONE))
+        if len(links) > 1:
+            if "ask" in words and any(_is_tool(here, w) for w in words):
+                found.append(_deny(ASK_ALONE))
+            elif _calls_tool(here, words):
+                found.append(_deny(ONE_BY_ONE))
         if words[0] in ("cd", "pushd") and len(words) > 1:
-            here = here._replace(cwd=_full(words[-1], here.cwd)[1])
+            there = _full(words[-1], here.cwd)[1]
+            # остальные части судятся из новой папки: переход должен случиться наверняка и в этой же оболочке
+            if len(links) > 1 and (piped or link.op in ("|", "||") or i > 0 and links[i - 1].op == "||"
+                                   or _network(there) or not os.path.isdir(there)):
+                found.append(_ask("после такого `cd` не понять, где пойдут остальные части: убери его"))
+            here = here._replace(cwd=there)
         fed = fed or (piped and len(words) == 1 and (_base(words[0]) in SHELLS
                                                      or bool(PYTHON.fullmatch(_base(words[0])))))
-    if len(links) > 1:
-        found.append(_ask("составная команда без вопроса не проходит: давай по одной простой команде"))
     if any(s.startswith("$(") for s in substitutions):
         found.append(_ask("подстановка в команде"))
     if fed:                                                # оболочка исполняет то, что ей передали по трубе
@@ -1460,8 +1591,8 @@ def _read_tool(ctx, tool, data):
 
 # Приёмка. Точная грамматика разрешённого: чего в ней нет целиком — «нельзя», а не вопрос. Новую форму — только с тестом.
 BLIND_FORMS = ("ls, cat, head, wc, grep по своей копии (пути — относительные); npm install, npm ci, npm test, npm start, "
-               "npm run <имя>; pip install -r <файл копии>, pip install -e .; python <файл копии> без аргументов, "
-               "python -m pytest, python -m unittest, pytest; cargo test, cargo build, cargo run; go test ./...; "
+               "npm run <имя>; pip install -r <файл копии>, pip install -e .; python <файл копии> с простыми аргументами "
+               "(без подстановок и путей наружу), python -m pytest, python -m unittest, pytest; cargo test, cargo build, cargo run; go test ./...; "
                "curl [-s -i -S] http://localhost:<порт>/<путь>; команда проверки из задания — дословно. "
                "Без присваиваний, обёрток, `;`, `&&`, `|` и подстановок; перенаправления — только `2>/dev/null`, "
                "`>/dev/null` и `2>&1`")
@@ -1498,6 +1629,37 @@ def _copy_file(ctx, word):
     return not word.startswith("-") and _own(ctx, word) and _inside(ctx, real) and os.path.isfile(real)
 
 
+def _blind_arg(ctx, word):
+    """Простой аргумент запуска своей копии: не адрес и не путь наружу."""
+    value = word.split("=", 1)[-1]
+    if re.match(r"-[a-zA-Z].", value):
+        value = value[2:]
+    if "://" in value or value.startswith("~") or re.search(r"(^|[/\\])\.\.([/\\]|$)", value):
+        return False
+    real = _full(value or ".", ctx.cwd)[1]
+    if re.match(r"[A-Za-z]:|[/\\]", value):                 # полный путь — только своя временная папка
+        return _scratched(ctx, real)
+    return _inside(ctx, real) or _scratched(ctx, real)
+
+
+def _deps_kept(ctx, command):
+    """Согласие — на зависимости проекта: перед установкой их файлы должны быть такими, какими пришли в копию."""
+    words = command.split()
+    if "pip" in words[:1] and "install" in words:
+        names = words[words.index("-r") + 1:][:1] if "-r" in words else ["setup.py", "setup.cfg", "pyproject.toml"]
+    elif words[:2] in (["npm", "install"], ["npm", "ci"]):
+        names = ["package.json"]
+    else:
+        return True
+    names = [n.strip("'\"") for n in names]
+    try:
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", ctx.cwd, "status", "--porcelain", "--ignored",
+                               "--", *names], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return not done.returncode and not done.stdout.strip()
+
+
 def _granted(ctx, command):
     """→ `allow` — чтение копии, `ask` — установка, проверка и запуск, None — такой команды в грамматике нет."""
     if not _inside(ctx, ctx.cwd):
@@ -1521,7 +1683,9 @@ def _granted(ctx, command):
     urls = [a for a in words[1:] if not re.fullmatch(r"-[siS]+", a)]
     known = (tuple(words) in BLIND_RUNS
              or words[:-1] == ["npm", "run"] and re.fullmatch(r"\w[\w:.-]*", words[-1])
-             or words[:-1] in (["python"], ["pip", "install", "-r"]) and _copy_file(ctx, words[-1])
+             or words[:1] == ["python"] and len(words) > 1 and _copy_file(ctx, words[1])
+             and all(_blind_arg(ctx, w) for w in words[2:])
+             or words[:-1] == ["pip", "install", "-r"] and _copy_file(ctx, words[-1])
              or words[0] == "curl" and urls and all(map(BLIND_URL.fullmatch, urls)))
     return _ask(BLIND_RUN) if known else None
 
@@ -1545,7 +1709,11 @@ def _blind(scene, tool, data):
         return got
     if tool == "Bash":
         granted = _granted(_context(scene), str(data.get("command") or ""))
-        if granted:
+        if granted:                                        # запреты уже проверены: согласие снимает только вопрос
+            if scene.granted and granted.verdict == "ask":
+                if _deps_kept(_context(scene), str(data.get("command") or "")):
+                    return ALLOW
+                return _ask("файл зависимостей изменён после копирования проекта: согласие на карточке было не на него")
             return _worst([granted, got])
     elif tool not in SHELL_TOOLS and got.verdict == "allow" and (tool != "Glob" or _own_glob(_context(scene), data)):
         return got

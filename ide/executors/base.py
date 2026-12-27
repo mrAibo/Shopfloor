@@ -13,6 +13,10 @@ from permits import Usage  # noqa: E402
 YES, ALWAYS, NO = "да", "да, до конца сборки", "нет"
 
 
+UNANSWERED = ("Сборку остановили, пока человек не ответил на твой вопрос: ответа не было, это не отказ. Нужно это "
+              "действие — спроси снова.")
+
+
 class ExecutorError(Exception):
     """Запуск не начинался; текст — причина словами."""
 
@@ -33,6 +37,9 @@ class Task(NamedTuple):
     readable: tuple = ()       # ещё папки вне проекта, которые можно читать
     scratch: str = ""          # временная папка роли: писать можно; не внутри `~/.shopfloor` — там всё закрыто
     round: int = 0             # ревью: сколько кругов приёмки ему отдано (`rights.Scene.round`)
+    auto: bool = False         # на карточке согласия выбран «Авто» (`rights.Scene.auto`)
+    granted: bool = False      # согласие на карточке дано: приёмка ставит зависимости и запускает копию без вопроса
+    python: str = ""           # Python окружения копии: на него идут `python` и `pip` приёмки
 
 
 class Reply(NamedTuple):
