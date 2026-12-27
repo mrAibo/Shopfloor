@@ -232,6 +232,7 @@ def _worst(found):
 
 KEY_REFUSED = "файлы ключей (.env, *.pem, *.key, ~/.ssh, ~/.shopfloor) агент не читает и не меняет"
 OUTSIDE = "действие вне проекта"
+ROUTER_REFUSED = "маршрут считает `ap.py plan-models` — запусти его; модели ревью и приёмки выбирает сама IDE"
 UNKNOWN_AREA = "не понять, какие файлы попадут в поиск"
 WAITING = "сборка ждёт ответа пользователя: без вопроса проходят только чтение и await"
 NOT_YOURS = ("планировщик и ревью код проекта не меняют: пиши в .shopfloor/, docs/, памятку проекта, CONTEXT.md, .gitignore, "
@@ -1323,6 +1324,18 @@ def _tool_call(ctx, words):
     return None
 
 
+def _router(ctx, words):
+    """Запуск маршрутизатора навыка: `python …/model_router.py` из папки прогона или навыка, `-m model_router`."""
+    for i, word in enumerate(words[1:5], 1):
+        if word == "-mmodel_router" or word == "model_router" and words[i - 1] == "-m":
+            return True
+        if _base(word) == "model_router.py":
+            real = _full(word, ctx.cwd)[1]
+            return (_is_tool(ctx, word) or not os.path.isfile(real)
+                    or os.path.isfile(os.path.join(os.path.dirname(real), "run_core.py")))
+    return False
+
+
 def _said(scene, quote):
     return isinstance(quote, str) and bool(quote.strip()) and quote in scene.words
 
@@ -1474,6 +1487,8 @@ def _command(ctx, words, piped, depth):
         if ctx.scene.role == "executor":
             return _deny("исполнителю субагенты запрещены")
         return _worst([_ask("запуск другой программы-агента"), _unknown(ctx, args)])
+    if ctx.scene.role in ("planner", "review") and PYTHON.fullmatch(base) and _router(ctx, words):
+        return _deny(ROUTER_REFUSED)                       # человека не спрашиваем: агенту это не нужно
     tool = _tool_call(ctx, words)
     if tool:
         return _ap(ctx, tool[0], tool[1], depth)

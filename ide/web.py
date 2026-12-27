@@ -43,6 +43,18 @@ def clean(value):
     return value
 
 
+def _read_form(value, fields):
+    """Ответ на карточку с полями — JSON {имя: строка} ровно по её полям → строкой для ленты, иначе None."""
+    try:
+        typed = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if not (isinstance(typed, dict) and set(typed) == {f["name"] for f in fields}
+            and all(isinstance(x, str) for x in typed.values())):
+        return None
+    return "; ".join("%s: %s" % (f["label"], typed[f["name"]]) for f in fields)
+
+
 def unread(header):
     """Сколько байт непрочитанного тела дочитать перед закрытием; длина кривая — до того же предела."""
     try:
@@ -94,6 +106,10 @@ class Hub:
         return self._wait([self._card("approve", question, docs=docs, options=[
             {"label": option, "description": ""}] if option else [])])[0]
 
+    def form(self, question, send, fields):
+        """Несколько чисел одной карточкой → {имя: набранное}. `fields`: [{name, label, value, whole, max}]."""
+        return json.loads(self._wait([self._card("form", question, options=[dict(f) for f in fields], send=send)])[0])
+
     def choose(self, question):
         """Вопрос агента в форме `AskUserQuestion` → выбранные варианты через запятую или свой ответ."""
         return self.survey([question])[0]
@@ -108,15 +124,17 @@ class Hub:
                                       for o in q.get("options") or []]) for q in questions]
         return self._wait(numbers, taken)
 
-    def _card(self, kind, question, allowed=None, header="", multi=False, options=(), docs=()):
+    def _card(self, kind, question, allowed=None, header="", multi=False, options=(), docs=(), send=""):
         """Показать карточку → её номер."""
         with self.changed:
             if self.stop.is_set():
                 raise KeyboardInterrupt
             self.number += 1
-            self.cards[self.number] = {"type": kind, "allowed": allowed}
+            self.cards[self.number] = {"type": kind, "allowed": allowed,
+                                       "fields": options if kind == "form" else None}
             self.emit("card", {"card": self.number, "type": kind, "question": str(question), "header": header,
-                               "options": options, "multi": multi, "context": list(self.context), "docs": docs})
+                               "options": options, "multi": multi, "context": list(self.context), "docs": docs,
+                               "send": send})
             self.context.clear()
             return self.number
 
@@ -173,8 +191,13 @@ class Hub:
             if (not found or "value" in found or found["allowed"] is not None and value not in found["allowed"]
                     or found["type"] in ("choose", "approve") and not value.strip()):
                 return False
+            shown = value
+            if found["type"] == "form":
+                shown = _read_form(value, found["fields"])
+                if shown is None:
+                    return False
             found["value"] = value
-            self.emit("answered", {"card": card, "value": value})
+            self.emit("answered", {"card": card, "value": shown})
             return True
 
     def open(self):

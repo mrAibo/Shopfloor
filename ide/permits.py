@@ -38,7 +38,7 @@ class Usage(NamedTuple):
 class Launch(NamedTuple):
     ident: str
     kind: str
-    usd: float              # предел для `--max-budget-usd`
+    usd: float              # предел для `--max-budget-usd`; None — вход по подписке, предела в долларах нет
     seconds: float          # остаток времени разрешения
     opus: bool = False      # человек разрешил кнопкой Opus планировщику
 
@@ -57,8 +57,9 @@ def _number(value):
 
 
 class Permits:
-    def __init__(self, home, run, clock=time.time):
-        self.home, self.run, self.clock = Path(home), str(run), clock
+    def __init__(self, home, run, clock=time.time, money=True):
+        """`money` — считать доллары: вход по ключу API или не определён. По подписке их предела нет."""
+        self.home, self.run, self.clock, self.money = Path(home), str(run), clock, money
 
     @contextlib.contextmanager
     def _data(self, repair=False):
@@ -105,22 +106,26 @@ class Permits:
 
     def _left(self, permit):
         launches = permit["launches"].values()
-        return {"runs": permit["runs"] - len(launches),
+        usd = None                                           # по подписке
+        if self.money:                                       # выданное без суммы (была подписка) ключу не даёт ничего
+            usd = 0 if permit["usd"] is None else permit["usd"] - sum(x["usd"] or 0 for x in launches)
+        return {"runs": permit["runs"] - sum(not x.get("free") for x in launches),
                 "seconds": permit["minutes"] * 60 - sum(x["seconds"] for x in launches),
                 "tokens": permit["tokens"] - sum(x["tokens"] or 0 for x in launches),
-                "usd": permit["usd"] - sum(x["usd"] for x in launches),
+                "usd": usd,
                 "expires": permit["expires"] - self.clock(),
                 "no_data": sum(x["tokens"] is None for x in launches)}
 
-    def grant(self, kind, runs, minutes, tokens, usd, hours, opus=False):
+    def grant(self, kind, runs, minutes, tokens, usd=None, hours=None, opus=False):
         """Новое разрешение вида `kind` на этот прогон; прежнее того же вида заменяется вместе со счётчиками.
         `opus` — все его запуски могут идти на Opus: так разрешается только планирование."""
         if kind not in KINDS:
             raise PermitError("неизвестный вид разрешения")
         if opus and kind != "plan":
             raise PermitError("разрешение %s Opus не даёт" % KINDS[kind])
+        usd = usd if self.money else None
         for name, value, whole in (("запусков", runs, True), ("минут", minutes, False), ("токенов", tokens, True),
-                                   ("долларов", usd, False), ("часов", hours, False)):
+                                   *([("долларов", usd, False)] if self.money else []), ("часов", hours, False)):
             if type(value) not in ((int,) if whole else (int, float)) or not 0 < value < math.inf:
                 raise PermitError("%s: нужно %s больше нуля" % (name, "целое число" if whole else "число"))
         with self._data(repair=True) as data:
@@ -132,12 +137,14 @@ class Permits:
         with self._data() as data:
             permit = self._permit(data, kind)
             left = self._left(permit)
-            budget = math.floor(left["usd"] * SHARE * 100 + 1e-6) / 100
+            if self.money and permit["usd"] is None:
+                raise PermitError("в разрешении нет предела в долларах, а для ключа API он обязателен")
+            budget = math.floor(left["usd"] * SHARE * 100 + 1e-6) / 100 if self.money else None
             for over, words in ((left["expires"] <= 0, "срок разрешения %s вышел"),
                                 (left["runs"] <= 0, "кончились запуски разрешения %s"),
                                 (left["seconds"] < 1, "кончились минуты разрешения %s"),
                                 (left["tokens"] <= 0, "кончились токены разрешения %s"),
-                                (budget < 0.01, "кончилась сумма разрешения %s")):
+                                (self.money and budget < 0.01, "кончилась сумма разрешения %s")):
                 if over:
                     raise PermitError(words % KINDS[kind])
             ident = uuid.uuid4().hex
@@ -146,9 +153,10 @@ class Permits:
                                        permit.get("opus") is True)
         return launch                                         # только после записи: не записано — запуска нет
 
-    def close(self, launch, usage):
+    def close(self, launch, usage, free=False):
         """Записать расход вместо удержанного предела. Второй раз и после нового разрешения — ничего.
-        → сколько долларов числится за запуском."""
+        `free` — запуск не засчитывается в число запусков (кончился лимит подписки), расход остаётся.
+        → сколько долларов числится за запуском; None — ничего или по подписке без суммы."""
         started = _OPEN.pop(launch.ident, None) is None      # убрал `use`; после перезапуска IDE — тоже «начат»
         usage = usage or Usage()
         with self._data() as data:
@@ -156,16 +164,16 @@ class Permits:
             if record and not record["closed"]:
                 usd = _number(usage.usd)
                 if usd is None:                              # сумма неизвестна (сбой, время, стоп) — держим предел
-                    usd = record["usd"] if started else 0
-                record.update(closed=True, tokens=_number(usage.tokens), usd=usd,
+                    usd = record["usd"] if started or record["usd"] is None else 0
+                record.update(closed=True, tokens=_number(usage.tokens), usd=usd, free=bool(free),
                               seconds=_number(usage.seconds) or 0)
-                return usd
+                return usd if self.money else None             # по подписке сумма — справка, не удержание
         return None
 
     def held(self):
         """Деньги за запусками этого прогона, которые никто не закрыл: IDE сняли посреди хода."""
         with self._data() as data:
-            return sum(x["usd"] for permit in data.values() if permit["run"] == self.run
+            return sum(x["usd"] or 0 for permit in data.values() if permit["run"] == self.run
                        for x in permit["launches"].values() if not x["closed"])
 
     def size(self, kind):
@@ -178,5 +186,6 @@ class Permits:
         with self._data() as data:
             left = self._left(self._permit(data, kind))
         return {"runs": max(left["runs"], 0), "minutes": max(left["seconds"] / 60, 0),
-                "tokens": max(left["tokens"], 0), "usd": max(left["usd"], 0), "hours": max(left["expires"] / 3600, 0),
+                "tokens": max(left["tokens"], 0), "usd": None if left["usd"] is None else max(left["usd"], 0),
+                "hours": max(left["expires"] / 3600, 0),
                 "no_data": left["no_data"]}

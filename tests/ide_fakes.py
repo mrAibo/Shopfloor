@@ -138,7 +138,7 @@ if args == ["--version"]:
     print(PLAN.get("version", "2.1.330 (Claude Code)"))
     sys.exit(0)
 if args == ["auth", "status"]:
-    out = PLAN.get("auth", {"loggedIn": True, "authMethod": "claude.ai", "email": "someone@example.invalid"})
+    out = PLAN.get("auth", {"loggedIn": True, "authMethod": "api_key", "email": "someone@example.invalid"})   # вход по ключу
     print(out if isinstance(out, str) else json.dumps(out))
     sys.exit(0)
 
@@ -202,6 +202,8 @@ for step in steps:
         log(child=child.pid)
     elif kind == "system":
         emit(type="system", **value)
+    elif kind == "rate":                                   # лимит подписки, как шлёт Claude Code
+        emit(type="rate_limit_event", rate_limit_info=value, uuid="u1", session_id=SESSION)
     elif kind == "sleep":
         time.sleep(value)
     elif kind == "deaf":                                  # не слушает и остановку

@@ -151,10 +151,15 @@ class Case(unittest.TestCase):
         return [e["data"] for e in self.hub.since(0) if e["kind"] == "card" and part in e["data"]["question"]]
 
     def person(self, card):
-        value = next((v for part, v in self.rules.items() if part in card["question"]), None)
-        if isinstance(value, list):
-            value = value.pop(0) if value else None
-        return value() if callable(value) else value
+        def pick(text, default=None):
+            value = next((v for part, v in self.rules.items() if part in text), default)
+            if isinstance(value, list):
+                value = value.pop(0) if value else None
+            return value() if callable(value) else value
+        if card.get("type") == "form" and "Новые пределы" not in self.rules:       # одна карточка на все пределы
+            typed = {field["name"]: pick(field["label"], "") for field in card["options"]}
+            return None if None in typed.values() else json.dumps(typed)
+        return pick(card["question"])
 
     def work(self, name="plan", timeout=120, **data):
         """Нажать кнопку и отвечать, пока движок не кончит или не встанет на вопросе без правила → итог или вопрос."""

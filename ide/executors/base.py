@@ -53,7 +53,7 @@ class Reply(NamedTuple):
 
 
 class Outcome(NamedTuple):
-    ended: str                 # done | timeout | stopped | limit | crash
+    ended: str                 # done | timeout | stopped | limit | crash | rate (лимит подписки) | overage (доплата)
     session: str
     usage: Usage
     reply: Reply               # None — ответ не по договору
@@ -68,11 +68,13 @@ class Probe(NamedTuple):
     efforts: tuple
     warnings: tuple
     problem: str               # None — можно запускать; иначе причина и команда
+    billing: str = "key"       # "subscription" — вход по подписке; "key" — ключ API и всё неопределённое
 
 
 class Executor:
-    """Адаптер: `probe(root)`, `command(task, launch)`, `run(task, launch, ask, feed, stop, choose, survey, opened)`,
-    `usage(event)`, `outcome(events)`. `find(имя)` — поиск программы."""
+    """Адаптер: `probe(root)`, `command(task, launch)`,
+    `run(task, launch, ask, feed, stop, choose, survey, opened, on_rate)`, `usage(event)`, `outcome(events)`.
+    `find(имя)` — поиск программы."""
 
     name = ""
 

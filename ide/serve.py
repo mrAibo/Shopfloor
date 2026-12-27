@@ -24,7 +24,10 @@ import claude_stream  # noqa: E402
 import engine  # noqa: E402
 import executors  # noqa: E402
 import firstrun  # noqa: E402
+import forecast  # noqa: E402
 import home  # noqa: E402
+import journal  # noqa: E402
+import quota  # noqa: E402
 import plan  # noqa: E402
 import review  # noqa: E402
 import run_core  # noqa: E402
@@ -34,15 +37,17 @@ import views  # noqa: E402
 import web  # noqa: E402
 import words  # noqa: E402
 
-ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route", "open")
+ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route", "open", "reserve")
 STOP_WAIT = 20                # сек.: вежливая остановка модели — до 5 с на итог и 10 с на выход
 
 
 def _limits(value):
-    """Пределы с кнопки запуска: все поля, числа больше нуля и не выше потолка, где нужно — целые."""
-    return (isinstance(value, dict) and set(value) == {key for key, *_ in engine.FIELDS}
+    """Пределы с кнопки запуска: все поля, числа больше нуля и не выше потолка, где нужно — целые. Долларов может не
+    быть (вход по подписке); обязательны ли они, решает разрешение (`permits.grant`)."""
+    keys = {key for key, *_ in engine.FIELDS}
+    return (isinstance(value, dict) and set(value) in (keys, keys - {"usd"})
             and all(type(value[key]) in ((int,) if kind is int else (int, float)) and 0 < value[key] <= engine.CEILING[key]
-                    for key, _, kind, _ in engine.FIELDS))
+                    for key, _, kind, _ in engine.FIELDS if key in value))
 
 
 class App:
@@ -53,7 +58,7 @@ class App:
         self.base = os.path.join(self.project, brand.FOLDER)
         self.boot = secrets.token_hex(8)         # страница отличает по нему черновики прошлого запуска
         self.lock = threading.Lock()
-        self.engine = self.thread = self.last = self.checks = self.choices = None
+        self.engine = self.thread = self.last = self.checks = self.choices = self.billing = None
         self.routes = engine.Routes()            # смены модели из таблицы плана, ещё не записанные движком
         self.running, self.spent = False, []
 
@@ -75,8 +80,14 @@ class App:
         waiting = (run or {}).get("waiting")
         rows = self._table(run) if run else []
         build = phase == "build" and bool(rows)                   # менять и запускать есть что только тогда
+        choices = self._choices() if build else None
+        billing = (self.engine and self.engine.billing) or self.billing       # None — вход ещё не спрашивали
+        offered = review.defaults(run) if build else None
+        if offered and billing == "subscription":
+            del offered["usd"]
         return {
-            "choices": self._choices() if build else None, "limits": review.defaults(run) if build else None,
+            "billing": billing, "rate": self._rate(), "reserve": quota.reserve(home.side(self.project)),
+            "choices": choices, "limits": offered, "forecast": self._forecast(rows) if build else None,
             "landed": review.landed(self.project, run["run"]) if run else None,
             "boot": self.boot, "project": self.project, "problem": problem, "phase": phase,
             "checks": self.checks, "repo": firstrun.repo(self.project), "planners": list(plan.PLANNERS),
@@ -128,7 +139,24 @@ class App:
         if not self.choices:
             probe = executors.get("claude", self.find).probe(self.project)
             self.choices = {"models": list(probe.models), "efforts": list(probe.efforts)}
+            self.billing = probe.billing if not probe.problem else None
         return self.choices
+
+    def _forecast(self, rows):
+        """Прогноз по истории для непосаженных тасков; журналы не читаются — экран живёт без него."""
+        ahead = [(row["difficulty"], (row["pending"] or {}).get("model") or row["model"])
+                 for row in rows if row["status"] != "done"]
+        try:
+            return forecast.build(ahead, *forecast.history()) if ahead else None
+        except Exception:
+            return None
+
+    def _rate(self):
+        """Последнее известное о лимите подписки: журнал и то, что пришло в идущем запуске."""
+        rows = list(self.engine.rates) if self.engine else []
+        with contextlib.suppress(OSError):
+            rows += [r for r in journal.Journal(home.folder(self.project)).read() if r["event"] == "rate"]
+        return quota.view(rows, self.clock())
 
     def _route(self, ticket, model, effort):
         """Смена модели у неначатого таска; зовётся под `self.lock`."""
@@ -189,6 +217,12 @@ class App:
             except (views.ViewError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
+        if name == "reserve":                                  # и по ходу сборки: читается перед каждым запуском
+            value = data.get("reserve")
+            if type(value) is not int or not 0 <= value <= 100:
+                return {"ok": False, "error": "bad-request"}
+            quota.set_reserve(home.side(self.project), value)
+            return {"ok": True}
         with self.lock:
             if name == "stop":
                 if not self.running:
@@ -219,6 +253,8 @@ class App:
 
     def wake(self):
         """Сессию прервали вместе с IDE: сразу показать неотвеченную карточку. Модель — только по кнопке."""
+        with contextlib.suppress(Exception):                   # способ входа нужен экрану; нет claude — не помеха
+            self._choices()
         shown = self.state()
         if shown["phase"] == "planning":
             self.action("plan", {})

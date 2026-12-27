@@ -427,7 +427,7 @@ class Planning(engine.Engine):
         ask = bool(self.book)
         if self.book:
             self.run_id = self.book["run"]
-            self.permits = permits.Permits(self.home, self.run_id, self.clock)
+            self.permits = self._permits()
             self._count_left()
         else:
             self._begin(state, task, model)
@@ -441,12 +441,12 @@ class Planning(engine.Engine):
             if prompt is None:
                 return
             self._write_book(step="ready", prompt=prompt, ended=None)
-            if (ask or broken) and not self._go_on():
+            if (ask or broken) and not self.resumed and not self._go_on():
                 if not self.book:                             # кроме снятия, сессии делать нечего
                     return
                 ask = True                                    # отмена — не согласие на платный ход
                 continue
-            ask = False
+            ask = self.resumed = False
             if self.book.get("dropping") and self.book["role"] != "planner":
                 engine.Engine._reconsent(self)        # план меняется по словам пользователя: новый покажет `review._dropped`
             elif self.book["role"] != "planner":
@@ -477,8 +477,11 @@ class Planning(engine.Engine):
     def _ask_plan(self, model):
         """Что увидит сессия планировщика и на каких пределах — до кнопки → пределы, на которые человек нажал."""
         probe = self.executor.probe(self.project)
+        self.billing = probe.billing
         self.say(ui.PLANNER_READS % (probe.version or "?", probe.auth))
         self.say(ui.ONLY_PLANNING + ui.LIMITS)
+        if not self._money():
+            self.say(ui.BY_PLAN)
         return self._limits(model)
 
     def _open_planner(self, state, model, dirty, limits, prompt, **more):
@@ -493,7 +496,7 @@ class Planning(engine.Engine):
         self.book = dict({"run": self.run_id, "role": "planner", "model": model, "session": None, "room": room,
                           "dirty": dirty}, **more)
         self._write_book(step="ready", prompt="/%s manual\n\n%s" % (SKILL, prompt(rules)), ended=None, text="", asked=None)
-        self.permits = permits.Permits(self.home, self.run_id, self.clock)
+        self.permits = self._permits()
         self.permits.grant("plan", opus=model_router.is_opus_model(model), **limits)
         self._count_left()
 
@@ -527,11 +530,12 @@ class Planning(engine.Engine):
 
     def _limits(self, model):
         """Пределы, на которые человек нажал кнопку; на ней — модель, область и число запусков."""
-        limits = dict(LIMITS)
+        limits = {key: LIMITS[key] for key, *_ in self._fields()}
         while True:
             button = ui.PERMIT_BUTTON % (PLANNERS[model], ui.runs(limits["runs"]))
             answer = self.human.ask(
-                ui.PERMIT_ASK % (ui.runs(limits["runs"]), limits["minutes"], limits["tokens"], limits["usd"], limits["hours"]),
+                (ui.PERMIT_ASK if self._money() else ui.PERMIT_ASK_PLAN)
+                % (ui.runs(limits["runs"]), *(limits[key] for key in ("minutes", "tokens", "usd", "hours") if key in limits)),
                 [button, ui.CHANGE_LIMITS, ui.NO])
             if answer == button:
                 return limits
@@ -620,7 +624,10 @@ class Planning(engine.Engine):
         if outcome.ended == "stopped":
             raise KeyboardInterrupt
         self._check_rows()
-        if role != "planner":
+        if outcome.ended in ("rate", "overage"):              # сессия цела: следующий ход — по кнопке этой карточки
+            self._limit_stop(outcome.ended)
+            self.resumed = True
+        elif role != "planner":
             review.judge(self, outcome)
         elif outcome.ended == "done" and self.book.get("dropping"):
             self._write_book(dropping=manifest_guard.left(self.project))

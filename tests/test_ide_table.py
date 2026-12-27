@@ -139,7 +139,8 @@ class Table(t.Case):
                 self.assertEqual((status, reply["error"]), (409, "bad-request"), (key, value))
             self.assertTrue(w.serve._limits(dict(LIMITS, **{key: top})), key)
         self.assertEqual((self.permit_file().read_text(encoding="utf-8"), self.app.running), ("{}", False))
-        asked = mock.Mock()                                       # и набранное на вопросы
+        asked = mock.Mock()                                       # и набранное на вопросы — путь консоли, без формы
+        asked.human.form, asked._fields.return_value = None, engine.FIELDS
         asked.human.text.side_effect = ["1001", "1" + "0" * 400, "1000", "1e308", "", "", "", ""]
         self.assertEqual(engine.Engine._numbers(asked, LIMITS), dict(LIMITS, runs=1000))
         text = (w.PAGE / "strings.ru.js").read_text(encoding="utf-8")

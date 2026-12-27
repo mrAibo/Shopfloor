@@ -27,6 +27,7 @@ import brand  # noqa: E402
 import executors  # noqa: E402
 from executors.base import UNANSWERED  # noqa: E402
 import home  # noqa: E402
+import quota  # noqa: E402
 import journal  # noqa: E402
 import kinds  # noqa: E402
 import land_guard  # noqa: E402
@@ -123,6 +124,15 @@ def _sections(spec, ticket):
     return "\n\n".join(picked) or spec
 
 
+def _number(text, key, kind, default):
+    """Набранный предел → число в границах или None; пусто — `default`."""
+    try:
+        value = kind(text.strip().replace(" ", "").replace(",", ".") or default)
+    except ValueError:
+        return None
+    return value if 0 < value <= CEILING[key] else None
+
+
 def defaults(state, more=0):
     """Пределы на сборку, которые предлагаются: по числу тасков, что ещё не посажены; `more` — прибавить к нему."""
     count = max(1, sum(t["status"] != "done" for t in state.get("tickets") or [])) + more
@@ -137,7 +147,14 @@ LOW_USD = 1.0               # меньше — ход на остатке обр
 
 
 def _usable(left):
-    return bool(left and left["runs"] and left["minutes"] and left["tokens"] and left["usd"] >= 0.02 and left["hours"])
+    return bool(left and left["runs"] and left["minutes"] and left["tokens"]
+                and (left["usd"] is None or left["usd"] >= 0.02) and left["hours"])
+
+
+def _when(row):
+    """Время сброса лимита словами."""
+    at = quota.resets(row or {})
+    return ui.NO_RESET if at is None else time.strftime("%d.%m %H:%M", time.localtime(at))
 
 
 class Engine:
@@ -165,6 +182,11 @@ class Engine:
         self.pressed = False                     # человек уже разрешил платные запуски в этом процессе
         self.stopped = ui.TICKET_STAYS
         self.left = None                         # остаток разрешения: окно показывает его, не читая папку IDE
+        self.billing = None                      # "subscription" | "key": из `probe()`, None — ещё не спрашивали
+        self.rates = []                          # события лимита этого запуска: в журнал — после сверки
+        self.allowed = set()                     # лимиты, при которых человек уже сказал «продолжить»
+        self.overage_ok = False                  # согласие на работу за доплату сверх подписки
+        self.resumed = False                     # «продолжить» после лимита уже нажато: второй кнопки не нужно
 
     def _halted(self):
         """«Остановить» в окне (`stop`) — то же, что Ctrl+C в консоли: дальше ни таска, ни запуска."""
@@ -636,10 +658,68 @@ class Engine:
             raise Stop(ui.NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
         self.consent, self.pressed, self.auto = watch.approval(lines), True, answer == ui.AUTO
 
+    # ── вход и лимит подписки ──
+
+    def _money(self):
+        """Вход по ключу API или не определён: предел в долларах обязателен. По подписке его нет."""
+        if self.billing is None:
+            self.billing = self.executor.probe(self.project).billing
+        return self.billing != "subscription"
+
+    def _permits(self):
+        return permits.Permits(self.home, self.run_id, self.clock, money=self._money())
+
+    def _fields(self):
+        return [field for field in FIELDS if field[0] != "usd" or self._money()]
+
+    def _rates(self):
+        return [r for r in self.journal.read() if r["event"] == "rate"] + list(self.rates)
+
+    def _limit_seen(self, row):
+        """Пришло событие лимита подписки → прервать ли запуск: идёт доплата, а согласия на неё нет."""
+        self.rates.append(dict(row, seen=self.clock()))
+        return not self._money() and quota.overage(row) and not self.overage_ok
+
+    def _rate_gate(self):
+        """Между запусками по подписке: доплата, кончившийся лимит, резерв — запуск только по кнопке."""
+        if self._money():
+            return
+        rows, now = self._rates(), self.clock()
+        last = quota.newest(rows)
+        if last and quota.overage(last) and not quota.stale(last, now) and not self.overage_ok:
+            self._ask_overage()
+        found = quota.concern(rows, quota.reserve(self.side), now)
+        if found:
+            kind, row = found
+            if (kind, row.get("rateLimitType"), row.get("resetsAt")) not in self.allowed:
+                self._ask_rate(kind, row)
+
+    def _ask_rate(self, kind, row):
+        row = row or {}
+        share = quota.used(row)
+        why = ui.RATE_WHY[kind] % (ui.RATE_NO_SHARE if share is None else ui.RATE_LEFT % round((1 - share) * 100))
+        if self.human.ask(ui.RATE_ASK % (why, _when(row)), [ui.RATE_WAIT, ui.RATE_GO]) != ui.RATE_GO:
+            raise Stop(ui.RATE_STOPPED % _when(row))
+        self.allowed.add((kind, row.get("rateLimitType"), row.get("resetsAt")))
+        self.pressed = True
+
+    def _ask_overage(self):
+        if self.human.ask(ui.OVERAGE_ASK, [ui.OVERAGE_STOP, ui.OVERAGE_GO]) != ui.OVERAGE_GO:
+            raise Stop(ui.OVERAGE_STOPPED)
+        self.overage_ok = self.pressed = True
+
+    def _limit_stop(self, ended):
+        """Запуск упёрся в лимит подписки или в доплату: не ошибка таска. «Продолжить» ведёт ту же сессию."""
+        if ended == "overage":
+            return self._ask_overage()
+        refused = [r for r in quota.latest(self._rates()) if quota.exhausted(r)]
+        self._ask_rate("rejected", quota.newest(refused))
+
     def _consent(self, state):
         probe = self.executor.probe(self.project)
         if probe.problem:
             raise Stop(probe.problem)
+        self.billing = probe.billing
         rules = rights.project_rules(self.project)
         if rules.hooks_off:
             raise Stop(ui.HOOKS_OFF)
@@ -662,6 +742,8 @@ class Engine:
         for warning in probe.warnings:
             self.say(warning)
         self.say(ui.LIMITS)
+        if not self._money():
+            self.say(ui.BY_PLAN)
         self.say(ui.FOLDERS_NOTE % (self.home, home.closed_file()))
         self._agree(lines)
 
@@ -676,7 +758,7 @@ class Engine:
             self._agree(lines)
 
     def _permit(self):
-        self.permits = permits.Permits(self.home, self.run_id, self.clock)
+        self.permits = self._permits()
         try:
             left = self.permits.left("build")
         except permits.PermitError:
@@ -690,16 +772,19 @@ class Engine:
     def _offer(self, kind, left):
         """Разрешение с остатком есть: брать его или выдать новое → True — новое. Остаток меньше $1 — первым
         предлагается новое: ход на нём обрывается, а деньги за него уходят."""
-        self.say(ui.PERMIT_LEFT % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours")))
+        usd = left["usd"]
+        text = ui.PERMIT_LEFT if usd is not None else ui.PERMIT_LEFT_PLAN
+        self.say(text % tuple(left[k] for k in ("runs", "minutes", "tokens", "usd", "hours") if left[k] is not None))
         use, new, stop = ui.PERMIT_OPTIONS
         question, options = ui.PERMIT_EXISTS % permits.KINDS[kind], [use, new, stop]
-        if left["usd"] < LOW_USD:
-            question = ui.PERMIT_LOW % (left["usd"], left["usd"] * permits.SHARE) + "\n" + question
+        low = usd is not None and usd < LOW_USD
+        if low:
+            question = ui.PERMIT_LOW % (usd, usd * permits.SHARE) + "\n" + question
             options = [new, use, stop]
         answer = self.human.ask(question, options)
         if answer not in (use, new):
             raise Stop(ui.PERMIT_KEPT)
-        self.low_ok = left["usd"] < LOW_USD
+        self.low_ok = low
         return answer == new
 
     def _grant(self):
@@ -717,34 +802,49 @@ class Engine:
     _defaults = staticmethod(defaults)
 
     def _numbers(self, defaults):
-        """Пределы, которые набрал человек; Enter — как в `defaults`."""
+        """Пределы, которые набрал человек; пусто — как в `defaults`. Окну (`human.form`) — одна карточка со всеми
+        полями, консоли — по вопросу на поле. По подписке предела в долларах нет."""
+        if getattr(self.human, "form", None):
+            return self._form(defaults)
         values = {}
-        for key, words, kind, _ in FIELDS:
+        for key, words, kind, _ in self._fields():
             for _ in range(3):
                 text = self.human.text(ui.NUMBER_ASK % (words, defaults[key]))
                 if text is None:
                     raise Stop(ui.NO_HUMAN)
-                try:
-                    values[key] = kind(text.strip().replace(" ", "").replace(",", ".") or defaults[key])
-                    if 0 < values[key] <= CEILING[key]:
-                        break
-                except ValueError:
-                    pass
+                values[key] = _number(text, key, kind, defaults[key])
+                if values[key] is not None:
+                    break
                 self.say(ui.NUMBER_WRONG % CEILING[key])
             else:
                 raise Stop(ui.PERMIT_NOT_GIVEN)
         return values
+
+    def _form(self, defaults):
+        asked = self._fields()
+        fields = [{"name": key, "label": words, "value": str(defaults[key]), "whole": kind is int, "max": CEILING[key]}
+                  for key, words, kind, _ in asked]
+        for _ in range(3):
+            typed = self.human.form(ui.LIMITS_FORM, ui.LIMITS_SEND, fields)
+            values = {key: _number(typed.get(key, ""), key, kind, defaults[key]) for key, _, kind, _ in asked}
+            wrong = [(words, CEILING[key]) for key, words, _, _ in asked if values[key] is None]
+            if not wrong:
+                return values
+            self.say("%s — %s" % (wrong[0][0], ui.NUMBER_WRONG % wrong[0][1]))
+        raise Stop(ui.PERMIT_NOT_GIVEN)
 
     def _count_left(self):
         with contextlib.suppress(permits.PermitError):
             self.left = self.permits.left(self.kind)
 
     def _take(self):
+        self._rate_gate()
         while True:
             try:
                 left = self.permits.left(self.kind)
                 # остаток стал малым по ходу работы (выданное маленьким с начала — выбор человека)
-                if not self.low_ok and _usable(left) and left["usd"] < LOW_USD <= self.permits.size(self.kind):
+                if (not self.low_ok and _usable(left) and left["usd"] is not None
+                        and left["usd"] < LOW_USD <= self.permits.size(self.kind)):
                     if self._offer(self.kind, left):
                         self._grant()
                 return self.permits.take(self.kind)
@@ -833,6 +933,8 @@ class Engine:
             self._halted()
             self._reconsent()
             ident = tk["id"]
+            if tk["status"] == "pending":
+                self._rate_gate()                      # резерв подписки — до того, как таск взят в работу
             step = self._resume(ident) if tk["status"] == "in-progress" else self._start(ident)
             if step != "held":
                 continue
@@ -957,18 +1059,21 @@ class Engine:
         task = executors.Task("Таск %s. %s" % (ident, prompt), self.project, model, effort, checks=checks,
                               session=session, approved=self.approved, opus=opus, auto=bool(self.auto),
                               granted=self.auto is not None)
-        return self._session(ident, task, self._take())
+        difficulty = model_router.ticket_headers(self._file(state, ident)[2])[0]
+        return self._session(ident, task, self._take(), difficulty=difficulty)
 
-    def _session(self, ident, task, launch, **hooks):
+    def _session(self, ident, task, launch, difficulty=None, **hooks):
         """Взятый запуск: журнал → снимок → модель → сверка → расход. → (итог, сверка). `hooks` — в `Claude.run`."""
         self._drop_reply()
         self.withdrawn = False
-        self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=task.model)
+        # класс, модель и роль — для прогноза по истории (`forecast.py`)
+        self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=task.model,
+                         effort=task.effort, role=task.role, difficulty=difficulty, billing=self.billing)
         outcome, verdict = None, "stop"
         try:
             self._arm(ident, task.role)
             try:
-                outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop,
+                outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop, on_rate=self._limit_seen,
                                             feed=getattr(self.human, "feed", self.say), **hooks)
             finally:
                 if task.role in OWN_ROLES:
@@ -1007,14 +1112,19 @@ class Engine:
                     ended=outcome.ended if outcome else "crash", session=outcome.session if outcome else None,
                     status=reply.status if reply else None,
                     note=run_core.redact_secrets(self._note_of(reply))[0] if reply else "",
-                    tokens=usage.tokens if usage else None, usd=usage.usd if usage else None)
+                    tokens=usage.tokens if usage else None, usd=usage.usd if usage else None,
+                    seconds=usage.seconds if usage else None)
 
     def _end(self, ident, launch, outcome, verdict):
         if outcome and outcome.usage:
             self.spent.append(outcome.usage)
         clean = verdict != "stop"
         self.journal.add("end", clean=clean, withdrawn=self.withdrawn, **self._row(ident, launch.ident, outcome))
-        held = self.permits.close(launch, outcome.usage if outcome else None)
+        while self.rates:                        # после сверки; из списка — по одной: окно читает оба места
+            self.journal.add("rate", **self.rates[0])
+            del self.rates[0]
+        held = self.permits.close(launch, outcome.usage if outcome else None,
+                                  free=bool(outcome) and outcome.ended == "rate")
         if held and (not outcome or outcome.ended != "done"):
             self.say(ui.HELD % held)
             self.journal.add("held", run=self.run_id, ticket=ident, usd=held)
@@ -1051,14 +1161,14 @@ class Engine:
         saved = self._saved_reply()
         if not saved:
             return
-        seconds, rejected, kind = saved.pop("seconds"), saved.pop("rejected"), saved.pop("kind", "build")
+        seconds, rejected, kind = saved["seconds"], saved.pop("rejected"), saved.pop("kind", "build")
         if not any(r["event"] == "end" and r.get("launch") == saved["launch"] and r.get("clean")
                    for r in self.journal.read()):
             self.journal.add("end", clean=not rejected, **saved)
         with contextlib.suppress(permits.PermitError):       # испорченный файл разрешений спросит новое сам
             permits.Permits(self.home, saved["run"], self.clock).close(
                 permits.Launch(saved["launch"], kind, 0, 0),
-                permits.Usage(saved["tokens"], saved["usd"], seconds))
+                permits.Usage(saved["tokens"], saved["usd"], seconds), free=saved.get("ended") == "rate")
         self._drop_reply()
 
     @staticmethod
@@ -1082,7 +1192,10 @@ class Engine:
             if outcome.ended == "stopped":
                 raise KeyboardInterrupt
             reply = outcome.reply
-            if outcome.ended != "done":
+            if outcome.ended in ("rate", "overage"):   # не ошибка таска: ни повтора, ни отметки в отчёте
+                self._limit_stop(outcome.ended)
+                prompt = again(CONTINUE)
+            elif outcome.ended != "done":
                 self.say(ui.LAUNCH_FAILED % (ident, outcome.ended, run_core.redact_secrets(outcome.text)[0][:500]))
                 if self.human.ask(ui.REPEAT_ASK % ident, list(ui.REPEAT_OPTIONS)) != ui.REPEAT_OPTIONS[0]:
                     self.why[ident] = ui.LAUNCH_FAILED_WHY + outcome.ended
@@ -1255,7 +1368,8 @@ class Engine:
         for ident, text in self.concerns:
             self.say(ui.CONCERNS % (ident, text))
         tokens = [u.tokens for u in self.spent]
-        self.say(ui.SPENT % (len(self.spent), sum(t or 0 for t in tokens), sum(u.usd or 0 for u in self.spent),
+        self.say((ui.SPENT_PLAN if self.billing == "subscription" else ui.SPENT)
+                 % (len(self.spent), sum(t or 0 for t in tokens), sum(u.usd or 0 for u in self.spent),
                              ui.SPENT_PARTLY if None in tokens else ""))
         self._say_reviews(state, review)
         if not self.armed:                             # до сверки git проекта не трогаем

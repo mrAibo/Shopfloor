@@ -13,7 +13,7 @@
   let drawn = "";
   const LIMITS = ["runs", "minutes", "tokens", "usd", "hours"], WHOLE = ["runs", "tokens"];
   // поле предела по имени
-  const limits = {};
+  const limits = {}, limitRows = {};
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -99,12 +99,15 @@
       // до отправки: тот же вопрос может прийти снова раньше ответа сервера
       draft(data, null);
       controls.forEach((c) => { c.disabled = true; });
+      drawAll();
       error.textContent = await post("/api/answer", { card: data.card, value });
       if (!error.textContent) return;
       draft(data, kept);
       controls.forEach((c, i) => { c.disabled = off[i]; });
+      drawAll();
     };
-    const draw = { ask: drawChoices, approve: drawApprove }[data.type] || drawForm;
+    node.dataset.type = data.type;
+    const draw = { ask: drawChoices, approve: drawApprove, form: drawFields }[data.type] || drawForm;
     node.append(draw(data, send), error);
     return node;
   }
@@ -162,6 +165,38 @@
     changed();
     row.append(...agree, back);
     form.append(label, el("p", "quiet", T.sendHint), row);
+    return form;
+  }
+
+  // несколько чисел одной карточкой: пока не все в границах, кнопка закрыта
+  function drawFields(data, send) {
+    const form = el("form");
+    form.noValidate = true;
+    const saved = draft(data).fields || {};
+    const button = el("button", "main", data.send);
+    button.type = "submit";
+    const fields = data.options.map((field) => {
+      const label = el("label", "limit"), input = el("input");
+      input.inputMode = "decimal";
+      input.value = saved[field.name] ?? field.value;
+      label.append(el("span", "", field.label), input);
+      form.append(label);
+      return { ...field, input };
+    });
+    const typed = () => Object.fromEntries(fields.map((f) => [f.name, f.input.value]));
+    const changed = () => {
+      button.disabled = fields.some((f) => !fits(f.input.value, f.whole, f.max));
+    };
+    fields.forEach((f) => f.input.addEventListener("input", () => {
+      draft(data, { fields: typed() });
+      changed();
+    }));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!button.disabled) send(JSON.stringify(typed()));
+    });
+    changed();
+    form.append(button);
     return form;
   }
 
@@ -228,6 +263,7 @@
     if (cards.has(data.card)) cards.get(data.card).replaceWith(node);
     else $("cards").append(node);
     cards.set(data.card, node);
+    drawAll();
     const field = node.querySelector("textarea");
     if (field && document.activeElement === document.body) field.focus();
   }
@@ -238,7 +274,17 @@
     if (!node) return "";
     node.remove();
     cards.delete(data.card);
+    drawAll();
     return node.querySelector("h2").textContent + "\n";
+  }
+
+  // вопросов агента несколько — одна кнопка на все; ответы идут теми же формами, что и по одному
+  const choiceForms = () => [...cards.values()].filter((c) => c.dataset.type === "choose").map((c) => c.querySelector("form"));
+
+  function drawAll() {
+    const forms = choiceForms();
+    $("all").hidden = forms.length < 2;
+    $("answer-all").disabled = forms.some((form) => form.querySelector("button").disabled);
   }
 
   // ── лента ──
@@ -592,13 +638,18 @@
     return {};
   }
 
-  // → пределы числами или null, пока не все названы
+  // → набранный предел числом или null
+  function fits(typed, whole, max = Infinity) {
+    const text = typed.trim().replace(",", "."), value = Number(text);
+    return !text || !(value > 0) || !Number.isFinite(value) || value > max || whole && !Number.isInteger(value) ? null : value;
+  }
+
+  // → пределы числами или null, пока не все названы; по подписке предела в долларах сервер не предлагает
   function limitValues() {
     const values = {};
-    for (const name of LIMITS) {
-      const text = limits[name].value.trim().replace(",", "."), value = Number(text);
-      if (!text || !(value > 0) || !Number.isFinite(value) || WHOLE.includes(name) && !Number.isInteger(value)) return null;
-      values[name] = value;
+    for (const name of LIMITS.filter((key) => key in state.limits)) {
+      values[name] = fits(limits[name].value, WHOLE.includes(name));
+      if (values[name] === null) return null;
     }
     return values;
   }
@@ -608,6 +659,7 @@
     const open = state.phase === "build" && !state.running && Boolean(state.limits);
     $("launch").hidden = $("as-is").hidden = !open;
     if (!open) return;
+    $("limits-note").textContent = state.billing === "subscription" ? T.limitsNotePlan : T.limitsNote;
     const saved = typed();
     for (const name of LIMITS) {
       if (!limits[name]) {
@@ -619,8 +671,10 @@
         });
         label.append(el("span", "", T.limitNames[name]), input);
         limits[name] = input;
+        limitRows[name] = label;
         $("limits").append(label);
       }
+      limitRows[name].hidden = !(name in state.limits);
       const value = name in saved ? saved[name] : String(state.limits[name]);
       if (limits[name].value !== value) limits[name].value = value;
     }
@@ -633,14 +687,141 @@
   function drawSpend() {
     const { spend, left } = state;
     const number = (value, digits) => value.toLocaleString(T.locale, { maximumFractionDigits: digits });
-    const rows = [[T.spendRuns, spend.runs, 0], [T.spendTokens, spend.tokens, 0], [T.spendUsd, spend.usd, 2]];
+    const plan = state.billing === "subscription";
+    const rows = [[T.spendRuns, spend.runs, 0], [T.spendTokens, spend.tokens, 0],
+      [plan ? T.spendUsdPlan : T.spendUsd, spend.usd, 2]];
     if (left) {
-      rows.push([T.leftRuns, left.runs, 0], [T.leftMinutes, left.minutes, 0], [T.leftTokens, left.tokens, 0],
-        [T.leftUsd, left.usd, 2], [T.leftHours, left.hours, 1]);
+      rows.push([T.leftRuns, left.runs, 0], [T.leftMinutes, left.minutes, 0], [T.leftTokens, left.tokens, 0]);
+      if (left.usd !== null) rows.push([T.leftUsd, left.usd, 2]);
+      rows.push([T.leftHours, left.hours, 1]);
     }
     $("spend").replaceChildren(...rows.flatMap(([name, value, digits]) => [el("dt", "", name),
       el("dd", "", value === null ? T.noNumber : number(value, digits))]));
-    $("spend-note").textContent = (spend.no_data ? T.noData + " " + spend.no_data + ". " : "") + T.spendNote;
+    $("spend-note").textContent = (spend.no_data ? T.noData + " " + spend.no_data + ". " : "")
+      + (plan ? T.spendNotePlan : T.spendNote);
+    drawQuota();
+    drawForecast();
+  }
+
+  // ── прогноз по истории ──
+
+  function drawForecast() {
+    const rows = state.forecast;
+    $("forecast").hidden = !rows;
+    if (!rows) return;
+    const number = (value, digits) => value.toLocaleString(T.locale, { maximumFractionDigits: digits });
+    const range = ([low, high], digits) => (number(low, digits) === number(high, digits) ? number(low, digits)
+      : number(low, digits) + "–" + number(high, digits));
+    $("forecast-rows").replaceChildren(...rows.map((row) => {
+      const line = el("tr");
+      line.append(el("th", "", T.forecastRows[row.model]));
+      line.lastChild.scope = "row";
+      if (row.state === "ok") {
+        line.append(...[["tokens", 0], ["minutes", 0], ["usd", 2]].map(([key, digits]) =>
+          el("td", "number", range(row[key], digits))));
+      } else {
+        const none = el("td", "quiet", row.state === "few" ? T.forecastFew : T.noNumber);
+        none.colSpan = 3;
+        line.append(none);
+      }
+      line.append(el("td", "number", String(row.count)));
+      return line;
+    }));
+  }
+
+  // ── лимит подписки ──
+
+  let resetTimer = 0;
+  const moment = (seconds) => new Date(seconds * 1000).toLocaleString(T.locale,
+    { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  // значение после времени сброса — прежнее, а не нынешнее: это проверяется и здесь, без нового состояния с сервера
+  function quotaLine(row) {
+    const name = T.windows[row.window] || row.window;
+    const parts = [];
+    if (row.stale || row.resets !== null && Date.now() / 1000 >= row.resets) {
+      parts.push(T.quotaStale + (row.resets === null ? "" : " " + moment(row.resets)));
+    } else {
+      parts.push(row.left === null ? T.quotaNoShare : T.quotaLeft + " " + row.left + "%",
+        T.quotaStatus[row.status] || row.status,
+        row.resets === null ? T.quotaNoReset : T.quotaResets + " " + moment(row.resets));
+      if (row.overage) parts.push(T.quotaOverage);
+    }
+    if (row.seen !== null) parts.push(T.quotaSeen + " " + moment(row.seen));
+    return name + ": " + parts.join(" · ");
+  }
+
+  function drawQuota() {
+    const rows = state.rate || [];
+    $("quota").hidden = state.billing !== "subscription";
+    $("rate").replaceChildren(...(rows.length ? rows.map(quotaLine) : [T.quotaNone]).map((text) => el("li", "", text)));
+    const input = $("reserve");
+    if (document.activeElement !== input) input.value = String(state.reserve);
+    clearTimeout(resetTimer);
+    const next = rows.map((row) => row.resets).filter((at) => at !== null && at * 1000 > Date.now());
+    if (next.length) resetTimer = setTimeout(refreshSoon, Math.min(Math.min(...next) * 1000 - Date.now() + 500, 2e9));
+  }
+
+  // ── лента целиком ──
+
+  let copiedTimer = 0;
+  async function copyFeed() {
+    const lines = [...$("feed").querySelectorAll("li")].map((line) =>
+      line.querySelector("time").textContent + " " + line.querySelector("span").textContent);
+    let done = true;
+    try {
+      await navigator.clipboard.writeText(lines.join("\n").split(token).join("…"));
+    } catch {
+      done = false;
+    }
+    clearTimeout(copiedTimer);
+    $("copied").textContent = done ? T.copied : T.notCopied;
+    if (done) copiedTimer = setTimeout(() => { $("copied").textContent = ""; }, 2000);
+  }
+
+  // ── размеры ленты ──
+  // Границу двигают мышью и стрелками. Помнит cookie, а не localStorage: порт окна с каждым запуском новый.
+
+  const STEP = 24;
+  const SIZES = {
+    split: { name: "sf-side", css: "--side", box: "side", of: () => $("main").getBoundingClientRect().width,
+             axis: "clientX", side: "width", sign: -1, least: "16rem", most: "70%", keys: { ArrowLeft: 1, ArrowRight: -1 } },
+    grip: { name: "sf-feed", css: "--feed", box: "feed", of: () => window.innerHeight,
+            axis: "clientY", side: "height", sign: 1, least: "8rem", most: "85vh", keys: { ArrowDown: 1, ArrowUp: -1 } },
+  };
+
+  function resizable(id) {
+    const size = SIZES[id], handle = $(id);
+    const measure = () => $(size.box).getBoundingClientRect()[size.side];
+    const told = () => handle.setAttribute("aria-valuenow", Math.round(100 * measure() / size.of()) || 0);
+    // px === null — исходный размер
+    const set = (px, keep = true) => {
+      if (px === null) $("main").style.removeProperty(size.css);
+      else $("main").style.setProperty(size.css, "clamp(" + size.least + ", " + Math.round(px) + "px, " + size.most + ")");
+      if (keep) document.cookie = size.name + "=" + (px === null ? "; max-age=0" : Math.round(px) + "; max-age=31536000")
+        + "; path=/; SameSite=Strict";
+      told();
+    };
+    handle.setAttribute("aria-label", T[id]);
+    handle.setAttribute("title", T.resizeHint);
+    handle.addEventListener("keydown", (e) => {
+      if (e.key !== "Home" && !Object.hasOwn(size.keys, e.key)) return;
+      e.preventDefault();
+      set(e.key === "Home" ? null : measure() + STEP * size.keys[e.key]);
+    });
+    handle.addEventListener("dblclick", () => set(null));
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      handle.focus();
+      handle.setPointerCapture(e.pointerId);
+      const from = e[size.axis], start = measure();
+      handle.onpointermove = (m) => set(start + size.sign * (m[size.axis] - from));
+      handle.onlostpointercapture = () => { handle.onpointermove = null; };
+    });
+    const kept = new RegExp("(?:^|; )" + size.name + "=(\\d+)").exec(document.cookie);
+    if (kept) set(Number(kept[1]), false);
+    else told();
   }
 
   async function act(body) {
@@ -671,6 +852,11 @@
       follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     });
     $("start").addEventListener("click", () => act({ name: "plan" }));
+    $("cards").addEventListener("input", drawAll);
+    $("cards").addEventListener("change", drawAll);
+    $("answer-all").addEventListener("click", () => choiceForms().forEach((form) => form.requestSubmit()));
+    $("select-all").addEventListener("click", () => window.getSelection().selectAllChildren($("feed")));
+    $("copy-all").addEventListener("click", copyFeed);
     $("launch").addEventListener("submit", (e) => {
       e.preventDefault();
       const values = limitValues();
@@ -681,6 +867,14 @@
     $("task").addEventListener("input", () => {
       saveTask($("task").value);
       $("plan").disabled = !$("task").value.trim();
+    });
+    $("reserve").addEventListener("change", () => {
+      const value = Number($("reserve").value.trim());
+      if (!$("reserve").value.trim() || !Number.isInteger(value) || value < 0 || value > 100) {
+        show($("notice"), T.reserveWrong);
+        return;
+      }
+      act({ name: "reserve", reserve: value });
     });
     $("ask-plan").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -695,6 +889,7 @@
     $("task").value = saveTask();
     draw();
     $("main").hidden = false;
+    Object.keys(SIZES).forEach(resizable);
     listen();
     if (!state.checks) act({ name: "check" });
   }

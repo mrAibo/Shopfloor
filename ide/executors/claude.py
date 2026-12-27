@@ -16,6 +16,7 @@ sys.path.insert(0, str(IDE.parent / "skills" / "shopfloor" / "tools"))
 
 import claude_stream  # noqa: E402
 import land_guard  # noqa: E402
+import quota  # noqa: E402
 import permits  # noqa: E402
 import rights  # noqa: E402
 import shell  # noqa: E402
@@ -32,6 +33,7 @@ GRACE = 5                            # сек. после interrupt: успет�
 CLOSE_WAIT = 10
 POLL = 0.1
 SUBSCRIPTION = ("CLAUDE_CODE_OAUTH_TOKEN",)          # вход по подписке долгоживущим токеном
+BY_PLAN = ("claude.ai", "oauth_token")               # `authMethod` входа по подписке; остальное считается ключом
 BY_KEY = "ключ ANTHROPIC_API_KEY из окружения (входа по подписке нет)"
 LOGIN = "выполни `claude auth login`"
 # настройки проекта, которые переносят счёт или трафик мимо проверенного входа
@@ -241,7 +243,9 @@ class Claude(Executor):
         except (ValueError, AttributeError):
             logged = None
         if logged is True:
-            return info._replace(auth="вход Claude Code (%s)" % brief(status.get("authMethod") or "подписка"))
+            method = status.get("authMethod")
+            return info._replace(auth="вход Claude Code (%s)" % brief(method or "способ не назван"),
+                                 billing="subscription" if method in BY_PLAN else "key")
         if logged is False and os.environ.get("ANTHROPIC_API_KEY"):
             return info._replace(auth=BY_KEY)
         if logged is False:
@@ -257,14 +261,16 @@ class Claude(Executor):
             raise ExecutorError("неизвестное усилие «%s»; есть: %s" % (task.effort, ", ".join(EFFORTS)))
         if task.session and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task.session):
             raise ExecutorError("странный номер сессии — начни заново")
-        return claude_stream.command(path or self.find("claude") or "claude", task.model,
-                                     launch and "%.2f" % launch.usd, effort=task.effort, add_dir=task.add_dir,
+        budget = None if not launch or launch.usd is None else "%.2f" % launch.usd
+        return claude_stream.command(path or self.find("claude") or "claude", task.model, budget,
+                                     effort=task.effort, add_dir=task.add_dir,
                                      settings=settings, resume=task.session)
 
-    def run(self, task, launch, ask=None, feed=None, stop=None, choose=None, survey=None, opened=None):
+    def run(self, task, launch, ask=None, feed=None, stop=None, choose=None, survey=None, opened=None, on_rate=None):
         """Один запуск → Outcome. `ask(вопрос, варианты)` — человек, None — спросить некого; `feed(строка)` — ход
         работы; `stop` — threading.Event; `choose(вопрос)` — карточка вопроса агента в форме `AskUserQuestion`,
-        `survey(вопросы) -> ответы` — все вопросы одного вызова вместе; `opened(номер)` — сессия открылась.
+        `survey(вопросы) -> ответы` — все вопросы одного вызова вместе; `opened(номер)` — сессия открылась;
+        `on_rate(поля) -> прервать ли` — пришло событие лимита подписки (`quota.fields`).
         PermitError и ExecutorError — отказ до старта, модель не запускалась."""
         feed = feed or (lambda line: None)
         stop = stop or threading.Event()
@@ -282,15 +288,25 @@ class Claude(Executor):
         if info.problem:
             raise ExecutorError(info.problem)
         _check_project(task.root)
+        if info.billing != "subscription" and launch.usd is None:
+            raise permits.PermitError("вход по ключу API или не определён, а в разрешении нет предела в долларах")
         self.command(task, launch, path=info.path)           # модель и прочее — до того, как запуск начат
         launch.use()
         for line in (*info.warnings, "Claude Code %s, модель %s (%s); %s"
                      % (info.version or "?", task.model, task.effort, info.auth)):
             feed(brief(line))
-        return self._converse(task, launch, info, ask, feed, stop, choose, survey, opened)
+        return self._converse(task, launch, info, ask, feed, stop, choose, survey, opened, on_rate)
 
-    def _converse(self, task, launch, info, ask, feed, stop, choose, survey, opened):
-        began, waited, events = time.monotonic(), [0.0], []
+    def _converse(self, task, launch, info, ask, feed, stop, choose, survey, opened, on_rate):
+        began, waited, events, rates = time.monotonic(), [0.0], [], {}
+
+        def rated(event):
+            """Событие лимита подписки: запомнить по окнам и отдать `on_rate` → прервать ли ход."""
+            row = quota.fields(event)
+            if row is None:
+                return False
+            rates[row.get("rateLimitType", "")] = row
+            return bool(on_rate and on_rate(row))
         ended, problem, ready, session, final = None, "", False, None, False
         guard = claude_stream.ModelGuard(opus_main=task.opus)
         limit = min(TIME_LIMIT, launch.seconds)
@@ -328,7 +344,8 @@ class Claude(Executor):
                 env["PATH"] = os.path.dirname(task.python) + os.pathsep + env.get("PATH", "")
             if task.role in ("planner", "review"):
                 env["CI"] = "1"                              # ap.py не поднимает дашборд: тот пережил бы и сессию, и окно
-            session = claude_stream.Session(self.command(task, launch, settings, info.path), task.root, env, permit)
+            spend = None if info.billing == "subscription" else launch      # по подписке без --max-budget-usd
+            session = claude_stream.Session(self.command(task, spend, settings, info.path), task.root, env, permit)
             session.initialize()
             while not ended:
                 if stop.is_set():
@@ -342,6 +359,10 @@ class Claude(Executor):
                     if event.get("type") == "eof":
                         problem = session.closed_why()
                         break
+                    if event.get("type") == "rate_limit_event":
+                        if rated(event):
+                            ended = "overage"
+                        continue
                     if not ready:
                         if event.get("type") == "control_response":
                             ready = True
@@ -357,13 +378,16 @@ class Claude(Executor):
                     elif session.done(event):
                         final = True
                         break
-            if ended in ("stopped", "timeout") and ready and session.written():
+            if ended in ("stopped", "timeout", "overage") and ready and session.written():
                 closing.set()
                 session.interrupt()
                 deadline = time.monotonic() + GRACE
                 while time.monotonic() < deadline:
                     event = session.read(POLL)
                     if event:
+                        if event.get("type") == "rate_limit_event":
+                            rated(event)
+                            continue
                         _keep(event, events, feed, session.done)
                         final = session.done(event)
                         problem = guard.check(event)
@@ -386,6 +410,8 @@ class Claude(Executor):
             ended = "stopped"                                # Ctrl+C дошёл до программы раньше, чем до нас
         if ended:
             outcome = outcome._replace(ended=ended)
+        elif outcome.ended != "done" and any(quota.exhausted(row) for row in rates.values()):
+            outcome = outcome._replace(ended="rate")
         if problem:
             outcome = outcome._replace(text=redact_secrets(problem)[0], reply=None)
         seconds = max(time.monotonic() - began - waited[0], 0.001)

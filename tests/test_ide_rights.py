@@ -1258,5 +1258,24 @@ class Settings(Case):
             rights.session_settings("boss", "x")
 
 
+class Router(Case):
+    def test_the_router_is_refused_to_the_planner_and_review_without_asking(self):
+        put(self.project / ".shopfloor" / "model_router.py")
+        skill = self.top / "room" / "skill" / "tools"
+        for name in ("model_router.py", "run_core.py"):
+            put(skill / name)
+        for command in ("python .shopfloor/model_router.py route --ticket 01", "python3 .shopfloor/model_router.py",
+                        "py -3 .shopfloor/model_router.py --help", "rtk python .shopfloor/model_router.py",
+                        "cd .shopfloor && python model_router.py", 'python "%s" x' % (skill / "model_router.py").as_posix(),
+                        "python -m model_router", "ls; python .shopfloor/model_router.py"):
+            for role in ("planner", "review"):
+                with self.subTest(command, role=role):
+                    found = rights.decide(self.scene(role), "Bash", {"command": command})
+                    self.assertEqual((found.verdict, found.reason), ("deny", rights.ROUTER_REFUSED))
+        put(self.project / "src" / "model_router.py")        # свой модуль проекта — не инструмент навыка
+        found = rights.decide(self.scene("planner"), "Bash", {"command": "python src/model_router.py"})
+        self.assertNotEqual(found.reason, rights.ROUTER_REFUSED)
+
+
 if __name__ == "__main__":
     unittest.main()

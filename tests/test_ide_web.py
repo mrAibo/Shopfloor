@@ -15,8 +15,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+import urllib.parse
 from pathlib import Path
+from xml.etree import ElementTree
 
 import ide_fakes
 import test_ide_engine as t
@@ -27,7 +30,8 @@ import plan  # noqa: E402
 import serve  # noqa: E402
 import web  # noqa: E402
 
-SIGN = {"План готов": plan.APPROVE["plan"]}               # план из чата: без этой кнопки сборка не начинается
+SIGN = {"План готов": plan.APPROVE["plan"],               # план из чата: без этой кнопки сборка не начинается
+        "Новые пределы": json.dumps(dict.fromkeys(("runs", "minutes", "tokens", "usd", "hours"), ""))}   # вход по ключу
 BAIT = "ghp_" + "Zz9Yy8Xx7W" * 4
 KEYS = r"(?<![\w-])--(?:restore|return|project)\b"
 TOKEN = "test-token-0123456789"
@@ -147,6 +151,25 @@ class Cards(unittest.TestCase):
         self.hub.answer(card["card"], "Авто")
         thread.join(5)
         self.assertEqual(result, ["Авто"])
+
+    def test_new_limits_are_one_card_and_a_wrong_number_asks_again(self):
+        said, me = [], types.SimpleNamespace(human=self.hub, say=None)
+        me.say, me._form = said.append, lambda defaults: t.engine.Engine._form(me, defaults)
+        me._fields = lambda: t.engine.FIELDS
+        thread, done = aside(t.engine.Engine._numbers, me, t.engine.defaults({}))
+        card = self.card()
+        self.assertEqual((card["type"], card["send"], [f["name"] for f in card["options"]]),
+                         ("form", "Принять пределы", ["runs", "minutes", "tokens", "usd", "hours"]))
+        for wrong in ("1 2 3", "[]", "{}", json.dumps(dict.fromkeys(("runs", "minutes"), "1"))):
+            self.assertFalse(self.hub.answer(card["card"], wrong), wrong)
+        typed = {"runs": "0", "minutes": "", "tokens": "1 000", "usd": "2,5", "hours": ""}
+        self.assertTrue(self.hub.answer(card["card"], json.dumps(typed)))
+        wait_for(lambda: self.card()["card"] != card["card"])
+        self.assertIn("Запусков модели — ", said[0])
+        self.assertTrue(self.hub.answer(self.card()["card"], json.dumps(dict(typed, runs="4"))))
+        thread.join(5)
+        self.assertEqual(done[0], {"runs": 4, "minutes": 30.0, "tokens": 1000, "usd": 2.5, "hours": 24.0})
+        self.assertIn("Запусков модели: 4; ", [e["data"]["value"] for e in self.hub.since(0) if e["kind"] == "answered"][-1])
 
     def test_what_was_said_before_a_question_is_on_its_card(self):
         self.hub.say("старое")
@@ -788,6 +811,9 @@ class Node {
   querySelector(q) { return this.querySelectorAll(q)[0] || null; }
   addEventListener(n, f) { this.on[n] = f; }
   requestSubmit() { return this.on.submit({preventDefault() {}}); }
+  getBoundingClientRect() { return this.rect || {width: 0, height: 0}; }
+  get style() { const set = (this.set ??= {}); return {setProperty: (k, v) => { set[k] = v; }, removeProperty: (k) => { delete set[k]; }}; }
+  setPointerCapture() {}
   setAttribute(n, v) { this["@" + n] = v; } getAttribute(n) { return this["@" + n] ?? null; } focus() { Node.active = this; }
   get classList() { return {toggle() {}}; }
   get childElementCount() { return this.kids.length; }
@@ -798,12 +824,16 @@ const storage = new Proxy({}, {
   get: (_, k) => ({getItem: (x) => store[x] ?? null, setItem: (x, v) => { store[x] = String(v); },
                    removeItem: (x) => { delete store[x]; }})[k],
   ownKeys: () => Object.keys(store), getOwnPropertyDescriptor: () => ({enumerable: true, configurable: true})});
-let online = true;
-const posts = [];
+let online = true, refused = 0;          // refused — номер карточки, ответ на которую программа не примет
+const posts = [], jar = {}, copied = [], selected = [];
+const cookie = {
+  get: () => Object.entries(jar).map(([k, v]) => k + "=" + v).join("; "),
+  set: (line) => { const [pair] = line.split("; "), [k, v] = pair.split("="); if (v) jar[k] = v; else delete jar[k]; }};
 async function open(events, more) {
   const ids = {}, sources = [];
   const document = {createElement: (t) => new Node(t), getElementById: (id) => (ids[id] ??= new Node(id)),
                     querySelectorAll: () => [], body: {}, get activeElement() { return Node.active ?? null; }};
+  Object.defineProperty(document, "cookie", cookie);
   const state = {boot: "b1", project: "p", title: "t", problem: null, running: true, stopping: false, last: null, tickets: [],
                  waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0},
                  phase: "build", checks: [], repo: true, planners: ["sonnet", "opus"], ...more};
@@ -811,12 +841,14 @@ async function open(events, more) {
   const fetch = async (url, o) => {
     if (o && !online) throw new Error("offline");
     if (o) posts.push(JSON.parse(o.body));
-    return {ok: true, json: async () => (o ? {ok: true} : state)};
+    const reply = refused && o && JSON.parse(o.body).card === refused ? {ok: false, error: "closed"} : {ok: true};
+    return {ok: true, json: async () => (o ? reply : state)};
   };
-  const window = {};
+  const window = {innerHeight: 800, getSelection: () => ({selectAllChildren: (n) => selected.push(n.tag)})};
+  const navigator = {clipboard: {writeText: async (text) => { if (!online) throw new Error("denied"); copied.push(text); }}};
   for (const name of ["strings.ru.js", "app.js"]) {
-    new Function("window", "document", "location", "localStorage", "fetch", "EventSource", fs.readFileSync(page + "/" + name, "utf8"))(
-      window, document, {search: "?t=x"}, storage, fetch, EventSource);
+    new Function("window", "document", "location", "localStorage", "fetch", "EventSource", "navigator", fs.readFileSync(page + "/" + name, "utf8"))(
+      window, document, {search: "?t=SECRET"}, storage, fetch, EventSource, navigator);
   }
   await wait();
   const send = (e) => sources[0].onmessage({data: JSON.stringify(e)});
@@ -914,6 +946,70 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   out.table.off = [Boolean(tab.get("go").disabled), enter(""), enter("0"), enter("2,5")];
   await tab.get("launch").on.submit({preventDefault() {}});
   out.table.sent = posts.at(-1);
+
+  {
+  // «Ответить на все»: видна от двух вопросов, открыта, когда ответ есть у каждого; не принятый остаётся
+  const choose = (n) => ({seq: ++seq, kind: "card", at: 1, data: {card: n, type: "choose", question: "Вопрос " + n, header: "",
+    options: [{label: "да", description: ""}], multi: false, context: []}});
+  tab = await open([choose(21)]);
+  const all = () => [tab.get("all").hidden, Boolean(tab.get("answer-all").disabled)];
+  out.all = {one: all()};
+  tab.send(choose(22));
+  out.all.two = all();
+  const cardsNow = () => tab.get("cards").querySelectorAll("article");
+  const say = (i, v) => { const w = cardsNow()[i].querySelector("textarea"); w.value = v; w.on.input({}); tab.get("cards").on.input({}); };
+  say(0, "первый");
+  out.all.half = all();
+  say(1, "второй");
+  out.all.full = all();
+  refused = 22;
+  let before = posts.length;
+  tab.get("answer-all").on.click(); await wait();
+  out.all.sent = posts.slice(before);
+  tab.send(closed(21, "первый"));
+  out.all.left = [cardsNow().length, cardsNow()[0].querySelector("textarea").value, cardsNow()[0].textContent.includes("уже ответили"), ...all()];
+  refused = 0;
+
+  // пределы одной формой: значения по умолчанию подставлены, кнопка закрыта при числе вне границ
+  const five = ["runs", "minutes", "tokens", "usd", "hours"].map((name) => ({name, label: name, value: "3", whole: name === "runs", max: 100}));
+  tab = await open([{seq: ++seq, kind: "card", at: 1, data: {card: 31, type: "form", question: "Новые пределы", header: "",
+    options: five, multi: false, context: [], send: "Принять пределы"}}]);
+  const formBox = tab.get("cards"), inputs = formBox.querySelectorAll("input"), go = formBox.querySelector("button");
+  const put = (i, v) => { inputs[i].value = v; inputs[i].on.input({}); return Boolean(go.disabled); };
+  out.form = {count: inputs.length, send: go.textContent, start: inputs.map((x) => x.value),
+              off: [put(0, "2.5"), put(0, "101"), put(0, ""), put(0, "7")]};
+  await formBox.querySelector("form").requestSubmit(); await wait();
+  out.form.sent = posts.at(-1);
+
+  // лента целиком: время и текст каждой строки, без токена; отказ буфера назван
+  tab = await open([{seq: ++seq, kind: "say", at: 1, data: {text: "строка один"}},
+                    {seq: ++seq, kind: "feed", at: 2, data: {text: "адрес ?t=SECRET\nи вторая"}}]);
+  await tab.get("copy-all").on.click();
+  const stamp = (at) => new Date(at * 1000).toLocaleTimeString("ru");
+  out.copy = {text: copied.at(-1), want: stamp(1) + " строка один\n" + stamp(2) + " адрес ?t=…\nи вторая", said: tab.get("copied").textContent};
+  online = false;
+  await tab.get("copy-all").on.click();
+  out.copy.failed = tab.get("copied").textContent;
+  online = true;
+  tab.get("select-all").on.click();
+  out.copy.selected = selected;
+
+  // границы: стрелки, мышь, память браузера и двойной щелчок
+  tab = await open([]);
+  const main = tab.get("main"), split = tab.get("split"), grip = tab.get("grip");
+  main.rect = {width: 1000}; tab.get("side").rect = {width: 400}; tab.get("feed").rect = {height: 500};
+  const key = (h, k) => h.on.keydown({key: k, preventDefault() {}});
+  key(split, "ArrowLeft"); key(grip, "ArrowUp");
+  out.size = {keys: [{...main.set}, {...jar}], now: [split.getAttribute("aria-valuenow"), split.getAttribute("aria-label")]};
+  split.on.pointerdown({button: 0, clientX: 600, pointerId: 1, preventDefault() {}});
+  split.onpointermove({clientX: 500});
+  split.onlostpointercapture({});
+  out.size.drag = [main.set["--side"], split.onpointermove];
+  tab = await open([]);
+  out.size.again = {...tab.get("main").set};
+  tab.get("split").on.dblclick({}); key(tab.get("grip"), "Home");
+  out.size.reset = [{...tab.get("main").set}, {...jar}];
+  }
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -932,7 +1028,8 @@ class Drafts(unittest.TestCase):
         cls.seen = json.loads(r.stdout)
 
     def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
-        self.assertEqual({k: v for k, v in self.seen.items() if k not in ("first", "approve", "table", "consent")}, {
+        others = ("first", "approve", "table", "consent", "all", "form", "copy", "size")
+        self.assertEqual({k: v for k, v in self.seen.items() if k not in others}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
 
@@ -957,6 +1054,37 @@ class Drafts(unittest.TestCase):
             "text": True, "route": {"name": "route", "ticket": "02", "model": "sonnet", "effort": "high"}, "focus": [True, 1],
             "off": [False, True, True, False],
             "sent": {"name": "build", "limits": {"runs": 6, "minutes": 60, "tokens": 100, "usd": 2.5, "hours": 24}}})
+
+
+    def test_one_button_answers_every_question_and_keeps_the_refused_one(self):
+        self.assertEqual(self.seen["all"], {
+            "one": [True, True], "two": [False, True], "half": [False, True], "full": [False, False],
+            "sent": [{"card": 21, "value": "первый"}, {"card": 22, "value": "второй"}],
+            "left": [1, "второй", True, True, False]})
+
+    def test_new_limits_are_one_form(self):
+        form = self.seen["form"]
+        self.assertEqual(json.loads(form["sent"].pop("value")),
+                         {"runs": "7", "minutes": "3", "tokens": "3", "usd": "3", "hours": "3"})
+        self.assertEqual(form, {"count": 5, "send": "Принять пределы", "start": ["3"] * 5,
+                                "off": [True, True, True, False], "sent": {"card": 31}})
+
+    def test_the_feed_is_copied_whole_without_the_token(self):
+        copy = self.seen["copy"]
+        self.assertEqual(copy["text"], copy["want"])
+        self.assertNotIn("SECRET", copy["text"])
+        self.assertEqual(copy["said"], "Скопировано")
+        self.assertIn("Не скопировалось", copy["failed"])
+        self.assertEqual(copy["selected"], ["feed"])
+
+    def test_the_edges_move_are_remembered_and_come_back(self):
+        size = self.seen["size"]
+        side, feed = "clamp(16rem, %dpx, 70%%)", "clamp(8rem, %dpx, 85vh)"
+        self.assertEqual(size["keys"], [{"--side": side % 424, "--feed": feed % 476}, {"sf-side": "424", "sf-feed": "476"}])
+        self.assertEqual(size["now"], [40, "Ширина ленты"])
+        self.assertEqual(size["drag"], [side % 500, None])
+        self.assertEqual(size["again"], {"--side": side % 500, "--feed": feed % 476})
+        self.assertEqual(size["reset"], [{}, {}])
 
 
 class Words(unittest.TestCase):
@@ -1005,6 +1133,35 @@ class PageFiles(unittest.TestCase):
     def read(self, name):
         return (PAGE / name).read_text(encoding="utf-8")
 
+    def test_the_tab_icon_is_our_own_svg_inside_the_page(self):
+        href = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)">', self.read("index.html"))[1]
+        root = ElementTree.fromstring(urllib.parse.unquote(href))
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        self.assertGreater(len(root), 0)
+        self.assertEqual(web.CSP, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
+                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+    def test_a_row_has_the_colour_of_its_state_and_stays_readable(self):
+        css = self.read("style.css")
+        colours = {name: themes for name, *themes in re.findall(r"--([\w-]+): light-dark\((#\w{6}), (#\w{6})\)", css)}
+        rows = {}
+        for states, row in re.findall(r"(?m)^((?:\.ticket\.[\w-]+(?:, )?)+) \{ background: var\(--([\w-]+)\); \}", css):
+            rows.update(dict.fromkeys(re.findall(r"\.ticket\.([\w-]+)", states), row))
+        self.assertEqual(rows, {"pending": "row-pending", "in-progress": "row-work", "review": "row-work",
+                                "repair": "row-work", "done": "row-done", "failed": "row-failed"})
+        self.assertEqual(set(rows), set(t.engine.WORDS))
+
+        def light(colour):
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            parts = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in parts]
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+        for row in set(rows.values()):
+            for ink in ("text", "quiet", "accent", "good", "bad"):
+                for theme in (0, 1):
+                    low, high = sorted((light(colours[row][theme]), light(colours[ink][theme])))
+                    with self.subTest(row=row, ink=ink, theme=theme):
+                        self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
+
     def test_every_caption_lives_in_the_strings_file(self):
         code = "\n".join(line for line in self.read("app.js").splitlines() if not line.strip().startswith("//"))
         for name, text in (("app.js", code), ("index.html", self.read("index.html")), ("style.css", self.read("style.css"))):
@@ -1024,7 +1181,8 @@ class PageFiles(unittest.TestCase):
         self.assertNotRegex(self.read("index.html"), r"<script>|\son\w+=|style=")                # CSP их не пустит
 
     def test_there_is_no_field_for_a_key(self):
-        self.assertEqual(re.findall(r"<(?:input|textarea)\b[^>]*>", self.read("index.html")), ['<textarea id="task" rows="6">'])
+        self.assertEqual(re.findall(r"<(?:input|textarea)\b[^>]*>", self.read("index.html")),
+                         ['<textarea id="task" rows="6">', '<input id="reserve" type="number" min="0" max="100" step="1">'])
         self.assertNotRegex(self.read("app.js"), r"password")
 
     def test_every_kind_has_words_on_the_page(self):
