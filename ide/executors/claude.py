@@ -357,7 +357,7 @@ class Claude(Executor):
                     elif session.done(event):
                         final = True
                         break
-            if ended in ("stopped", "timeout") and ready and not session.writing():
+            if ended in ("stopped", "timeout") and ready and session.written():
                 closing.set()
                 session.interrupt()
                 deadline = time.monotonic() + GRACE

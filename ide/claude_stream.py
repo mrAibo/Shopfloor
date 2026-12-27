@@ -277,6 +277,12 @@ class Session:
     def writing(self):
         return bool(self.writer and self.writer.is_alive())
 
+    def written(self, wait=1):
+        """Дописано ли задание. Поток под нагрузкой кончается позже, чем программа его прочла и успела спросить."""
+        if self.writer:
+            self.writer.join(wait)
+        return not self.writing()
+
     def interrupt(self):
         self.send({"type": "control_request", "request_id": "stop-%d" % time.monotonic_ns(),
                    "request": {"subtype": "interrupt"}})

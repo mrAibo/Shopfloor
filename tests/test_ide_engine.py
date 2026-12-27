@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "skills" / "shopfloor" / "tools"
 sys.path.insert(0, str(ROOT / "ide"))
 sys.path.insert(0, str(TOOLS))
+import claude_stream  # noqa: E402
 import console  # noqa: E402
 import engine  # noqa: E402
 import home  # noqa: E402
@@ -312,6 +313,15 @@ class LiveRun(Case):
         self.assertEqual(self.ide(again).run(), 0, again.output())
         self.assertIn("Таск 01. " + engine.CONTINUE + " " + UNANSWERED, self.prompts())
         self.assertIn("удержано $0.10", again.output())                 # и при следующем запуске видно
+
+    def test_the_stop_is_sent_even_while_the_writer_of_the_task_is_still_ending(self):
+        real = claude_stream.Session.say
+
+        def lingering(session, text):
+            real(session, text)
+            time.sleep(0.3)                     # программа задание уже прочла, а поток ещё не кончился
+        with mock.patch.object(claude_stream.Session, "say", lingering):
+            self.test_a_card_withdrawn_by_the_stop_is_not_a_refusal()
 
     def test_a_small_rest_offers_a_new_permit_first_and_says_what_a_cut_launch_holds(self):
         self.plan({1: [[{"exit": 3}], work(1)], 2: [work(2)]})
