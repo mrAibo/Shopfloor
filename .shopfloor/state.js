@@ -3,7 +3,7 @@ window.STATE =
   "schemaVersion": 1,
   "version": 2,
   "slug": "shopfloor-wave2",
-  "dir": "2026-12-27-shopfloor-wave2--wip",
+  "dir": "2026-12-27-shopfloor-wave2",
   "title": "Сделай из docs/ide-brief.md только требование R09 «Маршрут…",
   "mode": "manual",
   "depth": "normal",
@@ -18,10 +18,10 @@ window.STATE =
   "memoryFile": "AGENTS.md",
   "memoryOwner": "shopfloor",
   "skillDir": "C:\\Users\\crown\\Downloads\\Projects\\Shopfloor_new\\skills\\shopfloor",
-  "baseCommit": null,
+  "baseCommit": "806aee5",
   "startedAt": "2026-12-27T21:22:15+01:00",
-  "updatedAt": "2026-12-27T21:28:15+01:00",
-  "finishedAt": null,
+  "updatedAt": "2026-12-28T02:34:39+01:00",
+  "finishedAt": "2026-12-28T02:34:39+01:00",
   "stages": [
     {
       "id": "preflight",
@@ -73,32 +73,57 @@ window.STATE =
     },
     {
       "id": "plan",
-      "status": "active",
+      "status": "done",
       "segments": [
         {
           "startedAt": "2026-12-27T21:27:45+01:00",
-          "finishedAt": null
+          "finishedAt": "2026-12-27T21:29:00+01:00"
         }
       ],
-      "startedAt": "2026-12-27T21:27:45+01:00"
+      "startedAt": "2026-12-27T21:27:45+01:00",
+      "finishedAt": "2026-12-27T21:29:00+01:00"
     },
     {
       "id": "build",
-      "status": "pending"
+      "status": "done",
+      "segments": [
+        {
+          "startedAt": "2026-12-27T21:29:00+01:00",
+          "finishedAt": "2026-12-27T21:32:56+01:00"
+        }
+      ],
+      "startedAt": "2026-12-27T21:29:00+01:00",
+      "finishedAt": "2026-12-27T21:32:56+01:00"
     },
     {
       "id": "review",
-      "status": "pending"
+      "status": "done",
+      "segments": [
+        {
+          "startedAt": "2026-12-27T21:45:27+01:00",
+          "finishedAt": "2026-12-27T21:47:53+01:00"
+        }
+      ],
+      "startedAt": "2026-12-27T21:45:27+01:00",
+      "finishedAt": "2026-12-27T21:47:53+01:00"
     },
     {
       "id": "final",
-      "status": "pending"
+      "status": "done",
+      "segments": [
+        {
+          "startedAt": "2026-12-27T21:47:53+01:00",
+          "finishedAt": "2026-12-28T02:34:39+01:00"
+        }
+      ],
+      "startedAt": "2026-12-27T21:47:53+01:00",
+      "finishedAt": "2026-12-28T02:34:39+01:00"
     }
   ],
   "requirements": {
     "total": 18,
-    "done": 0,
-    "inTicket": 18,
+    "done": 18,
+    "inTicket": 0,
     "inSpec": 0,
     "placeholder": 0,
     "deferred": 0,
@@ -132,9 +157,18 @@ window.STATE =
       "repro": false,
       "testsEdit": null,
       "fingerprint": "f631da5ace2d11d5391084c75e4091bf86916913f1ad9f388a64466f8ba4a7d0",
-      "status": "pending",
+      "status": "done",
+      "startedAt": "2026-12-27T21:29:00+01:00",
+      "finishedAt": "2026-12-27T21:31:25+01:00",
       "retries": 0,
-      "repairs": 0
+      "repairs": 0,
+      "tests": {
+        "passed": 24,
+        "failed": 0
+      },
+      "commit": "3a9e146",
+      "placeholders": [],
+      "startHead": "806aee5ca52a855623ff5c4dae35b714a0c4aa21"
     },
     {
       "id": "02",
@@ -164,12 +198,24 @@ window.STATE =
       "repro": false,
       "testsEdit": null,
       "fingerprint": "8f3ed4dec7a24167235498f01028993e12afa3300c3848405dd521635ef41f55",
-      "status": "pending",
+      "status": "done",
+      "startedAt": "2026-12-27T21:31:55+01:00",
+      "finishedAt": "2026-12-27T21:32:55+01:00",
       "retries": 0,
-      "repairs": 0
+      "repairs": 0,
+      "tests": {
+        "passed": 1,
+        "failed": 0
+      },
+      "commit": "53c273a",
+      "placeholders": [],
+      "startHead": "3a9e146238b733115b41f4fe4ccc4222072dd85a"
     }
   ],
-  "tests": null,
+  "tests": {
+    "passed": 2107,
+    "failed": 0
+  },
   "usageEvents": [],
   "budgetTokens": null,
   "debt": {
@@ -188,9 +234,18 @@ window.STATE =
       "сверяющий не видел текст R09 брифа IDE: так задумано, сверка по брифу и спецификации"
     ]
   },
-  "concerns": [],
+  "concerns": [
+    "tests/test_run_core.py:409 — route_ticket(planned=True) с provider=deepseek не покрыт тестом, а core-api.md обещает «with or without planned»"
+  ],
   "blockingFindings": [],
-  "blind": null,
+  "blind": {
+    "checked": 19,
+    "matched": 17,
+    "mismatches": [
+      "Полная проверка py -3 tools/run-tests.py: слепая проверка не подтвердила, её прогон прервался вместе с сессией",
+      "Маршрут внешнего исполнителя через командную строку ap.py ticket NN route --provider deepseek не пройден запуском; подтверждён только тестами ядра"
+    ]
+  },
   "beats": [
     "2026-12-27T21:22:15+01:00",
     "2026-12-27T21:22:49+01:00",
@@ -209,9 +264,27 @@ window.STATE =
     "2026-12-27T21:27:46+01:00",
     "2026-12-27T21:27:48+01:00",
     "2026-12-27T21:27:53+01:00",
-    "2026-12-27T21:28:15+01:00"
+    "2026-12-27T21:28:15+01:00",
+    "2026-12-27T21:28:16+01:00",
+    "2026-12-27T21:29:00+01:00",
+    "2026-12-27T21:30:54+01:00",
+    "2026-12-27T21:31:24+01:00",
+    "2026-12-27T21:31:49+01:00",
+    "2026-12-27T21:31:55+01:00",
+    "2026-12-27T21:32:53+01:00",
+    "2026-12-27T21:32:54+01:00",
+    "2026-12-27T21:32:56+01:00",
+    "2026-12-27T21:32:57+01:00",
+    "2026-12-27T21:45:25+01:00",
+    "2026-12-27T21:45:27+01:00",
+    "2026-12-27T21:47:22+01:00",
+    "2026-12-27T21:47:24+01:00",
+    "2026-12-27T21:47:47+01:00",
+    "2026-12-27T21:47:53+01:00",
+    "2026-12-27T21:52:32+01:00",
+    "2026-12-28T02:34:39+01:00"
   ],
-  "rev": 19,
+  "rev": 40,
   "waiting": null,
   "waits": [
     {
@@ -334,98 +407,205 @@ window.STATE =
       "k": "answered",
       "kind": "plan",
       "source": "dashboard"
+    },
+    {
+      "t": "2026-12-27T21:29:00+01:00",
+      "k": "stage",
+      "id": "build",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-27T21:29:00+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-27T21:31:24+01:00",
+      "k": "ticket",
+      "ids": [
+        "01"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 24,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-27T21:31:49+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-27T21:31:55+01:00",
+      "k": "ticket",
+      "ids": [
+        "02"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-27T21:32:54+01:00",
+      "k": "ticket",
+      "ids": [
+        "02"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 1,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-27T21:32:56+01:00",
+      "k": "stage",
+      "id": "build",
+      "act": "done"
+    },
+    {
+      "t": "2026-12-27T21:45:27+01:00",
+      "k": "stage",
+      "id": "review",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-27T21:47:22+01:00",
+      "k": "add",
+      "key": "concerns",
+      "n": 1
+    },
+    {
+      "t": "2026-12-27T21:47:22+01:00",
+      "k": "plan-fact",
+      "done": 13,
+      "total": 14
+    },
+    {
+      "t": "2026-12-27T21:47:24+01:00",
+      "k": "plan-fact",
+      "done": 14,
+      "total": 14
+    },
+    {
+      "t": "2026-12-27T21:47:47+01:00",
+      "k": "add",
+      "key": "report",
+      "n": 2
+    },
+    {
+      "t": "2026-12-27T21:47:53+01:00",
+      "k": "stage",
+      "id": "final",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-27T21:52:32+01:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": false,
+      "checked": 19,
+      "matched": 17
+    },
+    {
+      "t": "2026-12-28T02:34:39+01:00",
+      "k": "finish",
+      "problems": 1
     }
   ],
   "reqList": [
     {
       "id": "R01",
       "text": "«Сделай из docs/ide-brief.md только требование R09 «Маршрут внешнего исполнителя в ядре».»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R02",
       "text": "«Остальную волну 2 не начинай»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R03",
       "text": "«состояние волн в таблице раздела 6 не меняй»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R04",
       "text": "«R09 целиком, вместе с его «Готово, когда»»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R05",
       "text": "«тест на DeepSeek в обычном прогоне»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R06",
       "text": "«отказ в строгом»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R07",
       "text": "«обновлённый docs/shopfloor/core-api.md»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R08",
       "text": "«Маршруты Claude и строгий режим не меняются.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R09",
       "text": "«Запиши в docs/ide-brief.md моё решение для R08 и R11.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R10",
       "text": "«В Codex мне доступна только Luna с малым лимитом, поэтому Codex берётся только по моему ручному выбору.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R11",
       "text": "«Механический таск: DeepSeek Flash, запасной Haiku.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R12",
       "text": "«Обычный: DeepSeek Pro, запасной Sonnet.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R13",
       "text": "«Второе чтение изменений делает DeepSeek.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R14",
       "text": "«Код для этого сейчас не пиши.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R15",
       "text": "«Платные модели, DSH и Codex в тестах не запускай.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R16",
       "text": "«Полная проверка: py -3 tools/run-tests.py, она идёт около 8 минут.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R17",
       "text": "«Для тасков задай целевую проверку.»",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R18",
       "text": "«Обнови CHANGELOG.»",
-      "status": "in-ticket"
+      "status": "done"
     }
   ],
   "gates": {
@@ -446,9 +626,15 @@ window.STATE =
       "ok": true,
       "at": "2026-12-27T21:27:48+01:00",
       "problems": 0
+    },
+    "G4": {
+      "ok": false,
+      "at": "2026-12-27T21:52:32+01:00",
+      "checked": 19,
+      "matched": 17
     }
   },
-  "result": null,
+  "result": "",
   "skillVersion": "2.8.0",
   "spend": {
     "byRole": {},
@@ -679,5 +865,121 @@ window.STATE =
   ],
   "logFailures": 0,
   "planContractDigest": "bca3d747c7994a9111c96a88da871658e9cc46ebb323500e4cedb5ab66d926f6",
-  "planValidationDigest": "c96f7dfa48b052193c4996c0d96c946824e945aa37350309719030b921bee379"
+  "planValidationDigest": "c96f7dfa48b052193c4996c0d96c946824e945aa37350309719030b921bee379",
+  "targetedLands": [],
+  "planFact": {
+    "items": [
+      {
+        "id": "T01.1",
+        "ticket": "01",
+        "text": "`run_moves.route_ticket(base, \"01\", provider=\"deepseek\", model=\"flash-test\", effort=\"high\", reason=\"выбрано\")` в обычном прогоне пишет `routing == {\"provider\": \"deepseek\", \"model\": \"flash-test\", \"effort\": \"high\", \"reason\": \"выбрано\"}` без `agentType` и `sig`; `run_core.status` отдаёт у этого таска `route` с `provider == \"deepseek\"`",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py::test_an_external_provider_route_is_written_without_a_profile"
+      },
+      {
+        "id": "T01.2",
+        "ticket": "01",
+        "text": "У таска без маршрута `route` в `status` остаётся `null`; у маршрута Claude `route[\"provider\"] == \"anthropic\"`; `API_VERSION` прежний",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py:413"
+      },
+      {
+        "id": "T01.3",
+        "ticket": "01",
+        "text": "При `strictRouting` и при `gateSigned` тот же вызов отвечает `RunError`, в тексте «строг», и в таске маршрута нет",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py::test_an_external_provider_route_is_refused_in_a_strict_run_and_for_a_started_ticket"
+      },
+      {
+        "id": "T01.4",
+        "ticket": "01",
+        "text": "Взятый (`in-progress`), упавший и сданный таск маршрут не принимает: `RunError`, в тексте «не начат»",
+        "status": "сделано",
+        "evidence": "skills/shopfloor/tools/run_moves.py:847"
+      },
+      {
+        "id": "T01.5",
+        "ticket": "01",
+        "text": "Модели `opus`, `fable`, `astra` под провайдером `deepseek` — `RunError`; неизвестный провайдер (`mistral`) и пустая причина — `RunError`; `capabilities`, `policy` или `scores` вместе с `deepseek` — `RunError`",
+        "status": "сделано",
+        "evidence": "skills/shopfloor/tools/run_moves.py:849"
+      },
+      {
+        "id": "T01.6",
+        "ticket": "01",
+        "text": "Таск `F1` в обычном прогоне принимает маршрут `deepseek`; прежние тесты маршрутов Claude (`planned`, `F<n>`, строгий) проходят без правки их ожиданий, кроме добавленного ключа `provider`",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py:413"
+      },
+      {
+        "id": "T01.7",
+        "ticket": "01",
+        "text": "`docs/shopfloor/core-api.md` называет `provider` в `route` и описывает внешний провайдер; ADR 0053 лежит в `docs/adr/`",
+        "status": "сделано",
+        "evidence": "docs/shopfloor/core-api.md:181"
+      },
+      {
+        "id": "T01.8",
+        "ticket": "01",
+        "text": "`py -3 -m unittest discover -s tests -p test_run_core.py` зелёный; ни один тест не вызывает настоящие `claude`, `dsh`, `codex`",
+        "status": "сделано",
+        "evidence": "tests/test_run_core.py::test_an_external_provider_does_not_open_the_premium_models_or_other_options"
+      },
+      {
+        "id": "T02.1",
+        "ticket": "02",
+        "text": "Под R08 и под R11 в `docs/ide-brief.md` есть блок «Решение пользователя 2026-12-27» со всеми пунктами из «Указаний»",
+        "status": "сделано",
+        "evidence": "docs/ide-brief.md:374"
+      },
+      {
+        "id": "T02.2",
+        "ticket": "02",
+        "text": "Старая строка R08 про GPT и фраза R11 про Codex или DeepSeek остались и помечены «заменено решением ниже»",
+        "status": "сделано",
+        "evidence": "docs/ide-brief.md:366"
+      },
+      {
+        "id": "T02.3",
+        "ticket": "02",
+        "text": "Таблица раздела 6 «Порядок» в `docs/ide-brief.md` не изменена: `git diff` по этому разделу пуст",
+        "status": "сделано",
+        "evidence": "docs/ide-brief.md:491"
+      },
+      {
+        "id": "T02.4",
+        "ticket": "02",
+        "text": "В разделе 8 есть абзац «Принято 2026-12-27»",
+        "status": "сделано",
+        "evidence": "docs/ide-brief.md:547"
+      },
+      {
+        "id": "T02.5",
+        "ticket": "02",
+        "text": "В «Unreleased» `CHANGELOG.md` две новые записи сверху; в них нет путей машины",
+        "status": "сделано",
+        "evidence": "CHANGELOG.md:11"
+      },
+      {
+        "id": "T02.6",
+        "ticket": "02",
+        "text": "`py -3 -m unittest discover -s tests -p test_no_machine_data.py` зелёный",
+        "status": "сделано",
+        "evidence": "tests/test_no_machine_data.py::test_tracked_text_files_have_no_machine_data"
+      }
+    ],
+    "done": 14,
+    "total": 14
+  },
+  "report": [
+    "Внешний маршрут DeepSeek с флагом planned=True работает так же, как без него, но отдельным тестом это не закреплено",
+    "Если в имени модели DeepSeek окажется «haiku», повтор с эскалацией молча переведёт таск на Claude Sonnet; с реальными именами DeepSeek это не случается"
+  ],
+  "blindRounds": 1,
+  "landedWith": {
+    "problems": [
+      "проверки G4 не пройдены"
+    ],
+    "byUser": "Слепая приёмка не завершена из-за ошибки IDE. Сдаю с оговоркой, ветку проверят отдельно до слияния"
+  }
 }
