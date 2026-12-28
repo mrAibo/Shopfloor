@@ -72,11 +72,11 @@ for (const [name, state] of Object.entries(input.fixtures)) {
     } catch (err) { out.renders[key] = {error: String(err && err.stack || err)}; }
   }
 }
-// Old settings in storage ("autopilot-view", "autopilot-boardmode") are not read: the page is drawn the same; denied storage too.
+// Old settings in storage ("shopfloor-view", "shopfloor-boardmode") are not read: the page is drawn the same; denied storage too.
 const shown = (store, denied) => { const e = env(input.fixtures.running, store, denied); run(e, "render('en')"); return e.app.innerHTML; };
 out.legacy = {base: shown({}, false), denied: shown({}, true), runs: [
-  {'autopilot-view': 'classic'}, {'autopilot-view': 'focus'}, {'autopilot-view': 'junk<>\u0000'}, {'autopilot-boardmode': 'tk'},
-  {'autopilot-view': 'timeline', 'autopilot-boardmode': 'tk'}].map(store => shown(store, false))};
+  {'shopfloor-view': 'classic'}, {'shopfloor-view': 'focus'}, {'shopfloor-view': 'junk<>\u0000'}, {'shopfloor-boardmode': 'tk'},
+  {'shopfloor-view': 'timeline', 'shopfloor-boardmode': 'tk'}].map(store => shown(store, false))};
 // Sections remember what the user opened or folded across a redraw (the toggle event does not bubble: it is caught on #app).
 const tg = env(input.fixtures.running, {}, false);
 out.sec.before = tg.app.innerHTML;
@@ -665,7 +665,7 @@ class TemplateStrings(unittest.TestCase):
             with self.subTest(gone=gone):
                 self.assertNotIn(gone, self.html)
         # the old keys are neither read nor written, so a saved value cannot change or break the page
-        self.assertNotRegex(self.html, r"(?:get|set|remove)Item\(\s*['\"]autopilot-(?:view|boardmode)")
+        self.assertNotRegex(self.html, r"(?:get|set|remove)Item\(\s*['\"]shopfloor-(?:view|boardmode)")
         self.assertEqual(self.html.count("const page = c =>"), 1)
         self.assertRegex(self.html, r"const pageHtml = page\(")
 

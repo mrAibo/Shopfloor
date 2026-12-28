@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http%3A//www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d5fbf'/%3E%3Cpath d='M6 25V12l7 5v-5l7 5V7h6v18z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script src="/strings.ru.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title"></h1>
+    <p id="project" class="path"></p>
+  </div>
+  <div class="actions">
+    <span id="status" role="status"></span>
+    <button id="start" type="button" class="main" hidden></button>
+    <button id="stop" type="button" hidden></button>
+  </div>
+</header>
+<p id="link" class="banner bad" role="alert" hidden></p>
+<p id="notice" class="banner bad" role="alert" hidden></p>
+<p id="outcome" class="banner" role="status" hidden></p>
+<section id="waiting" class="banner" hidden></section>
+<main id="main" hidden>
+  <div>
+    <section id="cards" aria-live="polite"></section>
+    <div id="all" hidden><button id="answer-all" type="button" class="main" data-t="answerAll"></button></div>
+    <section id="landed" hidden></section>
+    <section id="first" hidden>
+      <h2 data-t="first"></h2>
+      <ul id="checks"></ul>
+      <div class="choices">
+        <button id="check" type="button" data-t="checkAgain"></button>
+        <button id="repo" type="button" data-t="makeRepo" hidden></button>
+      </div>
+    </section>
+    <form id="ask-plan" hidden>
+      <h2 data-t="taskTitle"></h2>
+      <label class="own"><span data-t="taskLabel"></span><textarea id="task" rows="6"></textarea></label>
+      <fieldset id="planners"><legend data-t="planner"></legend></fieldset>
+      <p class="quiet" data-t="plannerNote"></p>
+      <button id="plan" type="submit" class="main" data-t="startPlan"></button>
+    </form>
+    <section id="work">
+      <h2 data-t="tasks"></h2>
+      <div class="scroll">
+        <table id="plan-table" hidden>
+          <thead><tr><th scope="col" data-t="colTask"></th><th scope="col" data-t="colDifficulty"></th>
+            <th scope="col" data-t="colDoes"></th><th scope="col" data-t="colChecks"></th>
+            <th scope="col" data-t="colWhy"></th></tr></thead>
+          <tbody id="tickets"></tbody>
+        </table>
+      </div>
+      <div id="forecast" hidden>
+        <h3 data-t="forecast"></h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th scope="col" data-t="forecastModel"></th><th scope="col" data-t="forecastTokens"></th>
+              <th scope="col" data-t="forecastMinutes"></th><th scope="col" data-t="forecastUsd"></th>
+              <th scope="col" data-t="forecastCount"></th></tr></thead>
+            <tbody id="forecast-rows"></tbody>
+          </table>
+        </div>
+        <p class="quiet" data-t="forecastNote"></p>
+      </div>
+      <p id="problem" class="quiet" hidden></p>
+      <div id="aside" hidden></div>
+      <form id="launch" novalidate hidden>
+        <h3 data-t="limits"></h3>
+        <div id="limits"></div>
+        <p id="limits-note" class="quiet" data-t="limitsNote"></p>
+        <button id="go" type="submit" class="main"></button>
+      </form>
+      <button id="as-is" type="button" data-t="asIs" hidden></button>
+    </section>
+    <section id="detail" hidden></section>
+    <details id="report" hidden><summary id="report-title"></summary><div id="report-body"></div></details>
+    <section>
+      <h2 data-t="spend"></h2>
+      <dl id="spend"></dl>
+      <p id="spend-note" class="quiet"></p>
+      <div id="quota" hidden>
+        <h3 data-t="quota"></h3>
+        <ul id="rate" class="points"></ul>
+        <label class="limit"><span data-t="reserve"></span><input id="reserve" type="number" min="0" max="100" step="1"></label>
+        <p class="quiet" data-t="quotaNote"></p>
+      </div>
+    </section>
+  </div>
+  <div id="split" role="separator" tabindex="0" aria-orientation="vertical"></div>
+  <section id="side" class="side">
+    <h2 id="feed-title" data-t="feed"></h2>
+    <div class="choices feed-actions">
+      <button id="select-all" type="button" data-t="selectAll"></button>
+      <button id="copy-all" type="button" data-t="copyAll"></button>
+      <span id="copied" class="quiet" role="status"></span>
+    </div>
+    <ol id="feed" tabindex="0" aria-labelledby="feed-title"></ol>
+    <div id="grip" role="separator" tabindex="0" aria-orientation="horizontal"></div>
+  </section>
+</main>
+<dialog id="words" aria-labelledby="words-title"></dialog>
+</body>
+</html>

@@ -79,7 +79,7 @@ class Units(unittest.TestCase):
 class Cli(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="ap-ra-")
-        self.a = os.path.join(self.root, ".autopilot")
+        self.a = os.path.join(self.root, ".shopfloor")
         os.makedirs(self.a)
         self.git("init", "-q")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i")
@@ -106,7 +106,7 @@ class Cli(unittest.TestCase):
         return subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True)
 
     def ap(self, *args):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home)
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home)
         r = subprocess.run([sys.executable, os.path.join(self.a, "ap.py")] + list(args) + ["--no-serve"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=self.root)
         return r.returncode, r.stdout
@@ -319,10 +319,10 @@ class Cli(unittest.TestCase):
 
     # agent-for
     def test_agent_for_plain_run_without_plan_models(self):
-        self.assertEqual(self.ap("agent-for", "reviewer")[1].strip(), "autopilot-reviewer")
-        self.assertEqual(self.ap("agent-for", "repair")[1].strip(), "autopilot-executor")
+        self.assertEqual(self.ap("agent-for", "reviewer")[1].strip(), "shopfloor-reviewer")
+        self.assertEqual(self.ap("agent-for", "repair")[1].strip(), "shopfloor-executor")
         # Opus без подписанного подтверждения роли не выбирается, даже на большом диффе
-        self.assertEqual(self.ap("agent-for", "reviewer", "--diff-lines", "99999")[1].strip(), "autopilot-reviewer")
+        self.assertEqual(self.ap("agent-for", "reviewer", "--diff-lines", "99999")[1].strip(), "shopfloor-reviewer")
         for out in (self.ap("agent-for", "reviewer")[1], self.ap("agent-for", "repair")[1]):
             self.assertNotRegex(out.lower(), "opus|fable")
 

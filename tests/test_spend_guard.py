@@ -22,7 +22,7 @@ class SpendGuardTests(unittest.TestCase):
         self.f = f
 
     def test_usage_summary_reads_state_with_bom(self):
-        state = self.f.root / ".autopilot" / "state.js"
+        state = self.f.root / ".shopfloor" / "state.js"
         body = "window.STATE = " + json.dumps({"usageEvents": [{"input": 5, "output": 2}]}) + ";"
         state.write_bytes(bytes([0xEF, 0xBB, 0xBF]) + body.encode("utf-8"))
         self.assertEqual(spend_guard.usage_summary(self.f.root, "01")["recorded_total_tokens"], 7)
@@ -38,7 +38,7 @@ class SpendGuardTests(unittest.TestCase):
                                   approval="01", executable=Path(sys.executable),
                                   timeout=45)
         model.assert_not_called()
-        self.assertFalse((self.f.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.f.root / ".shopfloor" / "gui-dispatch").exists())
         # controller.lock is a persistent OS lock inode by design; its
         # existence does not signal an active dispatch or billable call.
         preview = gui_bridge.bridge(self.f.root, "01",
@@ -54,7 +54,7 @@ class SpendGuardTests(unittest.TestCase):
             with self.assertRaises(spend_guard.CapUnavailable):
                 codex_dispatch.run_once(cfg, self.f.root, timeout=45)
         external.assert_not_called()
-        self.assertFalse((self.f.root / ".autopilot" / "dispatch-01.lock").exists())
+        self.assertFalse((self.f.root / ".shopfloor" / "dispatch-01.lock").exists())
 
     def test_direct_cli_execute_denied_even_with_positive_threshold(self):
         from io import StringIO
@@ -66,7 +66,7 @@ class SpendGuardTests(unittest.TestCase):
             exit_code = codex_dispatch.main(cfg)
         self.assertEqual(exit_code, 2)
         self.assertEqual(json.loads(buffer.getvalue())["status"], "blocked")
-        self.assertFalse((self.f.root / ".autopilot" / "dispatch-01.lock").exists())
+        self.assertFalse((self.f.root / ".shopfloor" / "dispatch-01.lock").exists())
 
     def test_audit_reports_actual_counts_and_soft_budget_overage(self):
         self.f.state["budgetTokens"] = 2000
@@ -82,10 +82,10 @@ class SpendGuardTests(unittest.TestCase):
         self.assertFalse(audit["execution_permitted"])
         self.assertIsNone(audit["cost_amount"])
         self.assertFalse(audit["existing_receipt"])
-        self.assertFalse((self.f.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.f.root / ".shopfloor" / "gui-dispatch").exists())
 
     def test_audit_reads_existing_receipt_without_mutation(self):
-        d = self.f.root / ".autopilot" / "gui-dispatch"
+        d = self.f.root / ".shopfloor" / "gui-dispatch"
         d.mkdir()
         receipt = d / "01.json"
         receipt.write_text(json.dumps({"ticket": "01", "status": "incomplete",
@@ -112,13 +112,13 @@ class SpendGuardTests(unittest.TestCase):
             spend_guard.usage_summary(self.f.root, "01")
 
     def test_no_config_file_or_argument_can_enable_an_unverified_hard_cap(self):
-        (self.f.root / ".autopilot" / "hard-cap-approved.json").write_text(
+        (self.f.root / ".shopfloor" / "hard-cap-approved.json").write_text(
             '{"provider_hard_cap_verified":true, "limit":1}', encoding="utf-8")
         for config in (None, {}, {"provider_hard_cap_verified": True,
                                   "max_tokens": 1, "env_override": True}):
             with self.assertRaises(spend_guard.CapUnavailable):
                 spend_guard.assert_enforced_cap(config)
-        self.assertFalse((self.f.root / ".autopilot" / "gui-dispatch").exists())
+        self.assertFalse((self.f.root / ".shopfloor" / "gui-dispatch").exists())
 
 
 if __name__ == "__main__":

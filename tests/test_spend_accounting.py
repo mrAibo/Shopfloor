@@ -47,22 +47,22 @@ class ComputeSpendCache(unittest.TestCase):
         return self.ap.compute_spend(list(rows), RUN)
 
     def test_cache_sums_and_hit_in_all_three_buckets_tokens_stay_input_plus_output(self):
-        s = self.spend(row("autopilot-executor-01-a", input=100, output=50, cache_read=700, cache_write=200),
-                       row("autopilot-executor-01-a", input=100, output=10, cache_read=100, cache_write=0))
+        s = self.spend(row("shopfloor-executor-01-a", input=100, output=50, cache_read=700, cache_write=200),
+                       row("shopfloor-executor-01-a", input=100, output=10, cache_read=100, cache_write=0))
         for bucket, key in (("byRole", "executor"), ("byModel", "sonnet"), ("byTicket", "01")):
             a = s[bucket][key]
             self.assertEqual((a["cache_read"], a["cache_write"], a["tokens"]), (800, 200, 260), bucket)
             self.assertEqual(a["hit"], 67, bucket)       # 800 / (200 + 800 + 200) = 66.7 %
 
     def test_bad_cache_values_count_as_zero_and_no_denominator_gives_none(self):
-        s = self.spend(row("autopilot-reviewer-x", cache_read=True, cache_write=-5),
-                       row("autopilot-reviewer-x", cache_read="7"),
-                       row("autopilot-reviewer-x"))
+        s = self.spend(row("shopfloor-reviewer-x", cache_read=True, cache_write=-5),
+                       row("shopfloor-reviewer-x", cache_read="7"),
+                       row("shopfloor-reviewer-x"))
         a = s["byRole"]["reviewer"]
         self.assertEqual((a["n"], a["cache_read"], a["cache_write"], a["hit"]), (3, 0, 0, None))
 
     def test_zero_hit_is_zero_not_none(self):
-        a = self.spend(row("autopilot-executor-02-a", input=40, cache_write=60))["byRole"]["executor"]
+        a = self.spend(row("shopfloor-executor-02-a", input=40, cache_write=60))["byRole"]["executor"]
         self.assertEqual(a["hit"], 0)
 
     def test_orchestrator_keeps_last_row_per_model_and_stays_out_of_byticket(self):
@@ -70,7 +70,7 @@ class ComputeSpendCache(unittest.TestCase):
         s = self.spend(orch("opus", input=1, output=1, cache_read=10),
                        orch("opus", input=5, output=5, cache_read=90, cache_write=5),   # повторный вызов
                        orch("haiku", input=2, output=2),
-                       row("autopilot-executor-03-a", input=7, output=3))
+                       row("shopfloor-executor-03-a", input=7, output=3))
         o = s["byRole"]["orchestrator"]
         self.assertEqual((o["input"], o["output"], o["cache_read"], o["cache_write"]), (7, 7, 90, 5))
         self.assertEqual(s["byModel"]["opus"]["tokens"], 10)
@@ -260,8 +260,8 @@ class SpendOrchestratorCommand(unittest.TestCase):
 
 class ReportTables(unittest.TestCase):
     def rows(self):
-        return [row("autopilot-executor-01-secret", role="executor", input=100, output=5, cache_read=300, cache_write=100),
-                row("autopilot-reviewer-01-secret", role="reviewer", input=50, output=5)]
+        return [row("shopfloor-executor-01-secret", role="executor", input=100, output=5, cache_read=300, cache_write=100),
+                row("shopfloor-reviewer-01-secret", role="reviewer", input=50, output=5)]
 
     def summary(self):
         rows = [dict(r, run=RUN) for r in self.rows()]
@@ -273,7 +273,7 @@ class ReportTables(unittest.TestCase):
         self.assertIn("## Кэш по профилям", full)
         self.assertIn("| executor | 300 | 100 | 60% |", full)       # 300 / (100 + 300 + 100)
         self.assertIn("| reviewer | 0 | 0 | 0% |", full)
-        self.assertIn("| autopilot-executor-01-secret | 300 | 100 | 60% |", full)
+        self.assertIn("| shopfloor-executor-01-secret | 300 | 100 | 60% |", full)
         shared = run_log.render_report(self.summary(), share=True)
         self.assertIn("## Кэш по ролям", shared)
         self.assertIn("| executor | 300 | 100 | 60% |", shared)
@@ -374,7 +374,7 @@ class ExecutorPromptAndDocs(unittest.TestCase):
         self.assertIn('test "$rc" -eq 0', text)
 
     def test_measuring_cost_describes_cache_and_orchestrator_limits(self):
-        text = pathlib.Path(ROOT, "docs", "autopilot", "measuring-cost.md").read_text(encoding="utf-8")
+        text = pathlib.Path(ROOT, "docs", "shopfloor", "measuring-cost.md").read_text(encoding="utf-8")
         self.assertIn("spend-orchestrator", text)
         self.assertIn("newest", text)
         self.assertIn("not a cost", text)

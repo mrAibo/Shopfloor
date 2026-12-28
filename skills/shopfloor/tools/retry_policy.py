@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic, conservative failure triage for Autopilot.
+"""Deterministic, conservative failure triage for Shopfloor.
 
 No language model calls, no automatic paid retry. The caller must verify and
 re-authorize a model route when the advice requires a different strategy.

@@ -16,7 +16,7 @@ class ProfileTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.ticket = self.root / ".autopilot" / "run" / "tickets" / "01-simple.md"
+        self.ticket = self.root / ".shopfloor" / "run" / "tickets" / "01-simple.md"
         self.ticket.parent.mkdir(parents=True)
         self.ticket.write_text("# T01\n**Зона:** `docs/`\nSmall documentation edit", encoding="utf-8")
         self.caps = self.root / "capabilities.json"
@@ -70,7 +70,7 @@ class ProfileTests(unittest.TestCase):
     def _claude_with_volume(self, role, volume_line=""):
         self.capabilities()
         # Unique ticket per volume so repeated subtests never hit the overwrite guard.
-        ticket = self.root / ".autopilot" / "run" / "tickets" / (
+        ticket = self.root / ".shopfloor" / "run" / "tickets" / (
             "vol-" + role + "-" + ("".join(c for c in volume_line if c.isdigit()) or "none") + ".md")
         ticket.write_text("# T01\n**Zone:** `docs/`\n" + volume_line +
                           "Small documentation edit", encoding="utf-8")

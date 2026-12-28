@@ -12,6 +12,7 @@ from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1] / "skills" / "shopfloor" / "tools"
 sys.path[:0] = [str(TOOLS), str(Path(__file__).resolve().parent)]
+import migrate  # noqa: E402
 import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
@@ -24,7 +25,7 @@ MANIFEST = "| ID | Q | S | W | T |\n|---|---|---|---|---|\n| R01 | «один» 
 
 
 def project(root, status="open", **state):
-    base = Path(root) / ".autopilot"
+    base = Path(root) / ".shopfloor"
     (base / RUN / "tickets").mkdir(parents=True)
     (base / RUN / "manifest.md").write_text(MANIFEST % status, encoding="utf-8")
     state_io.write_state_file(str(base / "state.js"), dict({"slug": "demo", "dir": RUN}, **state))
@@ -34,7 +35,7 @@ def project(root, status="open", **state):
 class Core(unittest.TestCase):
     def test_core_neither_prints_nor_exits_nor_knows_its_folder(self):
         for name, extra in (("run_core.py", {"subprocess"}), ("run_moves.py", set()), ("run_life.py", set()),
-                            ("run_land.py", set())):                         # все, кроме run_core, зовут git
+                            ("run_land.py", set()), ("land_guard.py", set())):  # все, кроме run_core, зовут git
             tree = ast.parse((TOOLS / name).read_text(encoding="utf-8"))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
             self.assertFalse(names & ({"print", "sys", "input", "__file__", "ap"} | extra), name)
@@ -91,7 +92,7 @@ class Core(unittest.TestCase):
             with run_core.locked(base):
                 self.assertEqual(code("plan", "t1", timeout=0), "busy")
             self.assertEqual(code("plan", "t1", where=root), "no-wait")
-            self.assertEqual(os.listdir(root), [".autopilot"])        # в папке без прогона state.lock не появился
+            self.assertEqual(os.listdir(root), [".shopfloor"])        # в папке без прогона state.lock не появился
             self.assertEqual((Path(base) / "state.js").read_bytes(), before)
 
 
@@ -141,7 +142,7 @@ class Moves(unittest.TestCase):
                      ["ticket", "01", "done", "--tests", "3/0", "--commit", sha[cli]], ["ticket", "02", "start"],
                      ["ticket", "02", "fail", "--note", "стоп"], ["ticket", "02", "reset", "--by-user", "давай ещё"]):
             r = subprocess.run([sys.executable, str(Path(cli) / "ap.py"), *args, "--no-serve"], capture_output=True,
-                               text=True, encoding="utf-8", env=dict(os.environ, AUTOPILOT_HOME=self.tmp.name))
+                               text=True, encoding="utf-8", env=dict(os.environ, SHOPFLOOR_HOME=self.tmp.name))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         run_moves.move_stage(core, "build")
         self.assertIsNone(run_core.status(core)["waiting"])              # работа пошла дальше — ожидание закрыто
@@ -212,7 +213,7 @@ class Life(Harness):
         cli.init()
         run_life.start_run(core.a, "repair-bot", title="Бот", skill_dir=test_ap.SKILL)
         self.assertEqual(self.shape(core.a), self.shape(cli.a))
-        self.assertIn(".autopilot/state.lock", (Path(core.root) / ".gitignore").read_text(encoding="utf-8"))
+        self.assertIn(".shopfloor/state.lock", (Path(core.root) / ".gitignore").read_text(encoding="utf-8"))
         before = (Path(core.a) / "state.js").read_bytes()
         self.refused(run_life.start_run, core.a, "second")                        # идёт прогон
         self.refused(run_life.start_run, core.a, "../x", force=True)
@@ -226,7 +227,7 @@ class Life(Harness):
         other = tempfile.mkdtemp(prefix="ap-core-")
         self.addCleanup(shutil.rmtree, other, True)
         shutil.copytree(h.root, other, dirs_exist_ok=True)
-        core = os.path.join(other, ".autopilot")
+        core = os.path.join(other, ".shopfloor")
         code, out = h.ap("finish", "--result", "готово")
         self.assertEqual(code, 0, out)
         run_life.finish_run(core, "готово")
@@ -266,7 +267,7 @@ class PlanAndLand(Harness):
     def project(self):
         h = self.harness()
         h.plan()
-        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .shopfloor/chk.py`\n" % sys.executable)
         self.check(h, self.CHECK)
         for key, value in (("user.name", "t"), ("user.email", "t@t")):
             h.git("config", key, value)
@@ -306,7 +307,22 @@ class PlanAndLand(Harness):
                          cli.manifest().replace(cli.state()["tickets"][0]["commit"], "SHA"))
         for h in (cli, core):
             self.assertEqual(h.git("log", "-1", "--format=%s", "--name-only").stdout.split(), ["T01:", "каркас", "src/core/a.py"])
-            self.assertIn("Autopilot-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
+            self.assertIn("Shopfloor-Ticket: 01", h.git("log", "-1", "--format=%B").stdout)
+
+    def test_leftovers_of_the_old_folder_do_not_stop_a_land(self):
+        """Остатки `.autopilot/` после `git pull` скрыты строкой, которую пишет `migrate` (docs/adr/0037)."""
+        h = self.project()
+        migrate.hide_leftovers(Path(h.root))
+        h.git("add", ".gitignore")
+        h.git("commit", "-qm", "перенос")
+        (Path(h.root) / ".autopilot").mkdir()
+        (Path(h.root) / ".autopilot" / "serve.token").write_text("x", encoding="utf-8")
+        for args in (["tickets"], ["check-plan"], ["ticket", "01", "start"]):
+            code, out = h.ap(*args)
+            self.assertEqual(code, 0, out)
+        self.code(h)
+        code, out = h.ap("ticket", "01", "land", "--message", "T01: каркас")
+        self.assertEqual(code, 0, out)
 
     def test_a_bad_plan_is_recorded_and_a_red_land_commits_nothing(self):
         h = self.project()
@@ -356,12 +372,32 @@ class PlanAndLand(Harness):
         self.assertEqual(h.state()["targetedLands"], ["01"])
         h.write("interfaces.md", "")
         self.assertIn("Полная проверка", str(self.refused(run_land.check_run, h.a)))      # не тупик молча, а что вписать
-        h.write("interfaces.md", "Полная проверка: `\"%s\" .autopilot/chk.py`\n" % sys.executable)
+        h.write("interfaces.md", "Полная проверка: `\"%s\" .shopfloor/chk.py`\n" % sys.executable)
         self.check(h, self.CHECK)
         self.assertIn("3 тестов", run_land.check_run(h.a)[0])
         self.assertEqual((h.state()["targetedLands"], h.state()["tests"]), ([], {"passed": 3, "failed": 0}))
         self.assertEqual(run_land.check_run(h.a), [])
         run_moves.move_stage(h.a, "review")
+
+    def test_a_planned_ticket_takes_a_route_only_before_its_start(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        fields = {"model": "sonnet", "effort": "high", "reason": "выбрано", "planned": True}
+        run_moves.route_ticket(h.a, "01", **fields)
+        self.assertEqual(h.state()["tickets"][0]["routing"],
+                         {"provider": "anthropic", "model": "sonnet", "effort": "high", "reason": "выбрано"})
+        for model in ("opus", "fable"):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(fields, model=model))
+        run_moves.move_ticket(h.a, "01", "start")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **fields)))
+        run_moves.move_ticket(h.a, "02", "fail", note="нет")
+        self.refused(run_moves.route_ticket, h.a, "02", **fields)
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"] = "done"
+        self.refused(run_moves.route_ticket, h.a, "01", **fields)
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"], state["strictRouting"] = "pending", True
+        self.assertIn("строг", str(self.refused(run_moves.route_ticket, h.a, "01", **fields)))
 
     def test_route_is_checked_and_seen_in_status(self):
         h = self.project()
@@ -373,7 +409,64 @@ class PlanAndLand(Harness):
         self.refused(run_moves.route_ticket, h.a, "01", model="sonnet", **fields)          # нужен provider
         run_moves.route_ticket(h.a, "F1", model="sonnet", **fields)
         routes = {t["id"]: t["route"] for t in run_core.status(h.a)["tickets"]}
-        self.assertEqual((routes["01"], routes["F1"]), (None, {"model": "sonnet", "effort": "high", "agentType": None}))
+        self.assertEqual((routes["01"], routes["F1"]),
+                         (None, {"model": "sonnet", "effort": "high", "agentType": None, "provider": "anthropic"}))
+        self.assertEqual(run_core.API_VERSION, 1)
+
+    EXTERNAL = {"provider": "deepseek", "model": "flash-test", "effort": "high", "reason": "выбрано"}
+
+    def test_an_external_provider_route_is_written_without_a_profile(self):
+        h = self.project()
+        h.write("tickets/F1-fix.md", test_ap.ticket("F1", "Ремонт", "R01", "—", ["src/core/"], 1))
+        run_moves.publish_plan(h.a)
+        run_moves.route_ticket(h.a, "01", **self.EXTERNAL)
+        run_moves.route_ticket(h.a, "F1", **self.EXTERNAL)
+        self.assertEqual(h.state()["tickets"][0]["routing"], {k: self.EXTERNAL[k] for k in self.EXTERNAL})
+        route = {t["id"]: t["route"] for t in run_core.status(h.a)["tickets"]}["01"]
+        self.assertEqual((route["provider"], route["model"], route["agentType"]), ("deepseek", "flash-test", None))
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["plannedRouting"] = {"model": "sonnet"}
+        run_moves.route_ticket(h.a, "01", **dict(self.EXTERNAL, model="pro-test"))
+        self.assertNotIn("plannedRouting", h.state()["tickets"][0])
+        self.assertEqual(h.state()["tickets"][0]["routing"]["model"], "pro-test")
+
+    def test_an_external_route_is_the_same_when_planned_and_from_the_command_line(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        run_moves.route_ticket(h.a, "01", planned=True, **self.EXTERNAL)
+        self.assertEqual(h.state()["tickets"][0]["routing"], self.EXTERNAL)
+        code, out = h.ap("ticket", "02", "route", "--provider", "deepseek", "--model", "flash-test", "--effort", "high",
+                         "--reason", "выбрано")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(h.state()["tickets"][1]["routing"], self.EXTERNAL)
+
+    def test_an_external_provider_route_is_refused_in_a_strict_run_and_for_a_started_ticket(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        for key in ("strictRouting", "gateSigned", "gateMark"):
+            with run_core.change(h.a) as state:
+                state[key] = True
+            self.assertIn("строг", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+            self.assertNotIn("routing", h.state()["tickets"][0])
+            with run_core.change(h.a) as state:
+                del state[key]
+        run_moves.move_ticket(h.a, "01", "start")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+        run_moves.move_ticket(h.a, "02", "fail", note="нет")
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "02", **self.EXTERNAL)))
+        with run_core.change(h.a) as state:
+            state["tickets"][0]["status"] = "done"
+        self.assertIn("не начат", str(self.refused(run_moves.route_ticket, h.a, "01", **self.EXTERNAL)))
+
+    def test_an_external_provider_does_not_open_the_premium_models_or_other_options(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        for model in ("opus", "fable", "astra", "Claude-OPUS-4", "x-Fable-1", "deepseek-astra"):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(self.EXTERNAL, model=model))
+        for bad in ({"provider": "mistral"}, {"reason": ""}, {"reason": "  "}, {"model": "bad name"}, {"effort": ""},
+                    {"capabilities": "c.json"}, {"policy": "p.json"}, {"scores": "{}"}):
+            self.refused(run_moves.route_ticket, h.a, "01", **dict(self.EXTERNAL, **bad))
+        self.assertNotIn("routing", h.state()["tickets"][0])
 
 
 class Trees(Harness):

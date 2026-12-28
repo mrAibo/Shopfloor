@@ -164,8 +164,8 @@ class ControllerTests(unittest.TestCase):
     def test_read_state_accepts_bom_and_semicolon_and_maps_errors(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / ".autopilot").mkdir()
-            state_file = root / ".autopilot" / "state.js"
+            (root / ".shopfloor").mkdir()
+            state_file = root / ".shopfloor" / "state.js"
             body = "window.STATE = " + json.dumps(ledger(task("01"))) + ";"
             state_file.write_bytes(bytes([0xEF, 0xBB, 0xBF]) + body.encode("utf-8"))
             self.assertEqual(controller.read_state(root)["tickets"][0]["id"], "01")
@@ -177,7 +177,7 @@ class ControllerTests(unittest.TestCase):
     def test_read_only_default_never_calls_ap(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            apdir = root / ".autopilot"
+            apdir = root / ".shopfloor"
             apdir.mkdir()
             (apdir / "ap.py").write_text("print('NO EXECUTE')", encoding="utf-8")
             (apdir / "state.js").write_text(
@@ -193,7 +193,7 @@ class ControllerTests(unittest.TestCase):
     def test_advance_invokes_one_exact_ap_step_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            apdir = root / ".autopilot"
+            apdir = root / ".shopfloor"
             apdir.mkdir()
             (apdir / "ap.py").write_text("# approved harness", encoding="utf-8")
             (apdir / "state.js").write_text(
@@ -211,7 +211,7 @@ class ControllerTests(unittest.TestCase):
     def test_host_failure_does_not_retry(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            apdir = root / ".autopilot"
+            apdir = root / ".shopfloor"
             apdir.mkdir()
             (apdir / "ap.py").write_text("# approved harness", encoding="utf-8")
             (apdir / "state.js").write_text(

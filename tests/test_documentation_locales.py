@@ -13,7 +13,7 @@ class DocumentationLocalesTests(unittest.TestCase):
         self.assertTrue((ROOT / "brief.md").is_file())
         self.assertFalse((ROOT / LEGACY_BRIEF).exists())
         self.assertGreater((ROOT / "brief.md").stat().st_size, 2000)
-        for name in (*LOCALES, "docs/autopilot/scope-and-labs.md"):
+        for name in (*LOCALES, "docs/shopfloor/scope-and-labs.md"):
             with self.subTest(name=name):
                 content = (ROOT / name).read_text(encoding="utf-8")
                 self.assertIn("brief.md", content)
@@ -43,7 +43,7 @@ class DocumentationLocalesTests(unittest.TestCase):
                         self.assertIn(sibling, page)
 
     def test_existing_project_and_interrupted_run_steps_are_translated(self):
-        required = ("/shopfloor", "brief.md", ".autopilot/state.js",
+        required = ("/shopfloor", "brief.md", ".shopfloor/state.js",
                     "AGENTS.md", "CLAUDE.md", "PROGRESS.md",
                     "git status", "ap.py commits", "init",
                     "0-resume.md", "reopen")
@@ -83,7 +83,7 @@ class DocumentationLocalesTests(unittest.TestCase):
             encoding="utf-8")
         skill = (ROOT / "skills/shopfloor/SKILL.md").read_text(
             encoding="utf-8")
-        for word in (".autopilot/state.js", "commits", "git status",
+        for word in (".shopfloor/state.js", "commits", "git status",
                      "no other active writer", "Do not", "reopen",
                      "PROGRESS.md"):
             self.assertIn(word, resume)
@@ -93,21 +93,21 @@ class DocumentationLocalesTests(unittest.TestCase):
 
     def test_230_scoped_codex_release_and_claude_limits(self):
         skill = (ROOT / "skills/shopfloor/SKILL.md").read_text(encoding="utf-8")
-        claude = (ROOT / "docs/autopilot/claude-code.md").read_text(encoding="utf-8")
+        claude = (ROOT / "docs/shopfloor/claude-code.md").read_text(encoding="utf-8")
         self.assertIn('version: "2.8.0"', skill)
         for name in LOCALES:
             page = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("2.4.0", page)
-            self.assertIn("docs/autopilot/claude-code.md", page)
+            self.assertIn("docs/shopfloor/claude-code.md", page)
         for claim in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
                       "CLAUDE_CODE_EFFORT_LEVEL", "live-qualified",
                       "subscription", "model-capabilities.json"):
             self.assertIn(claim, claude)
         self.assertIn("limited sequential-host",
-                      (ROOT / "docs/autopilot/release-readiness.md").read_text(encoding="utf-8"))
+                      (ROOT / "docs/shopfloor/release-readiness.md").read_text(encoding="utf-8"))
 
     def test_release_readiness_matrix_evidence_links_and_locales(self):
-        path = ROOT / "docs/autopilot/release-readiness.md"
+        path = ROOT / "docs/shopfloor/release-readiness.md"
         self.assertTrue(path.is_file())
         page = path.read_text(encoding="utf-8")
         for req in ("R01", "R02", "R03", "R04", "R05", "R06"):
@@ -127,13 +127,13 @@ class DocumentationLocalesTests(unittest.TestCase):
                                 "Broken release evidence link: " + target)
         for name in LOCALES:
             with self.subTest(name=name):
-                self.assertIn("docs/autopilot/release-readiness.md",
+                self.assertIn("docs/shopfloor/release-readiness.md",
                               (ROOT / name).read_text(encoding="utf-8"))
 
     def test_automatic_model_and_effort_plan_docs_are_explicit(self):
         phase = (ROOT / "skills/shopfloor/phases/4-plan.md").read_text(
             encoding="utf-8")
-        guide = (ROOT / "docs/autopilot/model-routing.md").read_text(
+        guide = (ROOT / "docs/shopfloor/model-routing.md").read_text(
             encoding="utf-8")
         dashboard = (ROOT / "skills/shopfloor/phases/dashboard-template.html").read_text(
             encoding="utf-8")
@@ -148,10 +148,10 @@ class DocumentationLocalesTests(unittest.TestCase):
         for language in LOCALES:
             page = (ROOT / language).read_text(encoding="utf-8")
             self.assertIn("plan-models", page)
-            self.assertIn("docs/autopilot/model-routing.md", page)
+            self.assertIn("docs/shopfloor/model-routing.md", page)
 
     def test_sequential_host_docs_show_limits_in_all_locales(self):
-        doc_path = ROOT / "docs/autopilot/sequential-host.md"
+        doc_path = ROOT / "docs/shopfloor/sequential-host.md"
         self.assertTrue(doc_path.is_file())
         page = doc_path.read_text(encoding="utf-8")
         for claim in ("--sequential-host", "--max-parallel 1", "worktree 01 verify",
@@ -159,23 +159,23 @@ class DocumentationLocalesTests(unittest.TestCase):
             self.assertIn(claim.lower(), page.lower())
         self.assertNotIn("gui_bridge.py --root . --ticket 01 --execute", page)
         for name in LOCALES:
-            self.assertIn("docs/autopilot/sequential-host.md",
+            self.assertIn("docs/shopfloor/sequential-host.md",
                           (ROOT / name).read_text(encoding="utf-8"))
         phase = "".join((ROOT / "skills/shopfloor/phases" / n).read_text(
             encoding="utf-8") for n in ("5-subagents.md", "5-host-codex.md"))
         self.assertIn("unconditionally", phase)
-        self.assertNotRegex(phase, r"(?m)^\\?`?python .autopilot/gui_bridge.py.*--execute")
+        self.assertNotRegex(phase, r"(?m)^\\?`?python .shopfloor/gui_bridge.py.*--execute")
         dashboard = (ROOT / "skills/shopfloor/phases/dashboard-template.html").read_text(
             encoding="utf-8")
         self.assertIn("sequential-host-notice", dashboard)
         self.assertIn("no child agent is created", dashboard)
 
     def test_gui_bridge_docs_do_not_offer_disabled_paid_command(self):
-        guide = (ROOT / "docs/autopilot/gui-cli-bridge.md").read_text(
+        guide = (ROOT / "docs/shopfloor/gui-cli-bridge.md").read_text(
             encoding="utf-8")
-        guard = (ROOT / "docs/autopilot/spend-guard.md").read_text(
+        guard = (ROOT / "docs/shopfloor/spend-guard.md").read_text(
             encoding="utf-8")
-        clients = (ROOT / "docs/autopilot/gui-clients.md").read_text(
+        clients = (ROOT / "docs/shopfloor/gui-clients.md").read_text(
             encoding="utf-8")
         for term in ("execution is presently disabled", "assert_enforced_cap",
                      "read-only"):
@@ -197,7 +197,7 @@ class DocumentationLocalesTests(unittest.TestCase):
         instruments = (ROOT / "skills/shopfloor/phases/0-instruments.md").read_text(encoding="utf-8")
         self.assertIn('tools/ap.py" bootstrap', instruments)         # run_log.py и остальные .py копирует bootstrap
         self.assertIn("report-run", instruments)
-        doc = (ROOT / "docs/autopilot/run-log.md").read_text(encoding="utf-8")
+        doc = (ROOT / "docs/shopfloor/run-log.md").read_text(encoding="utf-8")
         for needle in ("run-log.jsonl", "run-log.1.jsonl", "--share", "report-run", "1 MB",
                        "agent_type", "cache_read", "What the log does not hold"):
             self.assertIn(needle, doc)
@@ -240,7 +240,7 @@ class DocumentationLocalesTests(unittest.TestCase):
             self.assertIn(role, host)
         for name in ("6-review.md", "8-final.md"):
             self.assertIn("roleAgents", (phases / name).read_text(encoding="utf-8"), name)
-        guide = (ROOT / "docs/autopilot/claude-code.md").read_text(encoding="utf-8")
+        guide = (ROOT / "docs/shopfloor/claude-code.md").read_text(encoding="utf-8")
         self.assertIn("session start", guide)
         for name in LOCALES:
             self.assertIn("/shopfloor", (ROOT / name).read_text(encoding="utf-8"))

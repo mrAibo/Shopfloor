@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Git preflight for any Autopilot project.
+"""Read-only Git preflight for any Shopfloor project.
 
 Never stages, commits, stashes, resets, initializes, launches a model or executes
 project test code. Emits only aggregate Git status counts, not private filenames.
@@ -10,6 +10,8 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+
+import brand
 
 
 class DoctorError(ValueError):
@@ -47,7 +49,7 @@ def inspect(root):
         blockers.append("no-baseline-commit")
     status = git(root, "status", "--porcelain=v1", "-z",
                  "--untracked-files=all", "--", ".",
-                 ":(exclude).autopilot")
+                 ":(exclude)" + brand.FOLDER)
     if status.returncode:
         raise DoctorError("Cannot inspect Git source status")
     # Porcelain -z uses NUL fields. Rename/copy entries carry an additional
@@ -79,12 +81,12 @@ def inspect(root):
         blockers.append("source-has-uncommitted-changes")
         result["warnings"].append(
             "Review scoped source changes manually; never auto-stage, stash, reset or clean.")
-    for item in (root / ".autopilot", root / ".autopilot" / "worktrees",
-                 root / ".autopilot" / "worktrees" / "T01"):
+    for item in (root / brand.FOLDER, root / brand.FOLDER / "worktrees",
+                 root / brand.FOLDER / "worktrees" / "T01"):
         if item.is_symlink() or (getattr(item, "is_junction", lambda: False)()):
             blockers.append("unsafe-worktree-path")
             break
-    ignored = git(root, "check-ignore", "-q", ".autopilot/worktrees/T01", allow_failure=True)
+    ignored = git(root, "check-ignore", "-q", brand.FOLDER + "/worktrees/T01", allow_failure=True)
     if ignored.returncode != 0:
         blockers.append("worktree-directory-not-ignored")
     if (root / "Cargo.toml").is_file():

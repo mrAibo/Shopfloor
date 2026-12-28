@@ -29,7 +29,7 @@ function render(state, options = {}) {
   const sandbox = {
     STATE: state, document, navigator: {language: 'ru-RU'},
     location: {protocol: 'file:'},
-    localStorage: {getItem(key) {return key === 'autopilot-lang' ? options.lang || null : null}, setItem() {}, removeItem() {}},
+    localStorage: {getItem(key) {return key === 'shopfloor-lang' ? options.lang || null : null}, setItem() {}, removeItem() {}},
     matchMedia() {return {matches: false, addEventListener() {}}},
     setTimeout() {return 1}, clearTimeout() {}, setInterval() {},
     Date, Intl, Math, Number, String, Object, Array, JSON, console,

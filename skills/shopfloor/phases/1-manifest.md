@@ -19,11 +19,11 @@ Every piece of user text — the brief, every answer, every pasted fragment — 
 | Private key | `-----BEGIN … PRIVATE KEY-----` |
 | Generic | ≥32 chars of hex or base64 next to `key`, `token`, `secret`, `password`, `ключ`, `токен`, `пароль`, `доступ` |
 
-On a hit: replace the value with `[REDACTED:<VAR_NAME>]` (the conventional name — `STRIPE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`); add the name to `.env.example` with an empty value; tell the user in one plain line — «Ты прислал ключ Stripe — я его не сохранил. Впиши его сам в `.env`, а этот лучше отзови и выпусти новый: он уже побывал в переписке»; carry on. **Never echo the value**, not even to confirm what you found. Before the first commit — the plan commit at the end of Phase 4 — run the gate over all of `.autopilot/`.
+On a hit: replace the value with `[REDACTED:<VAR_NAME>]` (the conventional name — `STRIPE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`); add the name to `.env.example` with an empty value; tell the user in one plain line — «Ты прислал ключ Stripe — я его не сохранил. Впиши его сам в `.env`, а этот лучше отзови и выпусти новый: он уже побывал в переписке»; carry on. **Never echo the value**, not even to confirm what you found. Before the first commit — the plan commit at the end of Phase 4 — run the gate over all of `.shopfloor/`.
 
 ## 2. The brief file
 
-The redacted brief, **word for word**, into `.autopilot/<dir>/<YYYY-MM-DD>-brief.md` (today's date), then `ap.py set briefFile=<name>`:
+The redacted brief, **word for word**, into `.shopfloor/<dir>/<YYYY-MM-DD>-brief.md` (today's date), then `ap.py set briefFile=<name>`:
 
 ```markdown
 # Изначальная задача
@@ -44,11 +44,11 @@ The redacted brief, **word for word**, into `.autopilot/<dir>/<YYYY-MM-DD>-brief
 - **The text above never changes; the file keeps growing.** Everything the user says later — a cancellation, an addition, a reversal at ticket four — is appended under `## Дополнения`, dated and verbatim. This matters because **both independent checks read the brief and are forbidden the manifest**: a change that reached the manifest but not this file does not exist for G2 and G4.
 - A brief dictated on a **later day** is a new file with that day's date, in the same run directory.
 - **A path instead of words** (`/shopfloor docs/brief.md`): the file's text is the brief, word for word, as if dictated.
-- **An audit report** (`.autopilot/audits/*-audit.md`, `phases/audit.md`): the brief is **only the ticked items** — every `- [x] **A##**` / `- [x] **I##**` line with its sub-lines, verbatim, ids kept — followed by one line `Вне рамок (не отмечено в аудите): A02, A05, I01`. Unticked items are **out of scope**: no manifest row, no ticket; the spec's «Вне рамок» names them. Nothing ticked → ask which findings to fix, in one line; never pick them yourself.
+- **An audit report** (`.shopfloor/audits/*-audit.md`, `phases/audit.md`): the brief is **only the ticked items** — every `- [x] **A##**` / `- [x] **I##**` line with its sub-lines, verbatim, ids kept — followed by one line `Вне рамок (не отмечено в аудите): A02, A05, I01`. Unticked items are **out of scope**: no manifest row, no ticket; the spec's «Вне рамок» names them. Nothing ticked → ask which findings to fix, in one line; never pick them yourself.
 
 ## 3. Atomise into requirements
 
-Split the brief into the smallest units that can independently be true or false about the finished product, into `.autopilot/<dir>/manifest.md`. Every row carries the **exact words it came from** — a paraphrased requirement drifts exactly like a paraphrased brief.
+Split the brief into the smallest units that can independently be true or false about the finished product, into `.shopfloor/<dir>/manifest.md`. Every row carries the **exact words it came from** — a paraphrased requirement drifts exactly like a paraphrased brief.
 
 ```markdown
 # Манифест требований

@@ -23,7 +23,7 @@ class EvidenceTests(unittest.TestCase):
                      ("config", "user.email", "test@example.invalid")):
             self.git(*args)
         (self.root / ".gitignore").write_text(
-            ".autopilot/worktrees/\n", encoding="utf-8")
+            ".shopfloor/worktrees/\n", encoding="utf-8")
         (self.root / "calc.py").write_text("def add(a,b): return a-b\n", encoding="utf-8")
         (self.root / "test_calc.py").write_text(
             "import unittest\nfrom calc import add\n"
@@ -54,7 +54,7 @@ class EvidenceTests(unittest.TestCase):
     def test_signed_receipt_is_required_and_bound_to_ticket(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        with patch.dict(os.environ, {"AUTOPILOT_HOME": home.name}):
+        with patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name}):
             (self.wt / "calc.py").write_text("def add(a,b): return a+b\n", encoding="utf-8")
             gate_sign.ensure_key()
             proof = test_evidence.verify(self.root, "01", self.base, "test_calc.py", sign=True)
@@ -137,7 +137,7 @@ class EvidenceTests(unittest.TestCase):
     def test_ignored_python_dependency_is_refused_before_execution(self):
         # An ignored module can change independently of the worktree hash.
         (self.wt / ".gitignore").write_text(
-            ".autopilot/worktrees/\nhidden_helper.py\n", encoding="utf-8")
+            ".shopfloor/worktrees/\nhidden_helper.py\n", encoding="utf-8")
         (self.wt / "hidden_helper.py").write_text(
             "def add(a,b): return a+b\n", encoding="utf-8")
         (self.wt / "calc.py").write_text(
@@ -147,7 +147,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_nested_ignored_python_dependency_is_refused(self):
         (self.wt / ".gitignore").write_text(
-            ".autopilot/worktrees/\nlocal_modules/\n", encoding="utf-8")
+            ".shopfloor/worktrees/\nlocal_modules/\n", encoding="utf-8")
         nested = self.wt / "local_modules"
         nested.mkdir()
         (nested / "hidden_helper.py").write_text(
@@ -159,7 +159,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_ignored_python_added_after_verify_invalidates_receipt(self):
         (self.wt / ".gitignore").write_text(
-            ".autopilot/worktrees/\nhidden_helper.py\n", encoding="utf-8")
+            ".shopfloor/worktrees/\nhidden_helper.py\n", encoding="utf-8")
         (self.wt / "calc.py").write_text(
             "def add(a,b): return a+b\n", encoding="utf-8")
         proof = test_evidence.verify(self.root, "01", self.base, "test_calc.py")
@@ -170,7 +170,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_ignored_uppercase_extension_is_refused(self):
         (self.wt / ".gitignore").write_text(
-            ".autopilot/worktrees/\n*.PY\n", encoding="utf-8")
+            ".shopfloor/worktrees/\n*.PY\n", encoding="utf-8")
         (self.wt / "IGNORED_HELPER.PY").write_text(
             "def add(a,b): return a+b\n", encoding="utf-8")
         (self.wt / "calc.py").write_text(
@@ -199,7 +199,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_ignored_non_python_data_does_not_block_tracked_unittest(self):
         (self.wt / ".gitignore").write_text(
-            ".autopilot/worktrees/\nnotes.json\n", encoding="utf-8")
+            ".shopfloor/worktrees/\nnotes.json\n", encoding="utf-8")
         (self.wt / "notes.json").write_text(
             '{"synthetic":true}\n', encoding="utf-8")
         (self.wt / "calc.py").write_text(

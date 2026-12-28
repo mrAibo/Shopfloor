@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code attestation hook: record runtime model/effort evidence.
 
-Appends metadata-only JSON lines to .autopilot/attestations.jsonl from
+Appends metadata-only JSON lines to .shopfloor/attestations.jsonl from
 PreToolUse (inside a subagent), PostToolUse(Agent) and SubagentStop payloads.
 Recording only: this hook never blocks (always exit 0). Gating is a separate step.
 Prompts, messages and tool inputs are never written.
@@ -14,6 +14,7 @@ import re
 import sys
 
 import gate_sign
+import brand
 import claude_agent_guard
 from claude_agent_guard import project_root, read_state
 try:
@@ -22,8 +23,8 @@ except Exception:  # the journal is optional; the hook must keep working without
     run_log = None
 
 # Same agent-name contract as claude_agent_guard.decision.
-AGENT = re.compile(r"autopilot-(executor|reviewer|explorer|acceptance)-[a-z0-9-]{1,58}")
-HOOKS = (("PreToolUse", "*"), ("PostToolUse", "Agent"), ("SubagentStop", "autopilot-.*"))
+AGENT = re.compile(r"(?:shopfloor|autopilot)-(executor|reviewer|explorer|acceptance)-[a-z0-9-]{1,58}")
+HOOKS = (("PreToolUse", "*"), ("PostToolUse", "Agent"), ("SubagentStop", brand.PREFIX + ".*"))
 
 
 def _str(value):
@@ -63,7 +64,7 @@ def record(payload, root):
         return None
     if not line["agent_type"] or not AGENT.fullmatch(line["agent_type"]):
         return None
-    state = Path(root) / ".autopilot" / "state.js"
+    state = Path(root) / brand.FOLDER / "state.js"
     log = state.with_name("attestations.jsonl")
     if state.is_symlink() or log.is_symlink() or not state.exists():
         return None
@@ -83,7 +84,7 @@ def model_effort(line, root):
         fields = claude_agent_guard.parse_frontmatter(profile) if profile.is_file() else {}
         model, effort = _str(fields.get("model")), _str(fields.get("effort"))
         if not (model and effort):
-            log = Path(root) / ".autopilot" / "attestations.jsonl"
+            log = Path(root) / brand.FOLDER / "attestations.jsonl"
             for raw in reversed(log.read_text(encoding="utf-8").splitlines()) if log.is_file() else ():
                 try:
                     row = json.loads(raw)
@@ -106,7 +107,7 @@ def log_usage(line, root):
         usage = run_log.usage_from_transcript(line["transcript_path"]) if line.get("transcript_path") else None
         if usage:
             model, effort = model_effort(line, root)
-            run_log.append(str(Path(root) / ".autopilot"), "executor", agent_type=line["agent_type"],
+            run_log.append(str(Path(root) / brand.FOLDER), "executor", agent_type=line["agent_type"],
                            role=run_log.role_of(line["agent_type"]), model=model, effort=effort,
                            run=(read_state(root) or {}).get("dir"), **usage)
     except Exception:
@@ -134,7 +135,8 @@ def install_hook(root):
     hooks = content.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError("hooks must be an object")
-    args = ["${CLAUDE_PROJECT_DIR}/.autopilot/claude_attest.py"]
+    ours = [["${CLAUDE_PROJECT_DIR}/%s/claude_attest.py" % f] for f in brand.FOLDERS]
+    args = ours[brand.FOLDERS.index(brand.FOLDER)]
     command = str(Path(sys.executable).resolve())  # exec form: no shell, no PATH lookup
     changed = False
     for event, matcher in HOOKS:
@@ -148,7 +150,7 @@ def install_hook(root):
         # Drop our own stale entry (e.g. another interpreter) before re-adding.
         current[:] = [e for e in current if not (
             isinstance(e, dict) and isinstance(e.get("hooks"), list) and any(
-                isinstance(h, dict) and h.get("args") == args for h in e["hooks"]))]
+                isinstance(h, dict) and h.get("args") in ours for h in e["hooks"]))]
         current.append(hook)
         changed = True
     if changed:
@@ -173,7 +175,7 @@ def main():
         try:
             path, changed = install_hook(project)
         except (OSError, ValueError) as e:
-            print("Autopilot attestation installation blocked: " + str(e), file=sys.stderr)
+            print("Shopfloor attestation installation blocked: " + str(e), file=sys.stderr)
             return 2
         print(json.dumps({"hook": str(path), "installed": changed}, ensure_ascii=False))
         return 0
@@ -182,7 +184,7 @@ def main():
         root = project_root(payload)
         log_usage(record(payload, root), root)
     except Exception as e:  # recording must never block work
-        print("Autopilot attestation: " + str(e), file=sys.stderr)
+        print("Shopfloor attestation: " + str(e), file=sys.stderr)
     return 0
 
 

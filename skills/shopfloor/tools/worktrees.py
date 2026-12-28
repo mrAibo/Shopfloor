@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Conservative Git worktree isolation for parallel Autopilot executors.
+"""Conservative Git worktree isolation for parallel Shopfloor executors.
 
 One detached worktree per ticket, optional single-commit cherry-pick landing.
 Never reset or force-remove a dirty worktree.
@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+import brand
 
 
 class WorktreeError(RuntimeError):
@@ -36,7 +38,7 @@ def repository(root):
 def safe_target(root, ticket):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", ticket):
         raise WorktreeError("Ticket ID must be 1–32 safe characters")
-    parent = root / ".autopilot" / "worktrees"
+    parent = root / brand.FOLDER / "worktrees"
     target = parent / ("T" + ticket)
     # Do not compare resolve() to the raw Windows path: canonical casing and
     # drive normalization differ even for ordinary non-linked directories.
@@ -49,9 +51,9 @@ def safe_target(root, ticket):
 
 
 def source_dirty(root):
-    """Track user source modifications, excluding only the Autopilot runtime ledger."""
+    """Track user source modifications, excluding only the Shopfloor runtime ledger."""
     return bool(git(root, "status", "--porcelain", "--untracked-files=all",
-                    "--", ".", ":(exclude).autopilot").stdout.strip())
+                    "--", ".", ":(exclude)" + brand.FOLDER).stdout.strip())
 
 
 LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")
@@ -95,7 +97,7 @@ def create(root, ticket, base="HEAD"):
     if target.exists():
         raise WorktreeError("Worktree already exists: " + str(target))
     if git(root, "check-ignore", "-q", str(target), check=False).returncode != 0:
-        raise WorktreeError("Add .autopilot/worktrees/ to .gitignore before creating worktrees")
+        raise WorktreeError("Add .shopfloor/worktrees/ to .gitignore before creating worktrees")
     if base != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", base):
         raise WorktreeError("Base must be HEAD or a commit SHA")
     sha = git(root, "rev-parse", "--verify", base + "^{commit}").stdout.strip()
@@ -176,7 +178,7 @@ def recover(root, ticket, base):
             "sourceCommit": source, "landedCommit": found}
 
 
-PROTECTED_ROOTS = (".git", ".autopilot", ".claude")
+PROTECTED_ROOTS = (".git", ".claude") + brand.FOLDERS
 
 
 def changed_paths(cwd):
@@ -211,7 +213,7 @@ def _allowed_zones(zones):
 
 
 def check_paths_in_zones(paths, zones):
-    """Raise WorktreeError unless every path is in a zone and outside .git/.autopilot/.claude."""
+    """Raise WorktreeError unless every path is in a zone and outside .git/.claude and both run folders."""
     allowed = _allowed_zones(zones)
     for name in paths:
         normalized = name.replace("\\", "/")
@@ -259,7 +261,7 @@ def finalize(root, ticket, base, zones, passed, failed):
                                 not path.resolve().is_relative_to(target.resolve())):
             raise WorktreeError("Changed file escapes worktree")
     git(target, "add", "--", *paths)
-    result = git(target, "commit", "-m", "Autopilot " + ticket + ": validated worker changes",
+    result = git(target, "commit", "-m", "Shopfloor " + ticket + ": validated worker changes",
                  check=False)
     if result.returncode:
         raise WorktreeError("Git commit failed; staged changes preserved for inspection")
@@ -271,7 +273,7 @@ def finalize(root, ticket, base, zones, passed, failed):
 def land(root, ticket, base, zones, start_head=None, active_zones=None):
     """Cherry-pick exactly one clean, detached commit; leave main unchanged on conflict.
 
-    The commit may touch only the ticket zones, never .git/.autopilot/.claude.
+    The commit may touch only the ticket zones, never .git/.claude or a run folder.
     """
     root = repository(root)
     if interrupted_cherry_pick(root):

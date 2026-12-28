@@ -31,7 +31,7 @@ from uuid import uuid4
 # The stub ONLY writes to the disposable worktree passed by the test.
 assert len(sys.argv) == 4 and sys.argv[1] == "--cd" and sys.argv[-1] == "-"
 target = Path(sys.argv[2])
-assert target.is_dir() and target.as_posix().endswith("/.autopilot/worktrees/T01")
+assert target.is_dir() and target.as_posix().endswith("/.shopfloor/worktrees/T01")
 prompt = sys.stdin.buffer.read().decode("utf-8")
 assert "Каркас" in prompt
 script = target / "src" / "core" / "calc.py"
@@ -57,7 +57,7 @@ class BridgeRealProcessLifecycle(unittest.TestCase):
         h.plan(strict=True, isolated=True)
         self.assertEqual(h.ap("tickets")[0], 0)
         h.git("config", "user.email", "test@example.invalid")
-        h.git("config", "user.name", "Autopilot Offline E2E")
+        h.git("config", "user.name", "Shopfloor Offline E2E")
         source = Path(h.root) / "src" / "core"
         source.mkdir(parents=True)
         (source / "calc.py").write_text(

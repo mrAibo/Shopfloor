@@ -1,4 +1,4 @@
-"""Тесты state_io: разбор и запись .autopilot/state.js."""
+"""Тесты state_io: разбор и запись .shopfloor/state.js."""
 
 import json
 import os

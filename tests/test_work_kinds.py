@@ -18,8 +18,8 @@ import land_check  # noqa: E402
 import model_router  # noqa: E402
 import worktrees  # noqa: E402
 
-RED = PY + " .autopilot/exit1.py"
-GREEN = PY + " .autopilot/exit0.py"
+RED = PY + " .shopfloor/exit1.py"
+GREEN = PY + " .shopfloor/exit0.py"
 
 
 def git(root, *args):
@@ -77,7 +77,7 @@ class Repo(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         git(self.root, "init", "-q")
         with open(os.path.join(self.root, ".gitignore"), "w") as f:
-            f.write(".autopilot/worktrees/\n")
+            f.write(".shopfloor/worktrees/\n")
         git(self.root, "config", "user.email", "t@t")
         git(self.root, "config", "user.name", "t")
         os.makedirs(os.path.join(self.root, "src"))
@@ -176,9 +176,10 @@ class WorktreeLand(Repo):
 
     def test_trailer_marks_a_commit_as_own_without_a_subject_prefix(self):
         self.commit_file("src/a.py", "own\n")
-        git(self.root, "commit", "-q", "--amend", "-m", "работа без префикса", "--trailer", "Autopilot-Ticket: 01")
-        rep = land_check.preflight(self.root, self.base, self.base, ["src/"], "01", {}, files=["src/a.py"])
-        self.assertEqual(rep["foreign_files"], [])
+        for trailer in ("Autopilot-Ticket: 01", "Shopfloor-Ticket: 01"):              # старые коммиты читаются (docs/adr/0037)
+            git(self.root, "commit", "-q", "--amend", "-m", "работа без префикса", "--trailer", trailer)
+            rep = land_check.preflight(self.root, self.base, self.base, ["src/"], "01", {}, files=["src/a.py"])
+            self.assertEqual(rep["foreign_files"], [], trailer)
         rep = land_check.preflight(self.root, self.base, self.base, ["src/"], "02", {}, files=["src/a.py"])
         self.assertEqual(rep["foreign_files"], ["src/a.py"])
         git(self.root, "commit", "-q", "--amend", "-m", "работа без префикса")
@@ -189,7 +190,7 @@ class WorktreeLand(Repo):
         main = git(self.root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
         git(self.root, "checkout", "-q", "-b", "side")
         self.commit_file("src/a.py", "from side\n")
-        git(self.root, "commit", "-q", "--amend", "-m", "side", "--trailer", "Autopilot-Ticket: 01")
+        git(self.root, "commit", "-q", "--amend", "-m", "side", "--trailer", "Shopfloor-Ticket: 01")
         git(self.root, "checkout", "-q", main)
         self.commit_file("docs/y.md")
         git(self.root, "commit", "-q", "--amend", "-m", "T01: docs")
@@ -209,8 +210,8 @@ class WorktreeLand(Repo):
 class LandBase(Project):
     def setUp(self):
         super().setUp()
-        self.put(".autopilot/exit0.py", "raise SystemExit(0)\n")
-        self.put(".autopilot/exit1.py", "raise SystemExit(1)\n")
+        self.put(".shopfloor/exit0.py", "raise SystemExit(0)\n")
+        self.put(".shopfloor/exit1.py", "raise SystemExit(1)\n")
 
     def plan(self, tickets, *init_args, manifest=MANIFEST):
         self.init(*init_args)
@@ -269,7 +270,7 @@ class LandPreflight(LandBase):
         self.start("01")
         self.put("src/core/a.py", "x = 1\n")
         self.assertEqual(self.land("01")[0], 0)
-        self.assertIn("Autopilot-Ticket: 01", self.git("log", "-1", "--format=%B").stdout)
+        self.assertIn("Shopfloor-Ticket: 01", self.git("log", "-1", "--format=%B").stdout)
 
     def test_foreign_commit_outside_the_zone_does_not_stop_land(self):
         self.plan(T1)
@@ -360,34 +361,34 @@ class BugKind(LandBase):
 
     def test_redproof_rejects_not_found_syntax_and_import_errors_but_takes_a_failing_test(self):
         self.start("01")
-        self.put(".autopilot/syntax.py", "x =\n")
-        self.put(".autopilot/imp.py", "raise ImportError(\"cannot import name 'f' from 'm'\")\n")
-        self.put(".autopilot/mod.py", "import no_such_module_xyz\n")
-        self.put(".autopilot/assert.py", "raise AssertionError('f() returns 1, expected 2')\n")
-        for cmd in ("exit 127", PY + " .autopilot/syntax.py", PY + " .autopilot/imp.py", PY + " .autopilot/mod.py"):
+        self.put(".shopfloor/syntax.py", "x =\n")
+        self.put(".shopfloor/imp.py", "raise ImportError(\"cannot import name 'f' from 'm'\")\n")
+        self.put(".shopfloor/mod.py", "import no_such_module_xyz\n")
+        self.put(".shopfloor/assert.py", "raise AssertionError('f() returns 1, expected 2')\n")
+        for cmd in ("exit 127", PY + " .shopfloor/syntax.py", PY + " .shopfloor/imp.py", PY + " .shopfloor/mod.py"):
             code, out = self.ap("ticket", "01", "redproof", "--command", cmd, "--no-serve")
             self.assertEqual(code, 1, out)
             self.assertIn("не по-настоящему красный", out)
             self.assertNotIn("redproof", self.tk("01"))
-        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .autopilot/assert.py", "--no-serve")
+        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .shopfloor/assert.py", "--no-serve")
         self.assertEqual(code, 0, out)
 
     def test_redproof_takes_the_import_phrase_inside_text_but_not_as_the_exception(self):
         self.start("01")
-        self.put(".autopilot/txt.py", "raise AssertionError('assert \"cannot import name\" not in output')\n")
-        self.put(".autopilot/exc.py", "raise ImportError(\"cannot import name 'f' from 'm'\")\n")
-        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .autopilot/txt.py", "--no-serve")
+        self.put(".shopfloor/txt.py", "raise AssertionError('assert \"cannot import name\" not in output')\n")
+        self.put(".shopfloor/exc.py", "raise ImportError(\"cannot import name 'f' from 'm'\")\n")
+        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .shopfloor/txt.py", "--no-serve")
         self.assertEqual(code, 0, out)
-        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .autopilot/exc.py", "--no-serve")
+        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .shopfloor/exc.py", "--no-serve")
         self.assertEqual(code, 1, out)
 
     def test_redproof_takes_syntaxerror_word_inside_assert_and_rejects_zero_tests(self):
         self.start("01")
-        self.put(".autopilot/word.py", "raise AssertionError('expected no SyntaxError here')\n")
-        self.put(".autopilot/zero.py", "print('Ran 0 tests')\nraise SystemExit(1)\n")
-        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .autopilot/word.py", "--no-serve")
+        self.put(".shopfloor/word.py", "raise AssertionError('expected no SyntaxError here')\n")
+        self.put(".shopfloor/zero.py", "print('Ran 0 tests')\nraise SystemExit(1)\n")
+        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .shopfloor/word.py", "--no-serve")
         self.assertEqual(code, 0, out)
-        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .autopilot/zero.py", "--no-serve")
+        code, out = self.ap("ticket", "01", "redproof", "--command", PY + " .shopfloor/zero.py", "--no-serve")
         self.assertEqual(code, 1, out)
         self.assertIn("не по-настоящему красный", out)
 

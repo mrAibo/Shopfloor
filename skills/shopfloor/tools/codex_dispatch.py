@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed Codex CLI executor for one already-approved Autopilot ticket.
+"""Fail-closed Codex CLI executor for one already-approved Shopfloor ticket.
 
 Explicit --execute performs one model call in the verified ticket worktree.
 Default is dry-run. Does not create a task, choose a model, or merge code.
@@ -18,6 +18,7 @@ import sys
 import tomllib
 
 import spend_guard
+import brand
 import state_io
 import worker_outcome
 
@@ -27,7 +28,7 @@ class DispatchError(ValueError):
 
 
 def load_state(root):
-    path = Path(root) / ".autopilot" / "state.js"
+    path = Path(root) / brand.FOLDER / "state.js"
     try:
         return state_io.read_state_file(path)
     except state_io.StateError as exc:
@@ -102,7 +103,7 @@ def checked_dispatch(root, ticket_id, executable=None, mode="workspace-write", o
         raise DispatchError("Invalid route effort")
     profile_name = route.get("agentFile", "")
     if not isinstance(profile_name, str) or not re.fullmatch(
-            r"\.codex/agents/autopilot-executor-[A-Za-z0-9-]+\.toml", profile_name):
+            r"\.codex/agents/(?:shopfloor|autopilot)-executor-[A-Za-z0-9-]+\.toml", profile_name):
         raise DispatchError("Invalid pinned Codex agent profile path")
     profile = (root / profile_name).resolve()
     if not profile.is_relative_to(root) or not profile.is_file():
@@ -116,7 +117,7 @@ def checked_dispatch(root, ticket_id, executable=None, mode="workspace-write", o
         raise DispatchError("Pinned agent settings differ from approved route")
     # The runtime capabilities file is unauthenticated, but is still a fail-closed
     # availability advertisement, not proof of actual host execution.
-    caps_path = root / ".autopilot" / "model-capabilities.json"
+    caps_path = root / brand.FOLDER / "model-capabilities.json"
     caps = json.loads(caps_path.read_text(encoding="utf-8"))
     if (caps.get("provider") != "openai" or caps.get("model_selection") is not True
             or route["effort"] not in caps.get("models", {}).get(route["model"], [])):
@@ -125,7 +126,7 @@ def checked_dispatch(root, ticket_id, executable=None, mode="workspace-write", o
     used = sum(int(e["input"]) + int(e["output"]) for e in state.get("usageEvents", []))
     if budget is not None and used >= budget:
         raise DispatchError("Recorded token threshold exceeded")
-    files = list((root / ".autopilot" / state["dir"] / "tickets").glob(ticket_id + "-*.md"))
+    files = list((root / brand.FOLDER / state["dir"] / "tickets").glob(ticket_id + "-*.md"))
     if len(files) != 1 or not files[0].is_file():
         raise DispatchError("Cannot resolve exact ticket brief")
     if not state_io.fingerprint_matches(t.get("fingerprint"), files[0].read_bytes()):
@@ -182,7 +183,7 @@ def parse_usage(lines):
 @contextmanager
 def single_flight(root, ticket):
     """OS-atomic create: no concurrent double-billing for the same ticket."""
-    path = Path(root) / ".autopilot" / ("dispatch-" + ticket + ".lock")
+    path = Path(root) / brand.FOLDER / ("dispatch-" + ticket + ".lock")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -227,7 +228,7 @@ def run_once(config, root, *, timeout=900):
         thread_id, usage, completed = parse_usage(result.stdout)
         recorded = False
         if usage and thread_id and (usage["input_tokens"] or usage["output_tokens"]):
-            ap = Path(root) / ".autopilot" / "ap.py"
+            ap = Path(root) / brand.FOLDER / "ap.py"
             subprocess.run([sys.executable, str(ap), "usage", config["ticket"],
                             "--call-id", "codex:" + thread_id,
                             "--input", str(usage["input_tokens"]),

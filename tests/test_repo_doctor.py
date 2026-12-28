@@ -23,7 +23,7 @@ class DoctorTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "Unit Test")
-        (self.root / ".gitignore").write_text(".autopilot/worktrees/\n")
+        (self.root / ".gitignore").write_text(".shopfloor/worktrees/\n")
         (self.root / "app.txt").write_text("base\n")
         self.git("add", ".gitignore", "app.txt")
         self.git("commit", "-qm", "baseline")
@@ -49,7 +49,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result["source"],
                          {"staged": 0, "unstaged": 0, "untracked": 0, "conflicted": 0})
         self.assertEqual(self.git_status(), before)
-        self.assertFalse((self.root / ".autopilot").exists())
+        self.assertFalse((self.root / ".shopfloor").exists())
 
     def test_dirty_counts_no_filenames_and_no_git_change(self):
         secret = self.root / "private-dont-display.key"
@@ -76,8 +76,8 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("worktree-directory-not-ignored", report["blockers"])
         self.assertEqual((self.root / ".gitignore").read_bytes(), before)
 
-    def test_uncommitted_changes_only_in_autopilot_ledger_are_ignored(self):
-        ap = self.root / ".autopilot"
+    def test_uncommitted_changes_only_in_shopfloor_ledger_are_ignored(self):
+        ap = self.root / ".shopfloor"
         ap.mkdir()
         (ap / "state.js").write_text("internal data\n")
         report = doctor.inspect(self.root)
@@ -106,7 +106,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn("no-baseline-commit", report["blockers"])
 
     def test_symlink_worktree_target_blocked_when_supported(self):
-        ap = self.root / ".autopilot"
+        ap = self.root / ".shopfloor"
         ap.mkdir()
         target = self.root / "link-target"
         target.mkdir()

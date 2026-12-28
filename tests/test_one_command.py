@@ -23,16 +23,16 @@ NL = chr(10)
 
 GENERATORS = """# Границы
 
-Полная проверка: `{py} .autopilot/check.py`
+Полная проверка: `{py} .shopfloor/check.py`
 
 ## Команды-генераторы
 
 | Имя | Команда | Файлы |
 |---|---|---|
-| ok | `{py} .autopilot/gen.py out.txt` | `out.txt` |
-| stray | `{py} .autopilot/gen.py out.txt stray.txt` | `out.txt` |
-| broken | `{py} .autopilot/gen.py out.txt --exit 3` | `out.txt` |
-| same | `{py} .autopilot/gen.py same.txt` | `same.txt`, `other.txt` |
+| ok | `{py} .shopfloor/gen.py out.txt` | `out.txt` |
+| stray | `{py} .shopfloor/gen.py out.txt stray.txt` | `out.txt` |
+| broken | `{py} .shopfloor/gen.py out.txt --exit 3` | `out.txt` |
+| same | `{py} .shopfloor/gen.py same.txt` | `same.txt`, `other.txt` |
 """
 
 GEN = """import sys
@@ -66,7 +66,7 @@ def load_ap():
 
 
 class Project(unittest.TestCase):
-    """Временный git-проект с `.autopilot/` из инструментов навыка."""
+    """Временный git-проект с `.shopfloor/` из инструментов навыка."""
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="ap-one-")
@@ -77,14 +77,14 @@ class Project(unittest.TestCase):
         self.git("config", "user.email", "t@t")
         self.git("config", "user.name", "t")
         self.git("commit", "-q", "--allow-empty", "-m", "init")
-        self.a = os.path.join(self.root, ".autopilot")
+        self.a = os.path.join(self.root, ".shopfloor")
         os.makedirs(self.a)
         for name in os.listdir(TOOLS):
             if name.endswith(".py"):
                 shutil.copy(os.path.join(TOOLS, name), os.path.join(self.a, name))
         shutil.copy(os.path.join(SKILL, "phases", "dashboard-template.html"), os.path.join(self.a, "dashboard.html"))
-        self.put(".autopilot/gen.py", GEN)
-        self.put(".autopilot/check.py", CHECK)
+        self.put(".shopfloor/gen.py", GEN)
+        self.put(".shopfloor/check.py", CHECK)
         self.mode("green")
 
     def git(self, *args):
@@ -97,10 +97,10 @@ class Project(unittest.TestCase):
             f.write(text)
 
     def mode(self, word):
-        self.put(".autopilot/check.mode", word)
+        self.put(".shopfloor/check.mode", word)
 
     def ap(self, *args, script=None):
-        env = dict(os.environ, AUTOPILOT_NO_UPDATE_CHECK="1", AUTOPILOT_HOME=self.home,
+        env = dict(os.environ, SHOPFLOOR_NO_UPDATE_CHECK="1", SHOPFLOOR_HOME=self.home,
                    CLAUDE_CONFIG_DIR=os.path.join(self.home, "claude"))
         r = subprocess.run([sys.executable, script or os.path.join(self.a, "ap.py")] + list(args),
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=self.root)
@@ -149,7 +149,7 @@ class Chore(Project):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.commits(), before + 1)
         self.assertEqual(self.last_files(), ["out.txt"])
-        self.assertIn("Autopilot-Run: " + self.state()["dir"].removesuffix("--wip"),
+        self.assertIn("Shopfloor-Run: " + self.state()["dir"].removesuffix("--wip"),
                       self.git("log", "-1", "--format=%B").stdout)
         self.assertIn("?? unrelated.txt", self.git("status", "--porcelain").stdout)
 
@@ -232,7 +232,7 @@ class Land(LandProject):
         self.assertEqual(self.last_files(), ["src/core/a.py"])
         body = self.git("log", "-1", "--format=%B").stdout
         self.assertIn("T01: каркас", body)
-        self.assertIn("Autopilot-Run: " + self.state()["dir"].removesuffix("--wip"), body)
+        self.assertIn("Shopfloor-Run: " + self.state()["dir"].removesuffix("--wip"), body)
         self.assertIn("Requirements: R01, R05", body)
         tk = self.state()["tickets"][0]
         self.assertEqual((tk["status"], tk["tests"], tk["commit"]), ("done", {"passed": 3, "failed": 0}, self.head()[:7]))
@@ -307,9 +307,9 @@ class LandWithoutLock(LandProject):
     """Пока идёт проверка, state.lock свободен; после неё условия проверяются заново. Проверка сама зовёт `ap.py`."""
 
     def during(self, code):
-        self.plan(interfaces="Полная проверка: `{py} .autopilot/during.py`\n")
-        self.put(".autopilot/during.py", "import subprocess, sys\n"
-                 "ap = lambda *a: subprocess.run([sys.executable, '.autopilot/ap.py', *a, '--no-serve'], check=True)\n"
+        self.plan(interfaces="Полная проверка: `{py} .shopfloor/during.py`\n")
+        self.put(".shopfloor/during.py", "import subprocess, sys\n"
+                 "ap = lambda *a: subprocess.run([sys.executable, '.shopfloor/ap.py', *a, '--no-serve'], check=True)\n"
                  + code + "\nprint('Ran 3 tests in 0.1s\\n\\nOK')\n")
         self.commit_all("during")
         self.work()
@@ -391,7 +391,7 @@ class Bootstrap(Project):
 
     def setUp(self):
         super().setUp()
-        shutil.rmtree(self.a)                                      # здесь проект чистый, без .autopilot/
+        shutil.rmtree(self.a)                                      # здесь проект чистый, без .shopfloor/
         self.skill = self.fake_skill()
 
     def snapshot(self):
@@ -485,7 +485,7 @@ class Doctor(Project):
     def setUp(self):
         super().setUp()
         shutil.rmtree(self.a)
-        self.put(".gitignore", ".autopilot/worktrees/\n")
+        self.put(".gitignore", ".shopfloor/worktrees/\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "ignore")
         self.skill = tempfile.mkdtemp(prefix="ap-skill-")
@@ -635,7 +635,7 @@ class Texts(unittest.TestCase):
         head = read(os.path.join(TOOLS, "ap.py")).split('"""', 2)[1]
         for needle in ("ap.py chore", "ticket 03 land", "bootstrap --project", 'ap.py" doctor'):
             self.assertIn(needle, head)
-        doc = read(os.path.join(os.path.dirname(HERE), "docs", "autopilot", "measuring-cost.md"))
+        doc = read(os.path.join(os.path.dirname(HERE), "docs", "shopfloor", "measuring-cost.md"))
         self.assertIn("Решение по R05: три шага и больше", doc)
 
 

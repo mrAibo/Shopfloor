@@ -43,9 +43,9 @@ Once, before Phase 1, together with the dashboard and the memory file. **A hint,
 
 ```
 Режим: полуавтомат · глубина: обычная — спрошу только то, что в задаче не определено, дальше соберу сам.
-Дашборд открыл — обновляется сам. Открыть в браузере: адрес печатает `python3 .autopilot/ap.py url`
+Дашборд открыл — обновляется сам. Открыть в браузере: адрес печатает `python3 .shopfloor/ap.py url`
 Память проекта — AGENTS.md (+ CLAUDE.md со ссылкой).
-↑ Доступна новая стабильная версия Autopilot: npx skills update shopfloor -g   ← показывать только для установки через npx; для 2.3-dev через Junction обновлять Git checkout, не npx
+↑ Доступна новая стабильная версия Shopfloor: npx skills update shopfloor -g   ← показывать только для установки через npx; для 2.3-dev через Junction обновлять Git checkout, не npx
 
 Можно переключить в любой момент, просто скажи:
 • «полный автомат» — не спрашиваю вообще ничего
@@ -55,6 +55,6 @@ Once, before Phase 1, together with the dashboard and the memory file. **A hint,
 • «лимит N токенов» — поставлю порог (`ap.py budget --tokens N`)
 ```
 
-There can be two `↑` lines: a newer Autopilot, and a long chat (`/shopfloor` in a new chat continues from the same place) — each goes in as `ap.py` printed it, a hint and never a question.
+There can be two `↑` lines: a newer Shopfloor, and a long chat (`/shopfloor` in a new chat continues from the same place) — each goes in as `ap.py` printed it, a hint and never a question.
 
-No server → the dashboard line names the file: «Дашборд открыл — `.autopilot/dashboard.html`, обновляется сам.» Never repeated later; a mid-run switch gets one line: «Понял, дальше ручной режим».
+No server → the dashboard line names the file: «Дашборд открыл — `.shopfloor/dashboard.html`, обновляется сам.» Never repeated later; a mid-run switch gets one line: «Понял, дальше ручной режим».

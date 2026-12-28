@@ -18,7 +18,7 @@ class AtomicKey(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.home = Path(tmp.name)
@@ -52,7 +52,7 @@ class AtomicKey(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import gate_sign; gate_sign.ensure_key(); "
                 "print(gate_sign.load_key().hex())")
         procs = [subprocess.Popen([sys.executable, "-c", code, TOOLS], stdout=subprocess.PIPE, text=True,
-                                  env=dict(os.environ, AUTOPILOT_HOME=str(self.home))) for _ in range(6)]
+                                  env=dict(os.environ, SHOPFLOOR_HOME=str(self.home))) for _ in range(6)]
         keys = {p.communicate(timeout=60)[0].strip() for p in procs}
         self.assertEqual(len(keys), 1)
         self.assertEqual(len(next(iter(keys))), 64)
@@ -111,7 +111,7 @@ class AtomicKey(unittest.TestCase):
                 "[t.start() for t in ts]; [t.join() for t in ts]\n"
                 "print(','.join(sorted({k.hex() if k else 'none' for k in out})), '|', ','.join(err))\n")
         procs = [subprocess.Popen([sys.executable, "-c", code, TOOLS], stdout=subprocess.PIPE, text=True,
-                                  env=dict(os.environ, AUTOPILOT_HOME=str(self.home))) for _ in range(8)]
+                                  env=dict(os.environ, SHOPFLOOR_HOME=str(self.home))) for _ in range(8)]
         lines = [p.communicate(timeout=120)[0].strip() for p in procs]
         keys = {line.split("|")[0].strip() for line in lines}
         errors = [line.split("|")[1].strip() for line in lines if line.split("|")[1].strip()]

@@ -197,8 +197,8 @@ class ServerPing(unittest.TestCase):
 
     @staticmethod
     def digest(port, nonce=NONCE):
-        """Ожидание из спецификации, не из кода: hex hmac-sha256 с ключом-токеном от «autopilot-ping|<порт>|<nonce>»."""
-        return hmac.new(TOKEN.encode(), ("autopilot-ping|%d|%s" % (port, nonce)).encode(), "sha256").hexdigest()
+        """Ожидание из спецификации, не из кода: hex hmac-sha256 с ключом-токеном от «shopfloor-ping|<порт>|<nonce>»."""
+        return hmac.new(TOKEN.encode(), ("shopfloor-ping|%d|%s" % (port, nonce)).encode(), "sha256").hexdigest()
 
     def get(self, path, host=None, headers=None, port=None):
         port = port or self.port
@@ -337,7 +337,7 @@ class ServerPing(unittest.TestCase):
     def test_a_server_of_the_previous_version_that_ignores_the_nonce_is_restarted(self):
         class Prev(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                body = (hmac.new(TOKEN.encode(), ("autopilot-ping|%d" % self.server.server_port).encode(), "sha256")
+                body = (hmac.new(TOKEN.encode(), ("shopfloor-ping|%d" % self.server.server_port).encode(), "sha256")
                         .hexdigest().encode() if self.path.startswith("/.ap-ping") else b"<html></html>")
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))

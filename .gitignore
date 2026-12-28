@@ -4,32 +4,36 @@ node_modules/
 __pycache__/
 HANDOFF.local.md
 *.local.md
-.autopilot/serve.*
+.shopfloor/serve.*
 state.lock
-.autopilot/dispatch-*.lock
-.autopilot/controller.lock
-.autopilot/gui-dispatch/
-.autopilot/api-pilot/
-.autopilot/api-pilot-consent
-.autopilot/offline-worker/
-.autopilot/offline-test-consent
-.autopilot/__pycache__/
-.autopilot/worktrees/
-.autopilot/model-capabilities.json
-.claude/agents/autopilot-*.md
-.codex/agents/autopilot-*.toml
+.shopfloor/dispatch-*.lock
+.shopfloor/controller.lock
+.shopfloor/gui-dispatch/
+.shopfloor/api-pilot/
+.shopfloor/api-pilot-consent
+.shopfloor/offline-worker/
+.shopfloor/offline-test-consent
+.shopfloor/__pycache__/
+.shopfloor/worktrees/
+.shopfloor/model-capabilities.json
+.claude/agents/shopfloor-*.md
+.codex/agents/shopfloor-*.toml
 
-# Autopilot self-run: копии инструментов, источник правды — skills/shopfloor/
-.autopilot/*.py
-.autopilot/dashboard.html
-.autopilot/index.html
-.autopilot/run-log*.jsonl
-.autopilot/run-log.fail
-.autopilot/serve.token
-.autopilot/state.lock
-.autopilot/history-cache.json
+# Shopfloor self-run: копии инструментов, источник правды — skills/shopfloor/
+.shopfloor/*.py
+.shopfloor/dashboard.html
+.shopfloor/index.html
+.shopfloor/run-log*.jsonl
+.shopfloor/run-log.fail
+.shopfloor/serve.token
+.shopfloor/state.lock
+.shopfloor/history-cache.json
 
 .playwright-mcp/
 mockups/dashboard-2026/shots/*
 !mockups/dashboard-2026/shots/thumb-*.png
 graphify-out/
+# остатки старых имён после git pull (Shopfloor, ADR 0037)
+/.autopilot/
+/.claude/agents/autopilot-*.md
+/.codex/agents/autopilot-*.toml

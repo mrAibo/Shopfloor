@@ -28,7 +28,7 @@ class AuditModeTests(unittest.TestCase):
 
     def test_phase_states_read_only_contract_and_report_path(self):
         for needle in ("No edits, no commits", "no installs, no network",
-                       ".autopilot/audits/<YYYY-MM-DD>-audit.md",
+                       ".shopfloor/audits/<YYYY-MM-DD>-audit.md",
                        "The only file written", "Read, Grep, Glob",
                        "never its value", "git status --porcelain"):
             self.assertIn(needle, self.phase)
@@ -44,7 +44,7 @@ class AuditModeTests(unittest.TestCase):
 
     def test_phase_refuses_with_unfinished_run(self):
         section = self.phase.split("## 1. Before anything", 1)[1].split("\n## ", 1)[0]
-        self.assertIn(".autopilot/state.js", section)
+        self.assertIn(".shopfloor/state.js", section)
         self.assertIn("`finishedAt` is `null`", section)
         self.assertIn("do not start", section)
 
@@ -78,7 +78,7 @@ class AuditModeTests(unittest.TestCase):
             self.assertIn(field, template)
 
     def test_bridge_to_build_uses_only_ticked_items(self):
-        self.assertIn("/shopfloor .autopilot/audits/", self.phase)
+        self.assertIn("/shopfloor .shopfloor/audits/", self.phase)
         manifest = read("skills/shopfloor/phases/1-manifest.md")
         self.assertIn("**only the ticked items**", manifest)
         self.assertIn("`- [x] **A##**`", manifest)
@@ -86,11 +86,11 @@ class AuditModeTests(unittest.TestCase):
         self.assertIn("Nothing ticked → ask", manifest)
 
     def test_user_guide_exists_and_links_resolve(self):
-        guide = read("docs/autopilot/audit.md")
+        guide = read("docs/shopfloor/audit.md")
         self.assertIn("/shopfloor audit", guide)
-        self.assertIn(".autopilot/audits/", guide)
+        self.assertIn(".shopfloor/audits/", guide)
         for link in re.findall(r"\]\((\.\./[^)]+)\)", guide):
-            self.assertTrue((ROOT / "docs/autopilot" / link).resolve().is_file(), link)
+            self.assertTrue((ROOT / "docs/shopfloor" / link).resolve().is_file(), link)
 
 
 if __name__ == "__main__":

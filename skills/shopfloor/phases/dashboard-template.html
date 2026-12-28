@@ -1283,7 +1283,7 @@
      перекрывает снимок там, где у страницы есть адрес, и он же подгружается
      заново каждые десять секунд, чтобы часы шли без перезагрузки.
      Разойтись в противоположные стороны им нечем: файл пишется на каждой
-     правке, снимок — на каждом вызове .autopilot/ap.py, и он же вписывает
+     правке, снимок — на каждом вызове .shopfloor/ap.py, и он же вписывает
      файл в страницу, так что снимок либо равен файлу, либо старше его.
      Между маркерами правит только ap.py; руками — никогда. -->
 <script>/*STATE-BEGIN*/window.STATE=null;/*STATE-END*/</script>
@@ -1338,7 +1338,10 @@ const DESIGNS = [
   {id:'bento', no:'06', name:{ru:'Бенто', en:'Bento'}, tagline:{ru:'пастель и мягкие карточки', en:'pastel and soft cards'},
     accent:'#5a4bdb', scheme:'light', tags:['light','soft']}
 ];
-const DESIGN_IDS = DESIGNS.map(d => d.id), DESIGN_KEY = 'autopilot-design', DEFAULT_DESIGN = 'aurora';
+// Выбор, сделанный до переименования, не теряется (docs/adr/0037).
+try { ['design', 'theme', 'lang'].forEach(k => { const v = localStorage.getItem('autopilot-' + k);
+  if (v !== null && localStorage.getItem('shopfloor-' + k) === null) localStorage.setItem('shopfloor-' + k, v); }); } catch(e) {}
+const DESIGN_IDS = DESIGNS.map(d => d.id), DESIGN_KEY = 'shopfloor-design', DEFAULT_DESIGN = 'aurora';
 const designOf = id => DESIGNS.find(d => d.id === id) || DESIGNS[0];
 // Неизвестное значение и сбой хранилища — «Аврора».
 function storedDesign(){
@@ -1347,7 +1350,7 @@ function storedDesign(){
 let DESIGN = storedDesign();
 
 const storedTheme = () => {
-  try { return localStorage.getItem('autopilot-theme'); } catch(e) { return null; }
+  try { return localStorage.getItem('shopfloor-theme'); } catch(e) { return null; }
 };
 // Тема: у дизайна с одной схемой она задана им; у «Авроры» до первого нажатия кнопки — как в системе, дальше выбор запоминается.
 const lightSystem = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
@@ -1365,7 +1368,7 @@ function applyDesign(id){
   applyTheme(effectiveTheme());
 }
 
-// Вида дашборда больше нет: раскладка одна. Старые `autopilot-view` и `autopilot-boardmode` в хранилище не читаются.
+// Вида дашборда больше нет: раскладка одна. Старые `shopfloor-view` и `shopfloor-boardmode` в хранилище не читаются.
 
 const plural = (n, one, few, many) => {
   const a = Math.abs(n) % 10, b = Math.abs(n) % 100;
@@ -1478,7 +1481,7 @@ const I18N = {
       ask:e=>`Ждём тебя${e.note ? ': ' + e.note : ''}`,answered:"Ответ получен — сборка идёт дальше",
       finish:"Сборка сдана",reopen:"Новый бриф — сборка открыта снова"},
     boot:"Дашборд ещё не прочитал состояние",
-    bootWhy:"Состояния нет ни внутри страницы, ни в файле .autopilot/state.js рядом: прогон только начался, либо файл помялся.",
+    bootWhy:"Состояния нет ни внутри страницы, ни в файле .shopfloor/state.js рядом: прогон только начался, либо файл помялся.",
     needToken:"Данные прогона открываются по адресу с токеном: возьми его командой ap.py url.",
     bootHelp:"Страница проверяет файл каждые десять секунд и покажет данные, как только он появится. Если сборка идёт давно, скажи агенту «обнови состояние». Саму сборку это не затрагивает.",
     tabWait:"● Ждём ответа",
@@ -1636,7 +1639,7 @@ const I18N = {
       ask:e=>`Waiting for you${e.note ? ': ' + e.note : ''}`,answered:"Answer received — the build goes on",
       finish:"Build done",reopen:"New brief — the build is open again"},
     boot:"Dashboard has no state yet",
-    bootWhy:"No state either inside the page or in .autopilot/state.js beside it: the run has just started, or the file got mangled.",
+    bootWhy:"No state either inside the page or in .shopfloor/state.js beside it: the run has just started, or the file got mangled.",
     needToken:"Run data opens at the address with the token: get it with the ap.py url command.",
     bootHelp:"The page rechecks the file every ten seconds and will render as soon as it appears. If the build has been running a while, ask the agent to write the state. The build itself is unaffected.",
     tabWait:"● Waiting for you",
@@ -1704,7 +1707,7 @@ const I18N = {
 let CUR = I18N.ru;                 // язык, на котором сейчас отрисовано — нужен тикающим таймерам
 // Выключателя автообновления больше нет: стрелку нажимали как «обновить», а она
 // молча выключала опрос — и запоминала это, так что дашборд замирал навсегда.
-try { localStorage.removeItem('autopilot-auto'); } catch(e) {}
+try { localStorage.removeItem('shopfloor-auto'); } catch(e) {}
 let pollT = null;
 let pulling = false;
 let misses = 0;                    // неудачных подгрузок state.js подряд
@@ -1842,7 +1845,7 @@ function notifyAsk(S, waiting, L){
   if (!waiting || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const key = (S.slug || '') + '|' + waiting.since;
   let seen = NOTIFIED === key;
-  try { seen = seen || localStorage.getItem('autopilot-notified') === key; localStorage.setItem('autopilot-notified', key); } catch(e) {}  // нет хранилища — хватит флага страницы
+  try { seen = seen || localStorage.getItem('shopfloor-notified') === key; localStorage.setItem('shopfloor-notified', key); } catch(e) {}  // нет хранилища — хватит флага страницы
   if (seen) return;
   NOTIFIED = key;
   try { new Notification(L.askBar, {body: String(waiting.note || L.notifyBody)}); } catch(e) {}  // часть браузеров не даёт создать его вне service worker
@@ -1869,7 +1872,7 @@ let WAITS = [];
 // `updatedAt` перезаписывается, поэтому страница помнит и то, что видела сама —
 // для прогонов, начатых до журнала beats. Хранится по прогону, переживает перезагрузку.
 function rememberBeats(S){
-  const key = 'autopilot-beats:' + (S.slug || '') + ':' + (S.startedAt || '');
+  const key = 'shopfloor-beats:' + (S.slug || '') + ':' + (S.startedAt || '');
   try {
     const seen = JSON.parse(localStorage.getItem(key) || '[]');
     if (S.updatedAt && seen.indexOf(S.updatedAt) === -1) {
@@ -2518,7 +2521,7 @@ function render(lang){
     ? `<p class="muted" id="opus-approval-notice"><b>${L.vw.opusOn}</b> — ${L.vw.opusTickets}: ${esc((oa.tickets || []).join(', ') || '—')}; ${L.vw.opusRoles}: ${esc((oa.roles || []).join(', ') || '—')}. `
       + (oa.quotes || []).map(x => '«' + esc(x.quote) + '»').join(' ') + ` (${L.vw.opusNote})</p>` : '';
   const routeNotes = opusNote + (S.sequentialHost ? '<p class="muted" id="sequential-host-notice">' +
-      (langRu ? 'Последовательный режим: один таск за раз, тесты проверяет хост. Модель и Effort текущей GUI-сессии не подтверждены Autopilot; субагент не создаётся.' :
+      (langRu ? 'Последовательный режим: один таск за раз, тесты проверяет хост. Модель и Effort текущей GUI-сессии не подтверждены Shopfloor; субагент не создаётся.' :
       'Sequential host mode: one ticket at a time, tests verified by the host. The current GUI model and Effort are NOT attested by Shopfloor; no child agent is created.') +
       '</p>' : '')
     + (blockedProposals.length ? '<p id="model-routing-blocked-notice" class="resource-reason stale" role="status">' +
@@ -2950,7 +2953,7 @@ function render(lang){
       st.err ? `<p class="acterr" role="alert">${esc(st.err)}</p>` : ''}`) + `</section>`;
   }
   if (tokenOk && (failedT.length || (waiting && (waiting.kind === 'action' || waiting.kind === 'stop')))) {
-    const q = '"<цитата>"', py = 'python3 .autopilot/ap.py ';
+    const q = '"<цитата>"', py = 'python3 .shopfloor/ap.py ';
     const cmds = failedT.map(t => `ticket ${String(t.id).replace(/^\D+/, '')} reset --by-user ${q}`);
     if (!cmds.length) cmds.push(`ticket NN reset --by-user ${q}`);
     cmds.push(`finish --by-user ${q}`, `opus approve --by-user ${q}`);
@@ -3069,7 +3072,7 @@ function render(lang){
   </div>
   ${pageHtml}
   <footer>
-    <span>${L.filesIn} <code>.autopilot/${esc(S.dir || S.slug)}/</code></span>
+    <span>${L.filesIn} <code>.shopfloor/${esc(S.dir || S.slug)}/</code></span>
     <span>${fin ? L.frozen : `${L.updated}: <span data-ago="${esc(S.updatedAt || '')}"
       title="${S.updatedAt ? esc(new Date(S.updatedAt).toLocaleString(L.lang==='en'?'en-GB':'ru-RU')) : ''}">${S.updatedAt ? agoText(S.updatedAt) : '—'}</span>`}</span>
   </footer>
@@ -3142,11 +3145,11 @@ document.getElementById('app').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.lang) {
-    try { localStorage.setItem('autopilot-lang', b.dataset.lang); } catch(err) {}
+    try { localStorage.setItem('shopfloor-lang', b.dataset.lang); } catch(err) {}
     render(b.dataset.lang);
   } else if (b.dataset.theme) {
     const t = b.dataset.theme;
-    try { localStorage.setItem('autopilot-theme', t); } catch(err) {}
+    try { localStorage.setItem('shopfloor-theme', t); } catch(err) {}
     applyTheme(t);
     document.querySelectorAll('button[data-theme]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.theme === t)));
   } else if (b.dataset.dopt) {
@@ -3234,7 +3237,7 @@ function closePanel(){
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && window.STATE) closePanel(); });
 
 let savedLang = 'ru';
-try { savedLang = localStorage.getItem('autopilot-lang')
+try { savedLang = localStorage.getItem('shopfloor-lang')
   || ((navigator.language || '').startsWith('ru') ? 'ru' : 'en'); } catch(e) {}
 
 applyDesign(DESIGN);

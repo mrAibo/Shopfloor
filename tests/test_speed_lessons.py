@@ -55,11 +55,11 @@ class SilenceUnit(unittest.TestCase):
 
     def test_limit_comes_from_the_environment_default_600(self):
         self.assertEqual(silence.DEFAULT_LIMIT, 600)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_SILENCE_SECONDS": "42"}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_SILENCE_SECONDS": "42"}):
             self.assertEqual(silence.limit_from_env(), 42)
-        with mock.patch.dict(os.environ, {"AUTOPILOT_SILENCE_SECONDS": "мусор"}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_SILENCE_SECONDS": "мусор"}):
             self.assertEqual(silence.limit_from_env(), 600)
-        env = {k: v for k, v in os.environ.items() if k != "AUTOPILOT_SILENCE_SECONDS"}
+        env = {k: v for k, v in os.environ.items() if k != "SHOPFLOOR_SILENCE_SECONDS"}
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(silence.limit_from_env(), 600)
 
@@ -186,7 +186,7 @@ class LessonsUnit(unittest.TestCase):
             self.assertIn(want, text)
         self.assertNotIn("не нужно", text)
         self.assertTrue(lessons.refresh_profile(self.dir, check="make all"))
-        self.assertTrue(os.path.isfile(os.path.join(self.dir, ".autopilot", "profile.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, ".shopfloor", "profile.md")))
         self.assertFalse(lessons.refresh_profile(self.dir, check="make all"))
         self.assertTrue(lessons.refresh_profile(self.dir, check="make other"))
 
@@ -211,7 +211,7 @@ class LessonsUnit(unittest.TestCase):
 class Cli(Project):
     def setUp(self):
         super().setUp()
-        self.put(".autopilot/exit1.py", "raise SystemExit(1)\n")
+        self.put(".shopfloor/exit1.py", "raise SystemExit(1)\n")
 
     def plan(self, tickets):
         self.init()
@@ -302,7 +302,7 @@ class LessonsCmd(Cli):
         self.assertNotIn("sk-abcdefghijklmnopqrstuv1234", out)
         self.assertEqual(self.les("drop", "1")[0], 0)
         self.assertNotIn("гонять", self.les("show")[1])
-        self.put(".autopilot/lessons.md", "- 2026-11-19 — путь C:\\Users\\a\\b\n")
+        self.put(".shopfloor/lessons.md", "- 2026-11-19 — путь C:\\Users\\a\\b\n")
         self.assertEqual(self.les("check")[0], 1)
 
     def test_candidates_respect_max(self):
@@ -324,7 +324,7 @@ class LessonsCmd(Cli):
         self.assertIn("без изменений", self.ap("profile", "refresh", "--no-serve")[1])
 
     def test_init_reports_the_lesson_lines_when_the_file_is_not_empty(self):
-        self.put(".autopilot/lessons.md", "- 2026-11-18 — один\n- 2026-11-18 — два\n")
+        self.put(".shopfloor/lessons.md", "- 2026-11-18 — один\n- 2026-11-18 — два\n")
         code, out = self.ap("init", "--slug", "demo", "--title", "Д", "--skill-dir", os.path.dirname(TOOLS), "--no-serve")
         self.assertEqual(code, 0, out)
         self.assertIn("уроки: 2 строк", out)
@@ -349,7 +349,7 @@ class Texts(unittest.TestCase):
 
     def test_executor_prompt_runs_own_tests_and_reads_lessons(self):
         text = self.read("prompts", "executor.md")
-        for want in (".autopilot/lessons.md", "profile.md", "`ticket NN land`"):
+        for want in (".shopfloor/lessons.md", "profile.md", "`ticket NN land`"):
             self.assertIn(want, text)
 
     def test_every_ap_import_is_copied_by_the_main_harness(self):
@@ -359,10 +359,10 @@ class Texts(unittest.TestCase):
             self.assertIn('"%s"' % name, harness)
 
     def test_measuring_cost_records_not_measured_with_a_reason(self):
-        with open(os.path.join(ROOT, "docs", "autopilot", "measuring-cost.md"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "docs", "shopfloor", "measuring-cost.md"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn("Not measured", text)
-        with open(os.path.join(ROOT, "docs", "autopilot", "worktrees.md"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "docs", "shopfloor", "worktrees.md"), encoding="utf-8") as f:
             self.assertIn("link_deps", f.read())
 
     def test_protected_files_are_untouched(self):

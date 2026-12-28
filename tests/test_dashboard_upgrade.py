@@ -16,7 +16,7 @@ class DashboardUpgradeTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.ap = self.root / ".autopilot"
+        self.ap = self.root / ".shopfloor"
         self.ap.mkdir()
         self.page = self.ap / "dashboard.html"
         self.state = self.ap / "state.js"

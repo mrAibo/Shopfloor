@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Движение прогона: этапы и таски — те же правила для `ap.py` и для другой программы.
 
-`move_stage` и `move_ticket` — одно действие целиком: блокировка, проверка, запись (docs/autopilot/core-api.md).
+`move_stage` и `move_ticket` — одно действие целиком: блокировка, проверка, запись (docs/shopfloor/core-api.md).
 `stage_to` и `ticket_to` меняют уже прочитанный state — их зовут команды `ap.py`. Как и в run_core: без печати и
-выхода, `base` — папка `.autopilot`, отказ — RunError. В отличие от него, здесь спрашивают git и подписи.
+выхода, `base` — папка `.shopfloor`, отказ — RunError. В отличие от него, здесь спрашивают git и подписи.
 """
 
 import hashlib
@@ -175,7 +175,7 @@ def gate_signed(base, state):
     status = _gs().run_status(state, os.path.dirname(base))
     if status == "forged":
         raise RunError("маркер подписи прогона отсутствует или неверен (state.js правили без ключа); "
-                       "запусти init заново или восстанови ~/.autopilot/gate.key")
+                       "запусти init заново или восстанови ~/.shopfloor/gate.key")
     return status == "signed"
 
 
@@ -235,7 +235,7 @@ def check_claude_attestation(base, state, ticket):
         with open(path, encoding="utf-8") as stream:
             raw = stream.read().splitlines()
     except (OSError, UnicodeDecodeError) as exc:
-        return False, "нет читаемого .autopilot/attestations.jsonl (%s)" % type(exc).__name__
+        return False, "нет читаемого .shopfloor/attestations.jsonl (%s)" % type(exc).__name__
     if agent in repair_agent_types(state):
         # Shared repair executor: count only lines appended since this ticket's start.
         start = ticket.get("attestFrom")
@@ -320,6 +320,8 @@ def escalate_ticket(base, state, tk, i, cause, attempts, t):
     Новый маршрут — зарегистрированный в фазе 4 Sonnet-исполнитель (`repairAgent`): профиль,
     созданный сейчас, Claude Code в этой сессии не увидел бы. Всё, что не подходит, — отказ."""
     route = tk.get("routing") or {}
+    if route.get("provider") not in (None, "anthropic"):
+        raise RunError("таск %s: --escalate только для моделей Claude (сейчас: %s)" % (i, route.get("provider")))
     if "haiku" not in str(route.get("model") or "").casefold():
         raise RunError("таск %s: --escalate только для таска на Haiku (сейчас: %s)" % (i, route.get("model") or "модель не назначена"))
     import retry_policy
@@ -759,7 +761,7 @@ def run_id(state):
 
 
 def opus_sig_state(state, cur):
-    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.autopilot."""
+    """ok | bad | nokey: сверка `sig` подтверждения {tickets, roles, run} с ключом из ~/.shopfloor."""
     try:
         gs = _gs()
     except ImportError:                      # харнесс без gate_sign: сверять нечем
@@ -818,9 +820,19 @@ def opus_repair_entry(base, name):
             "profileSha": hashlib.sha256(raw).hexdigest()}
 
 
+EXTERNAL_PROVIDERS = ("deepseek",)      # реестр внешних исполнителей обычного прогона
+
+
+def is_external_premium(model):
+    """Имя с семейством Opus, Fable или Astra в любом месте и регистре: у чужого провайдера оно закрыто."""
+    import model_router
+    return model_router.is_premium_model(model) or "astra" in str(model).casefold()
+
+
 def route_to(base, state, ids, provider=None, model=None, effort=None, reason=None, capabilities=None, policy=None,
-             scores=None):
-    """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON."""
+             scores=None, planned=False):
+    """`ticket NN route`: модель, усилие и профиль агента для таска. `policy` — файл в проекте, `scores` — строка JSON.
+    `planned` — смена модели у неначатого таска обычного прогона: маршрут без профиля."""
     scores_arg = scores
     cap = capabilities or os.path.join(base, "model-capabilities.json")
     known = {t["id"]: t for t in state.get("tickets") or []}
@@ -830,6 +842,31 @@ def route_to(base, state, ids, provider=None, model=None, effort=None, reason=No
             raise RunError("таска %s нет — сначала `ap.py tickets`" % i)
         if state.get("sequentialHost"):
             raise RunError("таск %s: sequential-host не создаёт и не запускает нативных субагентов" % i)
+        if provider in EXTERNAL_PROVIDERS:
+            # Внешний исполнитель (его запускает IDE): только обычный прогон, неначатый таск, без профиля и подписи.
+            if state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"):
+                raise RunError("route: в строгом прогоне внешний исполнитель не допускается")
+            if tk.get("status") != "pending":
+                raise RunError("route: таск %s уже взят: модель меняется, только пока он не начат" % i)
+            if capabilities is not None or policy is not None or scores is not None:
+                raise RunError("route: --capabilities, --policy и --scores с внешним исполнителем не работают")
+            if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
+                       for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
+                raise RunError("route: таск %s требует --model --effort --reason" % i)
+            if is_external_premium(model):
+                raise RunError("route: модель %s не допускается: имена Opus, Fable и Astra закрыты у любого "
+                               "провайдера" % model)
+            tk["routing"] = {"provider": provider, "model": model.strip(), "effort": effort.strip(),
+                             "reason": reason.strip()}
+            tk.pop("plannedRouting", None)
+            continue
+        if planned:
+            if state.get("strictRouting") or state.get("gateSigned") or state.get("gateMark"):
+                raise RunError("route: в строгом прогоне модель так не меняется")
+            if tk.get("status") != "pending":
+                raise RunError("route: таск %s уже взят: модель меняется, только пока он не начат" % i)
+            if provider not in (None, "anthropic"):
+                raise RunError("route: у неначатого таска обычного прогона только модели Claude")
         policy_path = None
         policy_relative = None
         policy_digest = None
@@ -871,13 +908,14 @@ def route_to(base, state, ids, provider=None, model=None, effort=None, reason=No
                 raise RunError("route: профиль агента ремонта отсутствует или изменён")
             tk.pop("plannedRouting", None)
             continue
-        if not state.get("strictRouting") and re.fullmatch(r"F\d+", i) and provider in (None, "anthropic"):
-            # Fix-таск обычного прогона: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
+        if planned or (not state.get("strictRouting") and re.fullmatch(r"F\d+", i)
+                       and provider in (None, "anthropic")):
+            # Fix-таск обычного прогона и `planned`: профиль, созданный сейчас, этой сессии не виден, поэтому маршрут
             # только записывается (модель берётся параметром вызова), без файла профиля и подписи.
             import model_router
             if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", x.strip())
                        for x in (model, effort)) or not (isinstance(reason, str) and reason.strip()):
-                raise RunError("route: fix-таск %s требует --model --effort --reason" % i)
+                raise RunError("route: таск %s требует --model --effort --reason" % i)
             if not model_router.is_allowed_subagent_model(
                     model, premium_ok=i in (opus_approval(state).get("tickets") or [])):
                 raise RunError("route: модель %s не допускается: Haiku и Sonnet без условий, Opus только по подтверждению "

@@ -27,7 +27,7 @@ class NativeAgentGateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.agent = "autopilot-explorer-smoke"
+        self.agent = "shopfloor-explorer-smoke"
         self.profile = Path(self.tmp.name) / (self.agent + ".toml")
         _, body = agent_profiles.definition("openai", self.agent, "explorer",
                                             {"model": "gpt-6-luna", "effort": "low"}, "PROBE.md")
@@ -57,7 +57,7 @@ class NativeAgentGateTests(unittest.TestCase):
             native.check_profile(self.profile, self.agent, "gpt-6-sol", "low")
         with self.assertRaisesRegex(native.NativeAgentError, "approved model_reasoning_effort"):
             native.check_profile(self.profile, self.agent, "gpt-6-luna", "high")
-        self.profile.write_text("name = 'autopilot-explorer-smoke'\n", encoding="utf-8")
+        self.profile.write_text("name = 'shopfloor-explorer-smoke'\n", encoding="utf-8")
         with self.assertRaises(native.NativeAgentError):
             native.check_profile(self.profile, self.agent, "gpt-6-luna", "low")
 
@@ -84,7 +84,7 @@ class NativeAgentGateTests(unittest.TestCase):
 
     def test_model_text_cannot_forge_native_spawn(self):
         events = [{"type": "item.completed", "item": {"type": "agent_message",
-                   "text": "I spawned autopilot-explorer-smoke gpt-6-luna low"}}]
+                   "text": "I spawned shopfloor-explorer-smoke gpt-6-luna low"}}]
         self.assertEqual(native.attested_events(events, self.agent, "gpt-6-luna", "low")["status"],
                          "unverified")
 

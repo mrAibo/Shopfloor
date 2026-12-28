@@ -67,7 +67,7 @@ class AssessmentFromHeaders(unittest.TestCase):
                 self.assertGreaterEqual(scores["risk"], 10)
 
     def test_a_docs_only_zone_is_risk_zero(self):
-        text = ticket(["README.md", "docs/autopilot/x.md"], "токен, ключ, подпись", "механический")
+        text = ticket(["README.md", "docs/shopfloor/x.md"], "токен, ключ, подпись", "механический")
         self.assertEqual(router.assess_ticket(text)["risk"], 0)
 
     def test_no_headers_means_ordinary_with_risk_by_the_zone_alone(self):
@@ -96,7 +96,7 @@ class AssessmentFromHeaders(unittest.TestCase):
             with self.subTest(zone=zone):
                 self.assertEqual(router.assess_ticket(ticket([zone], "x", "обычный"))["risk"], 0)
         for zone in ("src/auth/", "src/auth_service.py", "payments/", "migrations/", ".env", r"src\auth\x.py",
-                     "skills/shopfloor/tools/gate_sign.py", "~/.autopilot/gate.key"):
+                     "skills/shopfloor/tools/gate_sign.py", "~/.shopfloor/gate.key"):
             with self.subTest(zone=zone):
                 self.assertEqual(router.assess_ticket(ticket([zone], "x", "обычный"))["risk"], 10)
 

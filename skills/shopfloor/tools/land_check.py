@@ -2,6 +2,8 @@
 import os
 import subprocess
 
+import brand
+
 
 def _git(root, *args):
     try:
@@ -37,7 +39,7 @@ def _overlap(a, b):
 
 
 def _own(subject, ticket, trailers=""):
-    """Коммит этого таска: тема начинается с id (`T02:`, `T02 `, `F1:`) или трейлер `Autopilot-Ticket` с этим id."""
+    """Коммит этого таска: тема начинается с id (`T02:`, `T02 `, `F1:`) или трейлер `Shopfloor-Ticket` (в старых коммитах `Autopilot-Ticket`) с этим id."""
     words = subject.split(None, 1)
     first = words[0].rstrip(":") if words else ""
     tid = "T" + ticket if ticket[:1] != "F" else ticket
@@ -46,7 +48,7 @@ def _own(subject, ticket, trailers=""):
 
 def _foreign_files(root, start_head, ticket):
     """Файлы (относительно root), тронутые после start_head коммитами не этого таска; merge — против первого родителя."""
-    log = _git(root, "log", "--format=%H%x1f%P%x1f%s%x1f%(trailers:key=Autopilot-Ticket,valueonly,separator=%x2c)%x1e",
+    log = _git(root, "log", "--format=%H%x1f%P%x1f%s%x1f%(trailers:key=Shopfloor-Ticket,key=Autopilot-Ticket,valueonly,separator=%x2c)%x1e",
                "%s..HEAD" % start_head)
     found = set()
     for rec in (log or "").split("\x1e"):
@@ -60,7 +62,7 @@ def _foreign_files(root, start_head, ticket):
             names = _git(root, "diff", "--name-only", "-z", "--relative", sha + "^1", sha)
         else:
             names = _git(root, "show", "--name-only", "--format=", "-z", "--relative", sha)
-        found.update(n for n in (names or "").split("\0") if n and not n.startswith(".autopilot/"))
+        found.update(n for n in (names or "").split("\0") if n and not n.startswith(brand.FOLDER + "/"))
     return found
 
 

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -85,6 +86,209 @@ class RunContainedTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertFalse(alive(pid), "grandchild survived the timeout")
+
+
+# Пишет точки, пока жива: по файлу видно, что потомка завершили (os.kill(pid, 0) на Windows — это Ctrl+C).
+TICKS = ("import sys, time\nfor _ in range(400):\n"
+         "    f = open(sys.argv[1], 'a'); f.write('.'); f.close(); time.sleep(0.1)\n")
+# Запускает потомка, который держит унаследованный вывод, ждёт его первой точки и делает, что сказано дальше.
+SPAWN = ("import os, subprocess, sys, time\n"
+         "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+         "while not os.path.exists(sys.argv[1]): time.sleep(0.02)\n")
+
+
+class Pipes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ticks = Path(tmp.name) / "ticks"
+
+    def spawner(self, then):
+        return [sys.executable, "-c", SPAWN + then, str(self.ticks), TICKS]
+
+    def assert_gone(self):
+        time.sleep(0.5)
+        size = self.ticks.stat().st_size
+        time.sleep(0.8)
+        self.assertEqual(self.ticks.stat().st_size, size, "потомок жив")
+
+    def test_success_does_not_wait_for_a_descendant_that_holds_the_output_and_kills_it(self):
+        started = time.monotonic()
+        done = process_containment.run_contained(self.spawner("print('ok')"), timeout=60)
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"))
+        self.assert_gone()
+
+    def test_text_goes_to_stdin(self):
+        done = process_containment.run_contained(
+            [sys.executable, "-c", "import sys; print(sys.stdin.read().upper())"], timeout=30, text="one\ntwo")
+        self.assertEqual(done.stdout.split(), ["ONE", "TWO"])
+
+    def test_a_program_may_exit_without_reading_its_input(self):
+        done = process_containment.run_contained([sys.executable, "-c", "pass"], timeout=30, text="x" * 3_000_000)
+        self.assertEqual(done.returncode, 0)
+
+    def test_lines_arrive_while_the_program_runs(self):
+        seen, go = [], self.ticks
+        code = ("import os, sys, time\nprint('first', flush=True)\n"
+                "while not os.path.exists(sys.argv[1]): time.sleep(0.02)\nprint('second')")
+
+        def on_line(line):
+            seen.append(line)
+            go.write_text("go")
+
+        done = process_containment.run_contained([sys.executable, "-c", code, str(go)], timeout=20, on_line=on_line)
+        self.assertEqual((seen, done.stdout.split()), (["first", "second"], ["first", "second"]))
+
+    def test_timeout_and_stop_work_while_output_never_pauses(self):
+        chatter = [sys.executable, "-c", "import time\nfor _ in range(300):\n    print('x', flush=True); time.sleep(0.01)\n"]
+        slow = lambda line: time.sleep(0.05)                   # читатель отстаёт: очередь не пустеет
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process_containment.run_contained(chatter, timeout=1, on_line=slow)
+        self.assertLess(time.monotonic() - started, 6)
+        stop = threading.Event()
+        timer = threading.Timer(1, stop.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with self.assertRaises(process_containment.Stopped):
+            process_containment.run_contained(chatter, timeout=60, stop=stop, on_line=slow)
+        self.assertLess(time.monotonic() - started, 6)
+
+    def test_stop_kills_the_tree_and_raises(self):
+        stop = threading.Event()
+        started = time.monotonic()
+        with self.assertRaises(process_containment.Stopped) as got:
+            process_containment.run_contained(self.spawner("print('up', flush=True)\ntime.sleep(60)"),
+                                              timeout=60, stop=stop, on_line=lambda line: stop.set())
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertIsInstance(got.exception, process_containment.ContainmentError)
+        self.assert_gone()
+
+    def test_a_set_stop_starts_nothing(self):
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(process_containment.Stopped):
+            process_containment.run_contained(self.spawner("pass"), timeout=60, stop=stop)
+        self.assertFalse(self.ticks.exists())
+
+
+SILENT_BREAKAWAY = 0x1000       # дети программы в Job не входят — как у программы из пакета Windows
+# Проверка запускает фоновый процесс с закрытыми потоками (виден только по своему файлу) и ждёт его первой точки.
+DETACHED = ("import os, subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, sys.argv[2], sys.argv[1]], stdin=subprocess.DEVNULL,\n"
+            "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "for _ in range(500):\n"
+            "    if os.path.exists(sys.argv[1]): break\n"
+            "    time.sleep(0.02)\n")
+
+
+class Outside:
+    """Проверка `cmd /c программа …`: то, что Job не держит, не переживает успех, таймаут и «Стоп»."""
+
+    serial = True                  # сроки в секундах: под параллельной нагрузкой они плывут
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.ticks, self.script, self.env = self.tmp / "ticks", self.tmp / "check.py", None
+
+    def check(self, then, **kw):
+        self.script.write_text(DETACHED + then, encoding="utf-8")
+        (self.tmp / "tick.py").write_text(TICKS, encoding="utf-8")     # файлом: `cmd /c` рвёт строку на переводе
+        line = subprocess.list2cmdline([str(self.script), str(self.ticks), str(self.tmp / "tick.py")])
+        return process_containment.run_contained("cmd /c %s %s" % (self.program, line), env=self.env, **kw)
+
+    def assert_gone(self):
+        time.sleep(0.5)
+        size = self.ticks.stat().st_size
+        time.sleep(0.8)
+        self.assertEqual(self.ticks.stat().st_size, size, "фоновый процесс жив")
+
+    def test_a_background_process_does_not_outlive_a_green_check(self):
+        done = self.check("print('ok')", timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"))
+        self.assert_gone()
+        self.assertTrue(any("python" in name.lower() for name in done.escaped), done.escaped)
+
+    def test_a_timeout_ends_the_check_in_seconds(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.check("time.sleep(60)", timeout=2)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assert_gone()
+
+    def test_stop_ends_the_check_in_seconds(self):
+        stop = threading.Event()
+        timer = threading.Timer(2, stop.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with self.assertRaises(process_containment.Stopped):
+            self.check("time.sleep(60)", timeout=60, stop=stop)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assert_gone()
+
+
+@unittest.skipUnless(os.name == "nt", "Job Object — только Windows")
+class BrokenAway(Outside, unittest.TestCase):
+    """Подделка побега: Job с тихим выходом из него — работает на любой Windows."""
+
+    program = subprocess.list2cmdline([sys.executable])
+
+    def setUp(self):
+        super().setUp()
+        flags = process_containment.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY
+        patch = mock.patch.object(process_containment, "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", flags)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_survivor_that_holds_the_output_is_not_reported_as_killed(self):
+        self.script.write_text(                                       # потомок наследует вывод и живёт 6 секунд
+            "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'])\n"
+            "time.sleep(float(sys.argv[1]))\n", encoding="utf-8")
+        with mock.patch.object(process_containment._Descendants, "kill"), \
+                mock.patch.object(process_containment, "DRAIN", 1):   # обход «не нашёл» потомка
+            for sleep, limit in (("0", 60), ("6", 2)):
+                with self.subTest(limit=limit), self.assertRaisesRegex(process_containment.ContainmentError, "работает"):
+                    line = subprocess.list2cmdline([str(self.script), sleep])
+                    process_containment.run_contained("cmd /c %s %s" % (self.program, line), timeout=limit)
+
+    def test_nothing_is_named_when_everything_stays_in_the_job(self):
+        mock.patch.stopall()
+        done = process_containment.run_contained(
+            [sys.executable, "-c", "import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'])"], timeout=60)
+        self.assertEqual((done.returncode, done.escaped), (0, []))
+
+
+def packaged_apps():
+    """Папка псевдонимов, если `python` из неё — программа из пакета Windows (Store, PythonManager); иначе None."""
+    if os.name != "nt":
+        return None
+    apps = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps")
+    alias = os.path.join(apps, "python.exe")
+    if not os.path.lexists(alias):
+        return None
+    try:
+        probe = subprocess.run([alias, "-c", "print(1)"], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return apps if probe.stdout.strip() == b"1" else None
+
+
+class PackagedAlias(Outside, unittest.TestCase):
+    """Настоящий псевдоним `python` этой машины; где его нет, тест пропускается."""
+
+    program = "python"
+
+    def setUp(self):
+        apps = packaged_apps()
+        if not apps:
+            self.skipTest("псевдонима python из пакета Windows здесь нет")
+        super().setUp()
+        self.env = dict(os.environ, PATH=apps + os.pathsep + os.environ["PATH"])
 
 
 class OwnedJobPosixTests(unittest.TestCase):

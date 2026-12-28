@@ -2,8 +2,8 @@
 """Ядро прогона: правила манифеста, тасков, этапов и плана, запись state.js — без печати, без выхода и без привязки к папке.
 
 `ap.py` — команды поверх этих функций. Другая программа (редактор, IDE) берёт отсюда же:
-`run_core.status("<проект>/.autopilot")` — то, что печатает `ap.py status` (docs/autopilot/core-api.md).
-`run_core.answer(...)` закрывает ожидание пользователя. Папка приходит аргументом (`base` — `.autopilot`,
+`run_core.status("<проект>/.shopfloor")` — то, что печатает `ap.py status` (docs/shopfloor/core-api.md).
+`run_core.answer(...)` закрывает ожидание пользователя. Папка приходит аргументом (`base` — `.shopfloor`,
 `run` — папка прогона в ней), отказ — исключение RunError.
 """
 
@@ -24,6 +24,11 @@ except Exception:                                     # журнал не обя
 
 API_VERSION = 1
 WIN = os.name == "nt"
+# Windows ищет программу сначала в текущей папке, а это проект с кодом таска: git.exe оттуда процесс ядра не берёт
+NOCWD = "NoDefaultCurrentDirectoryInExePath"
+NOCWD_ADDED = WIN and NOCWD not in os.environ
+if NOCWD_ADDED:
+    os.environ[NOCWD] = "1"
 BEGIN, END = "/*STATE-BEGIN*/", "/*STATE-END*/"
 BEATS_KEPT = 2000
 LOG_KEPT = 300
@@ -35,15 +40,17 @@ ANSWER_MAX = 2000              # знаков ответа в serve.answer.json
 
 
 class RunError(Exception):
-    """Отказ словами; `code` — короткое имя причины для программы (есть у `answer` и блокировки)."""
+    """Отказ словами; `code` — короткое имя причины для программы (есть у `answer`, блокировки и посадки),
+    `step` — шаг посадки или проверки, на котором стоп, `commit` — коммит таска, если он уже есть,
+    `files` — пути, из-за которых отказ (посадка: изменения вне зоны)."""
 
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, step=None, commit=None, files=()):
         super().__init__(message)
-        self.code = code
+        self.code, self.step, self.commit, self.files = code, step, commit, tuple(files)
 
 
 def run_dir(base, name):
-    """Папка прогона внутри `.autopilot`; имя не по образцу — RunError (путь наружу не строится)."""
+    """Папка прогона внутри `.shopfloor`; имя не по образцу — RunError (путь наружу не строится)."""
     if not isinstance(name, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:--wip)?", name):
         raise RunError("недопустимое имя папки прогона: %r" % (name or ""))
     return os.path.join(base, name)
@@ -200,8 +207,10 @@ def manifest_update(run, changes):
         lines[n] = "|" + "|".join(cells) + "|"
         touched.append(rid)
     if touched:
+        new = "\n".join(lines)
+        _announce(path, new)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+            f.write(new)
     return touched
 
 
@@ -444,6 +453,48 @@ def redact_secrets(text):
     return text, hits
 
 
+# значение внутри найденной формы; формы без записи здесь — сами значение целиком
+SECRET_VALUES = {name: re.compile(rx) for name, rx in (
+    ("PRIVATE_KEY", r"[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=(?:\s|\\[rn])*-----END)"),     # заголовок без ключа цел
+    ("DATABASE_URL", r"(?<=[^/]:)(?!//)\S+(?=@)"),                                        # только пароль
+    ("SECRET", r"(?<=\W)[A-Za-z0-9+/=_-]{32,}$"),
+)}
+
+
+_PATH_CHARS = re.compile(r"[\w./\\@+()\[\]-]+")          # и `+page.ts`, `[id]`, `@scope` в путях
+
+
+def _file_path(m, start):
+    """Находка общей формы — часть имени файла, а не значение: от ключевого слова идёт один путь с расширением
+    (`token=…` и `token: …` обрываются на разделителе). Длинный кусок с россыпью цифр — всё же значение."""
+    path = _PATH_CHARS.match(m.string, m.start())
+    return bool(path and path.end() >= m.end() and re.search(r"\.[A-Za-z][A-Za-z0-9]{0,9}$", path[0])
+                and not any(len(part) >= 24 and len(re.findall("[0-9]+", part)) >= 4
+                            for part in re.split(r"[/\\._-]+", path[0][start:])))
+
+
+def mask_secrets(text):
+    """Текст для вопроса человеку: спрятано только значение секрета, хвост команды и причина видны; путь к файлу —
+    не секрет. Вернулось не то, что пришло, — человек видит не всё, и «да» на это принимать нельзя."""
+    for name, rx in SECRET_SHAPES:
+        mark, value = "[REDACTED:%s]" % name, SECRET_VALUES.get(name)
+
+        def hide(m):
+            if name == "SECRET" and _file_path(m, value.search(m[0]).start()):
+                return m[0]
+            return value.sub(mark, m[0]) if value else mark
+        text = rx.sub(hide, text)
+    return text
+
+
+on_write = None         # IDE: (путь, байты) перед каждой записью ядра — только это её сверка не считает чужим
+
+
+def _announce(path, text):
+    if on_write:
+        on_write(path, text.replace("\n", os.linesep).encode("utf-8"))      # так же запишет текстовый режим
+
+
 class Lock:
     """Открытый state.lock: `release` и `acquire` — для долгой работы посреди `locked`."""
 
@@ -517,6 +568,9 @@ def save(base, state):
     state["rev"] = (state.get("rev") or 0) + 1        # дашборд перерисовывается по нему
     try:
         state_io.ensure_schema_version(state)
+        if on_write:                                   # ровно то, что запишет write_state_file
+            _announce(os.path.join(base, "state.js"),
+                      "window.STATE =\n" + json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         state_io.write_state_file(os.path.join(base, "state.js"), state, prefix="window.STATE =\n")
     except state_io.StateError as exc:
         raise RunError(str(exc)) from exc
@@ -640,6 +694,7 @@ def write_snapshot(base, state):
                + ";")
     new = page[: i + len(BEGIN)] + payload + page[j:]
     if new != page:
+        _announce(path, new)
         tmp = path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:
@@ -653,7 +708,7 @@ def write_snapshot(base, state):
 
 
 def put_answer(base, kind, since, answer, at):
-    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.autopilot/` коммитится)."""
+    """Ответ с кнопки — в serve.answer.json атомарно (state.js его не получает: `.shopfloor/` коммитится)."""
     path = os.path.join(base, ANSWER_FILE)
     tmp = path + ".tmp"
     try:
@@ -767,7 +822,7 @@ def _pick(row, keys):
 
 
 def status(base):
-    """Состояние прогона как словарь для другой программы: только чтение, поля — docs/autopilot/core-api.md.
+    """Состояние прогона как словарь для другой программы: только чтение, поля — docs/shopfloor/core-api.md.
     Нет прогона, порча, схема новее — RunError."""
     state = read(base)
     if state is None:
@@ -780,7 +835,7 @@ def status(base):
         "requirements": {"counts": state.get("requirements") or {}, "items": state.get("reqList") or []},
         "tickets": [dict(_pick(t, "id title status wave blockedBy requirements zone tests commit retries repairs "
                                   "startedAt finishedAt"),
-                         route=_pick(t["routing"], "model effort agentType") if t.get("routing") else None,
+                         route=_pick(t["routing"], "model effort agentType provider") if t.get("routing") else None,
                          worktree=_pick(t["worktree"], "status cwd") if t.get("worktree") else None)
                     for t in state.get("tickets") or []],
         "gates": state.get("gates") or {},

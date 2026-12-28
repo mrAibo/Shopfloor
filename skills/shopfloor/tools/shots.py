@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Прототип R28a (за флагом AUTOPILOT_BLIND_SHOTS=1, docs/adr/0030): снимок страницы в headless Chrome/Edge.
+"""Прототип R28a (за флагом SHOPFLOOR_BLIND_SHOTS=1, docs/adr/0030): снимок страницы в headless Chrome/Edge.
 
 `shots.py --url URL --out DIR [--width N --height N]`; код 0 — файлы записаны, пути по строке на файл;
 код 2 — нет Chrome/Edge (строка причины в stderr) или не вышло снять. Только стандартная библиотека.

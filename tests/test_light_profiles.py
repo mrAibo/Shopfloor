@@ -23,10 +23,10 @@ sys.path.insert(0, os.path.join(test_ap.SKILL, "tools"))
 import agent_profiles  # noqa: E402
 import run_log  # noqa: E402
 
-ROLES = {"autopilot-executor": "Read, Grep, Glob, Bash, Edit, Write",
-         "autopilot-reviewer": "Read, Grep, Glob, Bash",
-         "autopilot-acceptance": "Read, Grep, Glob, Bash",
-         "autopilot-explorer": "Read, Grep, Glob"}
+ROLES = {"shopfloor-executor": "Read, Grep, Glob, Bash, Edit, Write",
+         "shopfloor-reviewer": "Read, Grep, Glob, Bash",
+         "shopfloor-acceptance": "Read, Grep, Glob, Bash",
+         "shopfloor-explorer": "Read, Grep, Glob"}
 
 
 def phase(name):
@@ -35,7 +35,7 @@ def phase(name):
 
 
 class Project(unittest.TestCase):
-    """Временный проект test_ap.Run; папка настроек Claude Code и AUTOPILOT_HOME — временные."""
+    """Временный проект test_ap.Run; папка настроек Claude Code и SHOPFLOOR_HOME — временные."""
 
     def setUp(self):
         self.h = test_ap.Run("test_skip_needs_a_reason")
@@ -70,28 +70,28 @@ class PermanentProfiles(Project):
             self.assertIn("name: %s\n" % name, head)
             self.assertIn("tools: %s\n" % tools, head)
             self.assertNotRegex(head, r"(?m)^(model|effort):")
-            for forbidden in ("tickets/", run, run.removesuffix("--wip"), "Task brief", ".autopilot/"):
+            for forbidden in ("tickets/", run, run.removesuffix("--wip"), "Task brief", ".shopfloor/"):
                 self.assertNotIn(forbidden, text, name)
         self.assertIn("лёгкие профили записаны", out)
 
     def test_second_init_rewrites_nothing_unchanged_restores_edited_and_spares_other_files(self):
         self.h.init()
-        old, foreign = "autopilot-executor-01-old-run.md", "my-own-agent.md"
+        old, foreign = "shopfloor-executor-01-old-run.md", "my-own-agent.md"
         for name in (old, foreign):
             with open(os.path.join(self.agents, name), "w", encoding="utf-8") as f:
                 f.write("чужой текст\n")
-        edited = os.path.join(self.agents, "autopilot-reviewer.md")
+        edited = os.path.join(self.agents, "shopfloor-reviewer.md")
         with open(edited, "w", encoding="utf-8") as f:
             f.write("правка человека\n")
         stamps = {n: os.stat(os.path.join(self.agents, n + ".md")).st_mtime_ns for n in ROLES}
         time.sleep(0.05)
         code, out = self.init("--force")
         self.assertEqual(code, 0, out)
-        self.assertIn("autopilot-reviewer", out.split("лёгкие профили записаны", 1)[1].splitlines()[0])
+        self.assertIn("shopfloor-reviewer", out.split("лёгкие профили записаны", 1)[1].splitlines()[0])
         reference = {path.stem: text for path, text in agent_profiles.permanent_profiles()}
-        self.assertEqual(self.profile("autopilot-reviewer"), reference["autopilot-reviewer"])
+        self.assertEqual(self.profile("shopfloor-reviewer"), reference["shopfloor-reviewer"])
         for name in ROLES:
-            if name != "autopilot-reviewer":
+            if name != "shopfloor-reviewer":
                 self.assertEqual(os.stat(os.path.join(self.agents, name + ".md")).st_mtime_ns, stamps[name], name)
         for name in (old, foreign):
             with open(os.path.join(self.agents, name), encoding="utf-8") as f:
@@ -121,16 +121,16 @@ class PermanentProfiles(Project):
             self.assertEqual(r.returncode, 0, name)
 
     def test_role_of_knows_permanent_and_old_names(self):
-        for name, role in (("autopilot-executor", "executor"), ("autopilot-reviewer", "reviewer"),
-                           ("autopilot-acceptance", "acceptance"), ("autopilot-explorer", "explorer"),
-                           ("autopilot-executor-03-escalation", "executor"),
-                           ("autopilot-executor-repair-2026-11-15-x", "executor"),
-                           ("autopilot-reviewer-2026-11-15-x", "reviewer"),
-                           ("autopilot-executors", "agent"), ("general-purpose", "agent"), (None, "agent")):
+        for name, role in (("shopfloor-executor", "executor"), ("shopfloor-reviewer", "reviewer"),
+                           ("shopfloor-acceptance", "acceptance"), ("shopfloor-explorer", "explorer"),
+                           ("shopfloor-executor-03-escalation", "executor"),
+                           ("shopfloor-executor-repair-2026-11-15-x", "executor"),
+                           ("shopfloor-reviewer-2026-11-15-x", "reviewer"),
+                           ("shopfloor-executors", "agent"), ("general-purpose", "agent"), (None, "agent")):
             self.assertEqual(run_log.role_of(name), role, name)
         ap = load_ap()
-        self.assertIsNone(ap.executor_ticket("autopilot-executor"))
-        self.assertEqual(ap.executor_ticket("autopilot-executor-03-x"), "03")
+        self.assertIsNone(ap.executor_ticket("shopfloor-executor"))
+        self.assertEqual(ap.executor_ticket("shopfloor-executor-03-x"), "03")
 
 
 class UserLevelProfiles(Project):
@@ -154,19 +154,19 @@ class UserLevelProfiles(Project):
         self.assertEqual(code, 0, out)
         target = os.path.join(self.cfg, "agents")
         self.assertEqual(sorted(os.listdir(target)), sorted(n + ".md" for n in ROLES))
-        with open(os.path.join(target, "autopilot-explorer.md"), encoding="utf-8") as f:
-            self.assertEqual(f.read(), self.profile("autopilot-explorer"))
+        with open(os.path.join(target, "shopfloor-explorer.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), self.profile("shopfloor-explorer"))
         self.assertNotIn("  ? ", self.init("--force")[1])
 
 
 class Phases(unittest.TestCase):
     def test_every_role_names_its_light_profile_in_its_own_phase(self):
-        for name, needles in (("5-subagents.md", ("autopilot-executor", "general-purpose")),
-                              ("3-spec.md", ("autopilot-explorer", "autopilot-reviewer")),
-                              ("6-review.md", ("autopilot-reviewer", "autopilot-executor")),
-                              ("8-final.md", ("autopilot-acceptance", "autopilot-executor")),
-                              ("9-memory.md", ("autopilot-executor",)),
-                              ("0-preflight.md", ("autopilot-explorer",)),
+        for name, needles in (("5-subagents.md", ("shopfloor-executor", "general-purpose")),
+                              ("3-spec.md", ("shopfloor-explorer", "shopfloor-reviewer")),
+                              ("6-review.md", ("shopfloor-reviewer", "shopfloor-executor")),
+                              ("8-final.md", ("shopfloor-acceptance", "shopfloor-executor")),
+                              ("9-memory.md", ("shopfloor-executor",)),
+                              ("0-preflight.md", ("shopfloor-explorer",)),
                               ("5-host-claude.md", tuple(ROLES))):
             text = phase(name)
             for needle in needles:
@@ -183,7 +183,7 @@ class Phases(unittest.TestCase):
     def test_hint_lines_are_described_as_hints_that_can_come_twice(self):
         for name in ("0-instruments.md", "0-modes.md"):
             self.assertRegex(phase(name), r"(?i)two", name)
-        self.assertIn("AUTOPILOT_CONTEXT_HINT", phase("0-instruments.md"))
+        self.assertIn("SHOPFLOOR_CONTEXT_HINT", phase("0-instruments.md"))
         self.assertIn("starts with the context line", phase("0-preflight.md"))
 
 
@@ -206,7 +206,7 @@ class ShellHints(unittest.TestCase):
         route = {"model": "claude-sonnet-5-5", "effort": "high"}
         for provider in ("anthropic", "openai"):
             for role in ("executor", "reviewer", "acceptance", "explorer"):
-                _, text = agent_profiles.definition(provider, "autopilot-x", role, route, "t/01.md")
+                _, text = agent_profiles.definition(provider, "shopfloor-x", role, route, "t/01.md")
                 self.assertEqual("python -X utf8" in text, role != "explorer", (provider, role))
 
 
@@ -252,7 +252,7 @@ class ContextReader(unittest.TestCase):
         want = re.sub(r"[^A-Za-z0-9]", "-", proj)
         cfg = os.path.join(self.d, "cfg")
         transcript(os.path.join(cfg, "projects", want[:110], "s.jsonl"), reply("a", input_tokens=7))
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg}), mock.patch.object(self.ap, "A", proj + "/.autopilot"):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg}), mock.patch.object(self.ap, "A", proj + "/.shopfloor"):
             self.assertEqual(self.ap.last_context_tokens(), 7)
 
 
@@ -282,14 +282,14 @@ class ContextHintLine(Project):
         self.journal(120_000)
         self.assertEqual(self.arrows(self.h.init()), [])
         for value, expected in (("100000", 1), ("0", 0), ("nonsense", 0), ("120000", 0)):
-            with mock.patch.dict(os.environ, {"AUTOPILOT_CONTEXT_HINT": value}):
+            with mock.patch.dict(os.environ, {"SHOPFLOOR_CONTEXT_HINT": value}):
                 code, out = self.h.ap("stage", "build")
             self.assertEqual((code, len(self.arrows(out))), (0, expected), (value, out))
 
     def test_non_ascii_digit_threshold_is_ignored_not_a_crash(self):
         self.journal(200_000)
         self.h.init()
-        with mock.patch.dict(os.environ, {"AUTOPILOT_CONTEXT_HINT": "²"}):
+        with mock.patch.dict(os.environ, {"SHOPFLOOR_CONTEXT_HINT": "²"}):
             code, out = self.h.ap("stage", "build")
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.arrows(out)), 1, out)
@@ -337,14 +337,14 @@ class MeasureRun(unittest.TestCase):
             with open(os.path.join(sub, "agent-%s.meta.json" % aid), "w", encoding="utf-8-sig" if bom else "utf-8") as f:
                 f.write(json.dumps(meta))
 
-        agent("a1", stamp(1), stamp(5), 12_000, {"agentType": "autopilot-executor-01-x", "description": "Таск 01: расчёт"})
-        agent("a2", stamp(7), stamp(8), 8_000, {"agentType": "autopilot-reviewer-x", "description": "Ревью таска 01"})
+        agent("a1", stamp(1), stamp(5), 12_000, {"agentType": "shopfloor-executor-01-x", "description": "Таск 01: расчёт"})
+        agent("a2", stamp(7), stamp(8), 8_000, {"agentType": "shopfloor-reviewer-x", "description": "Ревью таска 01"})
         transcript(os.path.join(self.logs, "s1.jsonl"),
-                   main_reply("m1", stamp(0), ("tu1", "Agent", {"subagent_type": "autopilot-executor-01-x", "prompt": "СЕКРЕТНЫЙ ПРОМПТ"}), cache_read_input_tokens=100_000),
+                   main_reply("m1", stamp(0), ("tu1", "Agent", {"subagent_type": "shopfloor-executor-01-x", "prompt": "СЕКРЕТНЫЙ ПРОМПТ"}), cache_read_input_tokens=100_000),
                    launched("tu1", stamp(0, 1), "a1"),
                    main_reply("m2", stamp(5, 30), ("t1", "Bash", {"command": "git status"}), cache_read_input_tokens=110_000),
                    main_reply("m3", stamp(6), ("t2", "Edit", {"file_path": "x"}), cache_read_input_tokens=111_000),
-                   main_reply("m4", stamp(6, 30), ("tu2", "Agent", {"subagent_type": "autopilot-reviewer-x"}), cache_read_input_tokens=112_000),
+                   main_reply("m4", stamp(6, 30), ("tu2", "Agent", {"subagent_type": "shopfloor-reviewer-x"}), cache_read_input_tokens=112_000),
                    launched("tu2", stamp(6, 31), "a2"),
                    main_reply("m5", stamp(8, 30), cache_read_input_tokens=113_000))      # хвост: следующего запуска нет
 
@@ -360,8 +360,8 @@ class MeasureRun(unittest.TestCase):
         out = self.run_measure()
         line = next(x for x in out.splitlines() if x.startswith("Таск 01"))
         self.assertRegex(line, r"\s12K\s")                                           # стартовый контекст
-        self.assertIn("autopilot-executor-01-x", line)                               # тип агента из meta.json с BOM
-        self.assertRegex(out, r"autopilot-reviewer-\*\s+1\s+8K")                    # свод по типам: семейство и старт
+        self.assertIn("shopfloor-executor-01-x", line)                               # тип агента из meta.json с BOM
+        self.assertRegex(out, r"shopfloor-reviewer-\*\s+1\s+8K")                    # свод по типам: семейство и старт
         self.assertIn("Ходы оркестратора между субагентами", out)
         self.assertRegex(out, r"исполнитель\s+1\s+3\s+3\.0")                         # шаги m2, m3 и запуск m4
         self.assertIn("посадка таска (окна после исполнителя): 1, в среднем 3.0 шага", out)
@@ -383,22 +383,22 @@ class BomAndCollapse(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
         transcript(os.path.join(d, "agent-aaa.jsonl"), dict(reply("m", input_tokens=3), timestamp="2026-06-01T11:00:00Z"))
         with open(os.path.join(d, "agent-aaa.meta.json"), "w", encoding="utf-8-sig") as f:
-            f.write(json.dumps({"agentType": "autopilot-reviewer-x"}))
+            f.write(json.dumps({"agentType": "shopfloor-reviewer-x"}))
         got = run_log.usage_by_agent(d, "2026-06-01T10:00:00+00:00")
-        self.assertEqual([a["agent_type"] for a in got], ["autopilot-reviewer-x"])
+        self.assertEqual([a["agent_type"] for a in got], ["shopfloor-reviewer-x"])
 
     def test_hook_row_for_one_type_does_not_drop_journal_rows_of_other_types(self):
         row = lambda agent_type, agent=None, **kw: dict({"k": "executor", "agent_type": agent_type, "agent": agent, "input": 1}, **kw)
-        rows = [row("autopilot-executor-01-a"),                                      # строка хука
-                row("autopilot-executor-01-a", "a1", input=10),                      # то же — дубль хука, отбрасывается
-                row("autopilot-reviewer-x", "r1", input=20),                         # хука на ревьюера нет — остаётся
+        rows = [row("shopfloor-executor-01-a"),                                      # строка хука
+                row("shopfloor-executor-01-a", "a1", input=10),                      # то же — дубль хука, отбрасывается
+                row("shopfloor-reviewer-x", "r1", input=20),                         # хука на ревьюера нет — остаётся
                 row("general-purpose", "g1", input=30),
-                row("autopilot-reviewer-x", "r2", input=40)]
+                row("shopfloor-reviewer-x", "r2", input=40)]
         kept = run_log.collapse_agents(rows)
         self.assertEqual(sorted(r["input"] for r in kept), [1, 20, 30, 40])
 
     def test_without_any_hook_row_journal_rows_all_stay(self):
-        rows = [{"k": "executor", "agent_type": "autopilot-executor-01-a", "agent": "a1", "input": 5}]
+        rows = [{"k": "executor", "agent_type": "shopfloor-executor-01-a", "agent": "a1", "input": 5}]
         self.assertEqual(run_log.collapse_agents(rows), rows)
 
 

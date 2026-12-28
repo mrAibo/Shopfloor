@@ -1,4 +1,4 @@
-"""gate_sign: HMAC key and signatures, key location via AUTOPILOT_HOME."""
+"""gate_sign: HMAC key and signatures, key location via SHOPFLOOR_HOME."""
 import base64
 import contextlib
 import hashlib
@@ -31,12 +31,12 @@ class GateSignTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.home = Path(tmp.name)
 
-    def test_key_path_follows_autopilot_home(self):
+    def test_key_path_follows_shopfloor_home(self):
         self.assertEqual(gate_sign.key_path(), self.home / "gate.key")
 
     def test_no_key_is_not_created_silently(self):
@@ -91,7 +91,7 @@ class DpapiKeyTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.path = Path(tmp.name) / "gate.key"
@@ -155,7 +155,7 @@ class KeyRaceTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.home = Path(tmp.name)
@@ -369,7 +369,7 @@ class KeyUnreadableTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.home = Path(tmp.name)
@@ -426,7 +426,7 @@ class MockedDpapiTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": tmp.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.path = Path(tmp.name) / "gate.key"
@@ -488,13 +488,13 @@ class MockedDpapiTests(unittest.TestCase):
 
 
 class RunRecordTests(unittest.TestCase):
-    """The 'run started signed' fact lives under $AUTOPILOT_HOME/runs, keyed by project root."""
+    """The 'run started signed' fact lives under $SHOPFLOOR_HOME/runs, keyed by project root."""
 
     def setUp(self):
         home, proj = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.addCleanup(proj.cleanup)
-        patcher = mock.patch.dict(os.environ, {"AUTOPILOT_HOME": home.name})
+        patcher = mock.patch.dict(os.environ, {"SHOPFLOOR_HOME": home.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.home, self.root = Path(home.name), proj.name

@@ -38,7 +38,7 @@ def harness(case, prefix=None):
 
 
 def load_ap(h):
-    """Копия ap.py харнесса как модуль: A, STATE, PAGE указывают в его .autopilot."""
+    """Копия ap.py харнесса как модуль: A, STATE, PAGE указывают в его .shopfloor."""
     spec = importlib.util.spec_from_file_location("ap_audit_%d" % id(h), os.path.join(h.a, "ap.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -148,8 +148,8 @@ class Server(unittest.TestCase):
         h.init()
         with open(os.path.join(h.root, ".gitignore"), encoding="utf-8") as f:
             lines = f.read().splitlines()
-        self.assertIn(".autopilot/serve.token", lines)
-        self.assertIn(".autopilot/serve.*", lines)
+        self.assertIn(".shopfloor/serve.token", lines)
+        self.assertIn(".shopfloor/serve.*", lines)
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -341,10 +341,10 @@ class SpendHistory(unittest.TestCase):
         state_io.write_state_file(os.path.join(self.h.a, name, "state.js"), st)
 
     def test_spend_by_role_model_and_ticket_with_unspecified_model(self):
-        rows = [spent("autopilot-executor-01-karkas", 100, 900, "haiku"),
-                spent("autopilot-executor-02-priem", 50, 50, "sonnet"),
-                spent("autopilot-reviewer-x", 10, 20),
-                spent("autopilot-executor-03-other", 1, 1, "haiku", run="2026-01-01-other")]
+        rows = [spent("shopfloor-executor-01-karkas", 100, 900, "haiku"),
+                spent("shopfloor-executor-02-priem", 50, 50, "sonnet"),
+                spent("shopfloor-reviewer-x", 10, 20),
+                spent("shopfloor-executor-03-other", 1, 1, "haiku", run="2026-01-01-other")]
         out = self.m.compute_spend(rows, RUN)                                # журнал писался с --wip, прогон сдан без
         old_keys = lambda b: {k: {f: v[f] for f in ("n", "input", "output", "tokens")} for k, v in b.items()}   # кэш — в test_spend_accounting
         self.assertEqual(old_keys(out["byModel"]), {"haiku": {"n": 1, "input": 100, "output": 900, "tokens": 1000},
@@ -364,8 +364,8 @@ class SpendHistory(unittest.TestCase):
         with open(os.path.join(self.h.a, "2026-10-06-broken", "state.js"), "w", encoding="utf-8") as f:
             f.write("window.STATE = {oops")
         os.makedirs(os.path.join(self.h.a, "2026-10-07-empty"))              # без state.js
-        records = [spent("autopilot-executor-01-a", 100, 200, run="2026-10-05-big--wip"),
-                   spent("autopilot-reviewer-a", 5, 5, run="2026-10-05-big")]
+        records = [spent("shopfloor-executor-01-a", 100, 200, run="2026-10-05-big--wip"),
+                   spent("shopfloor-reviewer-a", 5, 5, run="2026-10-05-big")]
         history = self.m.compute_history(records, WIP)
         self.assertEqual(len(history), 20)
         self.assertEqual(history[0]["dir"], "2026-10-05-big")               # свежие первыми, битые пропущены
@@ -391,7 +391,7 @@ class SpendHistory(unittest.TestCase):
         self.m.compute_history([], WIP)
         with open(os.path.join(self.h.a, "history-cache.json"), "w", encoding="utf-8") as f:
             f.write("{oops")
-        rows = [spent("autopilot-executor-01-a", 4, 6, run="2026-10-05-a")]
+        rows = [spent("shopfloor-executor-01-a", 4, 6, run="2026-10-05-a")]
         self.assertEqual(self.m.compute_history(rows, WIP)[0]["tokens"], 10)   # битый кэш — молча заново
         self.assertEqual(self.m.compute_history([], WIP)[0]["tokens"], 0)      # токены не из кэша
 
@@ -409,7 +409,7 @@ class SpendHistory(unittest.TestCase):
         self.h.init()
         run = self.h.state()["dir"]
         self.archive("2026-10-05-past", title="Прошлая")
-        write_journal(self.h, [spent("autopilot-executor-01-a", 7, 3, run=run)])
+        write_journal(self.h, [spent("shopfloor-executor-01-a", 7, 3, run=run)])
         st = self.h.state()
         self.assertEqual((st["spend"]["byRole"], st["history"], st["logFailures"]), ({}, [], 0))   # до команды — нет полей
         code, out = self.h.ap()
@@ -431,10 +431,10 @@ class ReportRun(unittest.TestCase):
         h = harness(self)
         t = lambda tid, act: {"run": WIP, "k": "ticket", "id": tid, "act": act}
         write_journal(h, [
-            t("01", "start"), spent("autopilot-executor-01-a", 100, 900, "haiku"), t("01", "done"),
-            t("02", "start"), spent("autopilot-executor-02-b", 200, 300, "sonnet"), t("02", "repair"), t("02", "done"),
-            t("03", "start"), spent("autopilot-executor-03-c", 20, 40), t("03", "done"),
-            t("04", "start"), spent("autopilot-executor-04-d", 100, 300, "haiku"), t("04", "retry"), t("04", "done"),
+            t("01", "start"), spent("shopfloor-executor-01-a", 100, 900, "haiku"), t("01", "done"),
+            t("02", "start"), spent("shopfloor-executor-02-b", 200, 300, "sonnet"), t("02", "repair"), t("02", "done"),
+            t("03", "start"), spent("shopfloor-executor-03-c", 20, 40), t("03", "done"),
+            t("04", "start"), spent("shopfloor-executor-04-d", 100, 300, "haiku"), t("04", "retry"), t("04", "done"),
             t("F1", "start"), t("F1", "done"),
             dict(t("05", "start"), model="haiku"), dict(t("05", "escalate"), model="sonnet"), t("05", "done")])
         code, out = h.ap("report-run")
@@ -455,12 +455,12 @@ class ClassReport(unittest.TestCase):
             return dict({"run": run, "k": "ticket", "id": tid, "act": act}, **f)
         mech = {"class": "механический", "effort": "high"}
         return [
-            t("01", "start", model="haiku", **mech), spent("autopilot-executor-01-a", 100, 100), t("01", "done"),
+            t("01", "start", model="haiku", **mech), spent("shopfloor-executor-01-a", 100, 100), t("01", "done"),
             t("02", "start", model="claude-haiku-5-5", **mech), t("02", "retry"), t("02", "escalate"), t("02", "done"),
             t("03", "start", model="claude-sonnet-5-5", **{"class": "обычный", "effort": "medium"}),
             t("03", "done"),
             t("03", "start", run=self.OLD, model="sonnet", **{"class": "обычный", "effort": "medium"}),
-            spent("autopilot-executor-03-c", 300, 100, run=self.OLD), t("03", "done", run=self.OLD),
+            spent("shopfloor-executor-03-c", 300, 100, run=self.OLD), t("03", "done", run=self.OLD),
             t("04", "start"), t("04", "done")]
 
     def test_combo_block_over_all_runs_without_names(self):
@@ -493,9 +493,9 @@ class ClassReport(unittest.TestCase):
         old = "2026-10-01-old"
         t = lambda tid, act, at: {"run": old, "k": "ticket", "id": tid, "act": act, "t": at, "class": "механический"}
         write_journal(h, [
-            t("01", "start", "2026-10-01T10:00:00+00:00"), spent("autopilot-executor-01-a", 400, 600, run=old),
+            t("01", "start", "2026-10-01T10:00:00+00:00"), spent("shopfloor-executor-01-a", 400, 600, run=old),
             t("01", "done", "2026-10-01T10:10:00+00:00"),
-            t("02", "start", "2026-10-01T10:10:00+00:00"), spent("autopilot-executor-02-b", 1000, 2000, run=old),
+            t("02", "start", "2026-10-01T10:10:00+00:00"), spent("shopfloor-executor-02-b", 1000, 2000, run=old),
             t("02", "done", "2026-10-01T10:30:00+00:00")])
         h.plan()
         self.assertEqual(h.ap("tickets")[0], 0)
@@ -509,7 +509,7 @@ class ClassReport(unittest.TestCase):
     def test_final_report_row_reads_spend_keys_that_state_js_really_has(self):
         h = harness(self)
         h.init()
-        write_journal(h, [spent("autopilot-executor-01-a", 7, 3, run=h.state()["dir"])])
+        write_journal(h, [spent("shopfloor-executor-01-a", 7, 3, run=h.state()["dir"])])
         self.assertEqual(h.ap()[0], 0)                          # любая команда обновляет spend
         spend = h.state()["spend"]
         self.assertTrue({"byRole", "byModel", "byTicket"} <= set(spend))

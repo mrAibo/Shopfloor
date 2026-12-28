@@ -1,4 +1,4 @@
-"""Документы аудита 2026-11-15: фазы 3-5, промпт исполнителя, docs/autopilot и счётчик тестов."""
+"""Документы аудита 2026-11-15: фазы 3-5, промпт исполнителя, docs/shopfloor и счётчик тестов."""
 
 import os
 import re
@@ -39,19 +39,19 @@ class PhaseDocs(unittest.TestCase):
         self.assertIn("дочитай сам", executor)
 
     def test_retry_policy_has_one_escalation_and_keeps_the_general_rule(self):
-        text = read("docs", "autopilot", "retry-policy.md")
+        text = read("docs", "shopfloor", "retry-policy.md")
         self.assertIn("Never upgrade a model merely because a command failed", text)
         self.assertIn("ticket 03 retry --cause tests --escalate", text)
         self.assertIn("escalatedFrom", text)
 
     def test_routing_and_claude_code_docs_cover_profiles_class_dpapi_and_bash_gate(self):
-        routing = read("docs", "autopilot", "model-routing.md")
+        routing = read("docs", "shopfloor", "model-routing.md")
         for needle in ("cheap_read", "cheap_code", "**Класс:**"):
             self.assertIn(needle, routing)
-        claude = read("docs", "autopilot", "claude-code.md")
+        claude = read("docs", "shopfloor", "claude-code.md")
         for needle in ("DPAPI", "dpapi:", "bash_gate", ".claude/agents/"):
             self.assertIn(needle, claude)
-        self.assertIn("escalate", read("docs", "autopilot", "run-log.md"))
+        self.assertIn("escalate", read("docs", "shopfloor", "run-log.md"))
 
 
 class TestCount(unittest.TestCase):

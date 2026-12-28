@@ -28,11 +28,11 @@ elif mode == "zero":
     print("Ran 0 tests in 0.000s\n\nOK", file=sys.stderr)
 '''
 
-FULL_LINE = "Полная проверка: `{py} .autopilot/chk.py full`\n"
+FULL_LINE = "Полная проверка: `{py} .shopfloor/chk.py full`\n"
 INTERFACES = "# Границы\n\n" + FULL_LINE
 # в файле таска нельзя путь машины (`ap.py tickets` его отклоняет), поэтому интерпретатор — по имени из PATH
 PYNAME = "python" if shutil.which("python") else "python3"
-TARGET_LINE = "Целевая проверка: `%s .autopilot/chk.py target`\n" % PYNAME
+TARGET_LINE = "Целевая проверка: `%s .shopfloor/chk.py target`\n" % PYNAME
 REPRO = test_ap.ticket("01", "Упавший тест", "R01", "—", ["tests/"], 1).replace(
     "**Волна:** 1", "**Волна:** 1\n**Вид:** воспроизведение")
 
@@ -50,7 +50,7 @@ def put(root, rel, text):
 
 def runs(root):
     try:
-        with open(os.path.join(root, ".autopilot", "runs.log"), encoding="utf-8") as f:
+        with open(os.path.join(root, ".shopfloor", "runs.log"), encoding="utf-8") as f:
             return f.read().split()
     except OSError:
         return []
@@ -97,9 +97,9 @@ class LandTargeted(T.Project):
             with open(os.path.join(self.dir, "tickets", name), "w", encoding="utf-8") as f:
                 f.write(body)
         self.interfaces(interfaces)
-        self.put(".autopilot/chk.py", CHK)
-        self.put(".autopilot/full.mode", "green")
-        self.put(".autopilot/target.mode", "green")
+        self.put(".shopfloor/chk.py", CHK)
+        self.put(".shopfloor/full.mode", "green")
+        self.put(".shopfloor/target.mode", "green")
         code, out = self.ap("tickets", "--no-serve")
         self.assertEqual(code, 0, out)
         self.commit_all()
@@ -135,7 +135,7 @@ class LandTargeted(T.Project):
     def test_a_red_targeted_check_does_not_land_and_names_the_failed_test(self):
         self.plan()
         self.work()
-        self.put(".autopilot/target.mode", "red")
+        self.put(".shopfloor/target.mode", "red")
         head = self.head()
         code, out = self.land()
         self.assertEqual(code, 2, out)
@@ -149,7 +149,7 @@ class LandTargeted(T.Project):
     def test_zero_targeted_tests_is_red_too(self):
         self.plan()
         self.work()
-        self.put(".autopilot/target.mode", "zero")
+        self.put(".shopfloor/target.mode", "zero")
         head = self.head()
         code, out = self.land()
         self.assertEqual(code, 2, out)
@@ -170,9 +170,9 @@ class LandTargeted(T.Project):
     def test_a_repro_land_runs_nothing_and_is_not_marked(self):
         self.plan({"01-repro.md": REPRO + "\n" + TARGET_LINE,
                    "02-fix.md": test_ap.ticket("02", "Фикс", "R02", "—", ["src/"], 1)}, "--kind", "bug")
-        self.put(".autopilot/exit1.py", "raise SystemExit(1)\n")
+        self.put(".shopfloor/exit1.py", "raise SystemExit(1)\n")
         self.work("01", "tests/test_bug.py")
-        self.assertEqual(self.ap("ticket", "01", "redproof", "--command", T.PY + " .autopilot/exit1.py", "--no-serve")[0], 0)
+        self.assertEqual(self.ap("ticket", "01", "redproof", "--command", T.PY + " .shopfloor/exit1.py", "--no-serve")[0], 0)
         code, out = self.land("01")
         self.assertEqual(code, 0, out)
         self.assertEqual(runs(self.root), [])

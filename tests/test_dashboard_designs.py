@@ -22,25 +22,28 @@ let e = env(F, {}, false);
 out.registry = JSON.parse(run(e, 'JSON.stringify(DESIGNS)'));
 out.consts = run(e, '[DESIGN_IDS, DESIGN_KEY, DEFAULT_DESIGN]');
 // storage: empty, known, unknown, denied
-out.stored = [[{}, false], [{'autopilot-design': 'editorial'}, false], [{'autopilot-design': 'nope<>'}, false], [{'autopilot-design': 'bento'}, true]]
+out.stored = [[{}, false], [{'shopfloor-design': 'editorial'}, false], [{'shopfloor-design': 'nope<>'}, false], [{'shopfloor-design': 'bento'}, true]]
+  .map(([store, denied]) => run(env(F, store, denied), 'storedDesign()'));
+// a choice made under the old name is carried over once; the new key wins
+out.oldKeys = [[{'autopilot-design': 'editorial'}, false], [{'autopilot-design': 'editorial', 'shopfloor-design': 'bento'}, false]]
   .map(([store, denied]) => run(env(F, store, denied), 'storedDesign()'));
 // the first draw already puts data-design (and the scheme's theme) on <html>
-out.first = ['terminal', 'blueprint', 'aurora', 'junk'].map(id => { const x = env(F, {'autopilot-design': id}, false);
+out.first = ['terminal', 'blueprint', 'aurora', 'junk'].map(id => { const x = env(F, {'shopfloor-design': id}, false);
   return [x.ctx.document.documentElement.attrs['data-design'], x.ctx.document.documentElement.attrs['data-theme'] || null]; });
 // Aurora, no button pressed yet: the theme of the system; a stored choice wins, a one-scheme design ignores the system
-out.system = [[{}, true], [{}, false], [{'autopilot-theme': 'dark'}, true], [{'autopilot-design': 'terminal'}, true]]
+out.system = [[{}, true], [{}, false], [{'shopfloor-theme': 'dark'}, true], [{'shopfloor-design': 'terminal'}, true]]
   .map(([store, light]) => env(F, store, false, 0, {light}).ctx.document.documentElement.attrs['data-theme']);
 // selectDesign: stores, sets the attribute, redraws; a denied storage does not break it
 e = env(F, {}, false); run(e, "render('en')");
 const before = e.app.innerHTML;
 run(e, "selectDesign('blueprint')");
-out.select = {store: e.store['autopilot-design'], attr: e.ctx.document.documentElement.attrs['data-design'],
+out.select = {store: e.store['shopfloor-design'], attr: e.ctx.document.documentElement.attrs['data-design'],
   theme: e.ctx.document.documentElement.attrs['data-theme'], html: e.app.innerHTML, before};
 e = env(F, {}, true); run(e, "render('en')");
 try { run(e, "selectDesign('terminal')"); out.denied = {attr: e.ctx.document.documentElement.attrs['data-design']}; }
 catch (err) { out.denied = {error: String(err)}; }
 e = env(F, {}, false); run(e, "render('en'); selectDesign('nope')");
-out.unknownSelect = {store: e.store['autopilot-design'] || null, attr: e.ctx.document.documentElement.attrs['data-design']};
+out.unknownSelect = {store: e.store['shopfloor-design'] || null, attr: e.ctx.document.documentElement.attrs['data-design']};
 // search
 out.search = Object.fromEntries(['', '  ', 'чертёж', 'Чертёж', 'blueprint', '05', '5', 'mono', 'light', 'aurora', 'АВРОРА', 'report', 'dark', 'zzz'].map(q => [q, run(e, `comboList(${JSON.stringify(q)})`)]));
 // keys
@@ -58,7 +61,7 @@ out.keys.role = /role="combobox"/.test(e.app.innerHTML);
 key(e, 'Escape'); out.keys.escape = [run(e, 'UI.combo.open'), run(e, 'DESIGN')];
 run(e, "comboOpen(true); UI.combo.q = 'mono'; UI.combo.i = 0");
 key(e, 'Enter');
-out.keys.enter = [run(e, 'UI.combo.open'), run(e, 'DESIGN'), e.store['autopilot-design']];
+out.keys.enter = [run(e, 'UI.combo.open'), run(e, 'DESIGN'), e.store['shopfloor-design']];
 run(e, "comboOpen(true); UI.combo.q = 'zzz'");
 run(e, "render('ru')");
 out.keys.none = [/dlistbox-none"(?! hidden)/.test(e.app.innerHTML), e.app.innerHTML.includes('ничего не найдено')];
@@ -202,12 +205,15 @@ class DesignRuns(_Slots, unittest.TestCase):
             for field in ("name", "tagline"):
                 self.assertEqual(sorted(d[field]), ["en", "ru"])
                 self.assertTrue(all(d[field].values()), d["id"])
-        self.assertEqual(self.out["consts"], [[d["id"] for d in REG], "autopilot-design", "aurora"])
+        self.assertEqual(self.out["consts"], [[d["id"] for d in REG], "shopfloor-design", "aurora"])
         self.assertEqual(DESIGN_IDS, [d["id"] for d in REG])  # the test module reads the ids from the template
 
     def test_stored_design_is_aurora_unless_the_storage_holds_a_known_id(self):
         # empty, known, unknown, storage throws (even with a known id inside)
         self.assertEqual(self.out["stored"], ["aurora", "editorial", "aurora", "aurora"])
+
+    def test_choice_under_the_old_name_is_carried_over(self):
+        self.assertEqual(self.out["oldKeys"], ["editorial", "bento"])
 
     def test_first_draw_puts_the_stored_design_and_its_scheme_on_html(self):
         self.assertEqual(self.out["first"], [["terminal", HALF[SCHEME["terminal"]]], ["blueprint", HALF[SCHEME["blueprint"]]], ["aurora", HALF["both"]], ["aurora", HALF["both"]]])
