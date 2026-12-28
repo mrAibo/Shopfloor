@@ -320,6 +320,8 @@ def escalate_ticket(base, state, tk, i, cause, attempts, t):
     Новый маршрут — зарегистрированный в фазе 4 Sonnet-исполнитель (`repairAgent`): профиль,
     созданный сейчас, Claude Code в этой сессии не увидел бы. Всё, что не подходит, — отказ."""
     route = tk.get("routing") or {}
+    if route.get("provider") not in (None, "anthropic"):
+        raise RunError("таск %s: --escalate только для моделей Claude (сейчас: %s)" % (i, route.get("provider")))
     if "haiku" not in str(route.get("model") or "").casefold():
         raise RunError("таск %s: --escalate только для таска на Haiku (сейчас: %s)" % (i, route.get("model") or "модель не назначена"))
     import retry_policy

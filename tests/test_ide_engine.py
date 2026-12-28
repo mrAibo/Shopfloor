@@ -33,6 +33,7 @@ import run_core  # noqa: E402
 import run_land  # noqa: E402
 import run_life  # noqa: E402
 import run_moves  # noqa: E402
+import views  # noqa: E402
 import state_io  # noqa: E402
 import watch  # noqa: E402
 
@@ -985,6 +986,28 @@ class Landing(Case):
         self.assertEqual(self.run_ide(human=human), 1, human.output())
         self.assertEqual(self.statuses(), ["done", "pending"], human.output())
         self.assertEqual(sum("Согласен" in q for q in human.asked), 2)
+
+    def test_the_window_asks_for_consent_again_only_when_something_changed(self):
+        self.plan({1: [[{"result": {"result": "STATUS: BLOCKED\nBLOCKERS: нет"}}]], 2: [work(2)]})
+        agreed, asked = {}, []
+        for turn in range(3):
+            if turn == 2:
+                path = self.run_folder() / "interfaces.md"
+                path.write_text(path.read_text(encoding="utf-8").replace("check.py", "./check.py"), encoding="utf-8")
+            human = Human({"Таск 01 в работе": "пропустить", "не может продолжать": None, "Брать": "нет"})
+            built = self.ide(human)
+            built.agreed = agreed
+            built.run()
+            asked.append(sum("Согласен" in q for q in human.asked))
+        self.assertEqual(asked, [1, 0, 1], human.output())
+
+    def test_a_route_of_another_provider_stops_before_any_model(self):
+        run_moves.route_ticket(str(self.base), "01", provider="deepseek", model="flash-test", effort="high", reason="x")
+        self.assertEqual(self.run_ide(), 1, self.human.output())
+        self.assertIn("исполнителю «deepseek», а такого исполнителя в IDE ещё нет", self.human.output())
+        self.assertEqual((self.statuses(), self.claude.sessions()), (["pending", "pending"], []))
+        row = views.plan_rows(str(self.project))[0]
+        self.assertEqual((row["model"], row["effort"]), ("flash-test", "high"))
 
     def test_the_note_about_built_does_not_cancel_consent(self):
         self.assertEqual(self.run_ide(), 0, self.human.output())

@@ -322,6 +322,9 @@ class Planning(engine.Engine):
         self._still_approved()
         super()._reconsent()
 
+    def _agreement(self, lines):
+        return (*super()._agreement(lines), digest(self.project))        # план — тоже часть того, на что согласились
+
     # ── ревью, приёмка, сдача ──
 
     _defaults = staticmethod(lambda state: review.defaults(state))
@@ -441,7 +444,8 @@ class Planning(engine.Engine):
             if prompt is None:
                 return
             self._write_book(step="ready", prompt=prompt, ended=None)
-            if (ask or broken) and not self.resumed and not self._go_on():
+            chosen = self.chose_rest and self.book.get("before") is None     # отмену снятия предлагает только карточка
+            if (ask or broken) and not self.resumed and not chosen and not self._go_on():
                 if not self.book:                             # кроме снятия, сессии делать нечего
                     return
                 ask = True                                    # отмена — не согласие на платный ход

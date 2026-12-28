@@ -675,6 +675,7 @@
         $("limits").append(label);
       }
       limitRows[name].hidden = !(name in state.limits);
+      if (!(name in state.limits)) continue;
       const value = name in saved ? saved[name] : String(state.limits[name]);
       if (limits[name].value !== value) limits[name].value = value;
     }

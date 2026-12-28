@@ -29,6 +29,8 @@ VERIFIED = (2, 1, 330)               # обмен проверен живьём 
 MODELS = ("haiku", "sonnet")         # Opus — только по подтверждению пользователя (Task.opus)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIME_LIMIT = 30 * 60                 # сек. работы модели на запуск, без ожидания человека
+BASH_DEFAULT = 10 * 60               # сек. на команду без `timeout`; просить можно до TIME_LIMIT
+SHELL_WAIT = 10 * 60                 # сек. после конца хода на фоновую команду: дольше — это сервер, он не кончится
 GRACE = 5                            # сек. после interrupt: успеть получить итог с расходом
 CLOSE_WAIT = 10
 POLL = 0.1
@@ -189,8 +191,11 @@ def _tokens(rows, fields):
 def _keep(event, events, feed, done):
     """Что нужно для итога — в `events`, что сделал агент — в ленту. `done` — `Session.done`."""
     kind = event.get("type")
-    if kind == "result" and not done(event):
-        event["interim"] = True                  # субагент ещё тратит: числа этого `result` — не итог
+    if kind == "result":
+        if not done(event):
+            event["interim"] = True              # ход не кончен; с субагентами числа такого `result` — не итог
+        elif not event.get("subagents"):
+            event.pop("interim", None)           # придержанный из-за команды и оказавшийся последним
     if kind in ("assistant", "result") or (kind == "system" and event.get("subtype") == "init"):
         events.append(event)
     if kind != "assistant":
@@ -339,6 +344,8 @@ class Claude(Executor):
             env = claude_stream.child_env(SUBSCRIPTION + (("ANTHROPIC_API_KEY",) if info.auth == BY_KEY else ()))
             env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"             # байт-код рядом с ap.py сверка сочла бы подменой
+            env["BASH_DEFAULT_TIMEOUT_MS"] = str(BASH_DEFAULT * 1000)
+            env["BASH_MAX_TIMEOUT_MS"] = str(TIME_LIMIT * 1000)
             if task.python:                                  # и то, что программа запускает сама
                 env["VIRTUAL_ENV"] = os.path.dirname(os.path.dirname(task.python))
                 env["PATH"] = os.path.dirname(task.python) + os.pathsep + env.get("PATH", "")
@@ -346,11 +353,16 @@ class Claude(Executor):
                 env["CI"] = "1"                              # ap.py не поднимает дашборд: тот пережил бы и сессию, и окно
             spend = None if info.billing == "subscription" else launch      # по подписке без --max-budget-usd
             session = claude_stream.Session(self.command(task, spend, settings, info.path), task.root, env, permit)
+            session.shell_wait = SHELL_WAIT
             session.initialize()
             while not ended:
                 if stop.is_set():
                     ended = "stopped"
                 elif time.monotonic() - began - waited[0] >= limit:
+                    if session.held and session.shells and not (session.pending or session.held.get("subagents")):
+                        session.held.pop("interim", None)    # ход кончен, висит только фоновая команда
+                        final = True
+                        break
                     ended = "timeout"
                 else:
                     event = session.read(POLL)

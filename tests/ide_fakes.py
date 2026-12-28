@@ -131,6 +131,7 @@ def receive():
 
 log(args=args, cwd=os.getcwd(), mds=os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"),
     advisor=os.environ.get("CLAUDE_CODE_DISABLE_ADVISOR_TOOL"), bytecode=os.environ.get("PYTHONDONTWRITEBYTECODE"),
+    bash=[os.environ.get("BASH_DEFAULT_TIMEOUT_MS"), os.environ.get("BASH_MAX_TIMEOUT_MS")],
     env=sorted(k.upper() for k in os.environ
                if k.upper().endswith(("_KEY", "_TOKEN", "_URL", "_SECRET", "SHOPFLOOR_HOME"))
                or k.upper().startswith(("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDECODE"))))

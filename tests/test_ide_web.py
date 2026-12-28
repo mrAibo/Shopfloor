@@ -488,6 +488,7 @@ class Window(t.Case):
         self.assertEqual(self.statuses(), ["done", "done"])
         self.assertIn("--resume", self.claude.sessions()[0]["args"])
         self.assertIn("новый платный запуск", next(q for _, q in self.asked if "Таск 01 в работе" in q))
+        self.assertEqual(sum("Согласен" in q for _, q in self.asked), 1)     # то же окно и план: второй раз не спрашивает
 
     def test_a_paid_reply_is_not_bought_again_after_stop_at_a_question(self):
         """Агент ответил, посадка ждёт человека; «Остановить», «Продолжить» — и садится тот же ответ."""
@@ -946,6 +947,9 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   out.table.off = [Boolean(tab.get("go").disabled), enter(""), enter("0"), enter("2,5")];
   await tab.get("launch").on.submit({preventDefault() {}});
   out.table.sent = posts.at(-1);
+  tab = await open([], {running: false, billing: "subscription", tickets: [row],
+                        limits: {runs: 6, minutes: 60, tokens: 100, hours: 24}});
+  out.byPlan = tab.get("limits").querySelectorAll("input").map((x) => String(x.value));
 
   {
   // «Ответить на все»: видна от двух вопросов, открыта, когда ответ есть у каждого; не принятый остаётся
@@ -1028,7 +1032,7 @@ class Drafts(unittest.TestCase):
         cls.seen = json.loads(r.stdout)
 
     def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
-        others = ("first", "approve", "table", "consent", "all", "form", "copy", "size")
+        others = ("first", "approve", "table", "consent", "all", "form", "copy", "size", "byPlan")
         self.assertEqual({k: v for k, v in self.seen.items() if k not in others}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
@@ -1055,6 +1059,9 @@ class Drafts(unittest.TestCase):
             "off": [False, True, True, False],
             "sent": {"name": "build", "limits": {"runs": 6, "minutes": 60, "tokens": 100, "usd": 2.5, "hours": 24}}})
 
+
+    def test_a_hidden_limit_in_dollars_is_not_filled_with_undefined(self):
+        self.assertNotIn("undefined", self.seen["byPlan"])
 
     def test_one_button_answers_every_question_and_keeps_the_refused_one(self):
         self.assertEqual(self.seen["all"], {

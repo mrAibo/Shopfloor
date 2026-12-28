@@ -99,6 +99,14 @@ class Escalation(unittest.TestCase):
             rows = [json.loads(line) for line in f]
         self.assertTrue(any(r["k"] == "ticket" and r.get("act") == "escalate" for r in rows))
 
+    def test_a_route_of_another_provider_is_refused(self):
+        self.prepare()
+        self.edit(lambda state: state["tickets"][0]["routing"].update(provider="deepseek", model="haiku-like"))
+        code, out = self.escalate()
+        self.assertNotEqual(code, 0)
+        self.assertIn("только для моделей Claude", out)
+        self.assertEqual(self.state()["tickets"][0]["routing"]["provider"], "deepseek")
+
     def test_second_escalation_is_refused(self):
         self.prepare()
         self.assertEqual(self.escalate()[0], 0)

@@ -217,6 +217,9 @@ class Session:
         self.init, self.eof, self.tools = None, False, []
         self.pending, self.ended, self.results = set(), {}, 0     # субагенты: живые и чем кончились; число result
         self.returned, self.held, self.heard = set(), None, 0     # tool_result; промежуточный result и когда слышали
+        # `shell_wait` > 0 — ждать фоновые команды и не принимать чужой result за свой; задаёт исполнитель
+        self.shell_wait, self.shells, self.held_at = 0, set(), 0
+        self.resumed, self.known, self.stale, self.spoke = "--resume" in cmd, set(), False, False
         self.lines, self.errors = queue.Queue(), []
         self.child = Child(cmd, cwd, env)
         self.readers = [threading.Thread(target=t, daemon=True) for t in (self._read_out, self._read_err)]
@@ -265,7 +268,7 @@ class Session:
             pass                                              # программа уже закрылась: это увидит чтение
 
     def say(self, text):
-        self.held = None
+        self.held, self.spoke = None, False
         self.send({"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
                    "session_id": ""})
 
@@ -295,7 +298,9 @@ class Session:
             try:
                 line = self.lines.get(timeout=max(timeout, 0.01))
             except queue.Empty:
-                if not (self.held and not self.pending and time.monotonic() - self.heard >= self.quiet):
+                now = time.monotonic()                        # фоновую команду ждём дольше: она может и не кончиться
+                waited = now - self.held_at >= self.shell_wait if self.shells else now - self.heard >= self.quiet
+                if not (self.held and not self.pending and waited):
                     return None
                 held, self.held = self.held, None             # нового хода нет: этот result и был последним
                 return held
@@ -313,17 +318,31 @@ class Session:
         if kind == "system" and event.get("subtype") == "init":
             self.init = event
         elif kind == "system" and event.get("subtype") == "task_started":
-            if event.get("task_type") in ("local_agent", "local_workflow"):     # фоновая оболочка может не кончиться
+            self.known.add(event.get("task_id"))
+            if event.get("task_type") in ("local_agent", "local_workflow"):
                 self.pending.add(event.get("task_id"))
+            elif event.get("task_type") == "local_bash" and self.shell_wait:     # может не кончиться: ждём с пределом
+                self.shells.add(event.get("task_id"))
         elif kind == "system" and event.get("subtype") in ("task_notification", "task_updated"):
             status = (event if event["subtype"] == "task_notification" else event.get("patch") or {}).get("status")
             if event["subtype"] == "task_notification" or status in ("completed", "failed", "stopped", "killed"):
+                # задача прошлого процесса: после `--resume` о ней идёт свой ход со своим result
+                self.stale = self.stale or self.resumed and event.get("task_id") not in self.known
+                self.shells.discard(event.get("task_id"))
                 if event.get("task_id") in self.pending:
                     self.pending.discard(event.get("task_id"))
                     self.ended[event.get("task_id")] = status
         elif kind == "result":
             self.results += 1
-            self.held = event if self.pending else None
+            if self.pending:
+                event["subagents"] = True             # их расход в числа этого result ещё не вошёл
+            usage = event.get("modelUsage") or {"": event.get("usage")}
+            spent = any(v for row in usage.values() if isinstance(row, dict)
+                        for k, v in row.items() if "token" in k.lower() and type(v) is int)
+            alien = self.shell_wait and self.resumed and (self.stale or not (self.spoke or spent))
+            self.stale = False
+            self.held = event if self.pending or self.shells or alien else None
+            self.held_at = time.monotonic()
         elif kind == "user":
             content = (event.get("message") or {}).get("content")
             self.returned.update(b.get("tool_use_id") for b in (content if isinstance(content, list) else [])
@@ -331,6 +350,8 @@ class Session:
         elif kind == "assistant":
             if not event.get("parent_tool_use_id"):           # начался новый ход
                 self.held = None
+                if (event.get("message") or {}).get("model") != "<synthetic>":
+                    self.spoke = True
             for block in (event.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     self.tools.append(block)
@@ -369,8 +390,9 @@ class Session:
                 raise StreamError(self.closed_why())
 
     def done(self, event):
-        """Конец работы: result без живых фоновых задач (с ними он промежуточный) или result с ошибкой."""
-        return event.get("type") == "result" and (event.get("subtype") != "success" or not self.pending)
+        """Конец работы: result, который не придержан (живые фоновые задачи или чужой ход), или result с ошибкой."""
+        return event.get("type") == "result" and (event.get("subtype") != "success"
+                                                  or not self.pending and event is not self.held)
 
     def turn(self):
         result = self.until(lambda e: e.get("type") == "result", self.turn_timeout, "конец хода")

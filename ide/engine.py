@@ -90,7 +90,7 @@ def route(state, tk, text):
     `text()` — файл таска. Одна функция для движка и таблицы плана."""
     routing = tk.get("routing") or {}
     model, effort = routing.get("model"), routing.get("effort")
-    if not (model and effort) or routing.get("provider") not in (None, "anthropic"):
+    if not (model and effort):
         model, effort = advice(text())
     opus = model_router.is_opus_model(model) and tk["id"] in (run_moves.opus_approval(state).get("tickets") or [])
     return model, effort, opus
@@ -171,6 +171,8 @@ class Engine:
         self.approved = set()                    # «да, до конца сборки» — на все запуски
         self.withdrawn = False                   # за этот запуск остановка сняла вопрос без ответа
         self.low_ok = False                      # на малый остаток разрешения человек уже ответил
+        self.chose_rest = False                  # только что выбрал «использовать остаток»: про ход не переспрашивать
+        self.agreed = {}                         # согласия на сборку; окно передаёт один словарь всем своим движкам
         self.auto = None                         # выбор на карточке согласия: «Авто» — True; None — согласия не было
         self.pause = 2.0                         # между повторами при занятом state.lock
         self.seen = self.armed = self.consent = self.permits = self.run_id = None
@@ -644,8 +646,11 @@ class Engine:
 
     def _route(self, state, tk):
         """`route`, но модель, которую так не запустить, — стоп."""
+        provider = (tk.get("routing") or {}).get("provider")
+        if provider not in (None, "anthropic") and tk["status"] != "done":
+            raise Stop(ui.NO_EXECUTOR % (tk["id"], provider))
         model, effort, opus = route(state, tk, lambda: self._file(state, tk["id"])[2])
-        if not model_router.is_allowed_subagent_model(model, premium_ok=opus):
+        if tk["status"] != "done" and not model_router.is_allowed_subagent_model(model, premium_ok=opus):
             raise Stop(ui.WRONG_MODEL % (tk["id"], model))
         return model, effort, opus
 
@@ -657,6 +662,11 @@ class Engine:
         if answer not in (ui.AUTO, ui.ASK_MODE):
             raise Stop(ui.NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
         self.consent, self.pressed, self.auto = watch.approval(lines), True, answer == ui.AUTO
+        self.agreed[self._agreement(lines)] = self.auto
+
+    def _agreement(self, lines):
+        """На что человек сказал «да»: то же самое в этом окне второй раз не спрашивается."""
+        return (self.run_id, watch.approval(lines), tuple(rights.project_rules(self.project).allow), self.billing)
 
     # ── вход и лимит подписки ──
 
@@ -721,6 +731,12 @@ class Engine:
         rules = rights.project_rules(self.project)
         if rules.hooks_off:
             raise Stop(ui.HOOKS_OFF)
+        lines = watch.check_lines(self.base, state)
+        key = self._agreement(lines)
+        if key in self.agreed:
+            self.consent, self.pressed, self.auto = watch.approval(lines), True, self.agreed[key]
+            self.say(ui.SAME_CONSENT)
+            return
         self.say(ui.PLAN_HEAD)
         for tk in state["tickets"]:
             model, effort, _ = self._route(state, tk)
@@ -730,7 +746,6 @@ class Engine:
             self.say(ui.PLAN_ROW
                      % (tk["id"], WORDS.get(tk["status"], tk["status"]), tk.get("title", ""), model, effort, *facts))
         self.say(ui.CODE_GOES % (probe.version or "?", probe.auth))
-        lines = watch.check_lines(self.base, state)
         self.say(ui.WILL_RUN)
         self._say_lines(lines)
         if rules.allow:                                    # по одному: скрытое в правиле не прячет следующие
@@ -783,6 +798,8 @@ class Engine:
         if answer not in (use, new):
             raise Stop(ui.PERMIT_KEPT)
         self.low_ok = low
+        if answer == use:
+            self.chose_rest = self.pressed = True
         return answer == new
 
     def _grant(self):
@@ -845,7 +862,9 @@ class Engine:
                         and left["usd"] < LOW_USD <= self.permits.size(self.kind)):
                     if self._offer(self.kind, left):
                         self._grant()
-                return self.permits.take(self.kind)
+                launch = self.permits.take(self.kind)
+                self.chose_rest = False
+                return launch
             except permits.PermitError as exc:
                 self.say(ui.PERMIT_NEEDED % exc)
                 self._grant()
@@ -931,6 +950,7 @@ class Engine:
             self._halted()
             self._reconsent()
             ident = tk["id"]
+            self._route(state, tk)                      # чужой исполнитель — стоп до того, как таск взят
             if tk["status"] == "pending":
                 self._rate_gate()                      # резерв подписки — до того, как таск взят в работу
             step = self._resume(ident) if tk["status"] == "in-progress" else self._start(ident)

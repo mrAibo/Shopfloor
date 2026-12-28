@@ -323,6 +323,17 @@ class Way(Case):
                          {k: limits[k] for k in ("runs", "minutes", "tokens", "usd")})
         self.assertEqual(len(self.claude.sessions()), 1)
 
+    def test_no_second_question_right_after_the_rest_of_the_permit_was_chosen(self):
+        self.built()
+        self.turns([{"exit": 3}], CLEAN)
+        self.stopped(self.work("build"), "ход оборвался")
+        self.rules["Продолжить "] = None
+        limits = {"runs": 7, "minutes": 40, "tokens": 900000, "usd": 3.5, "hours": 2}
+        self.work("build", limits=limits)
+        self.assertEqual(self.cards("Продолжить "), [])
+        self.assertEqual(len(self.cards("Разрешение на сборку уже есть")), 1)
+        self.assertGreater(len(self.claude.sessions()), 1)
+
     def test_the_acceptance_does_not_read_the_notes_of_the_review(self):
         """Памятку и docs/ ревью пишет само: в копии для приёмки их правки нет, а правка таска — есть."""
         self.built()

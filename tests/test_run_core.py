@@ -430,6 +430,16 @@ class PlanAndLand(Harness):
         self.assertNotIn("plannedRouting", h.state()["tickets"][0])
         self.assertEqual(h.state()["tickets"][0]["routing"]["model"], "pro-test")
 
+    def test_an_external_route_is_the_same_when_planned_and_from_the_command_line(self):
+        h = self.project()
+        run_moves.publish_plan(h.a)
+        run_moves.route_ticket(h.a, "01", planned=True, **self.EXTERNAL)
+        self.assertEqual(h.state()["tickets"][0]["routing"], self.EXTERNAL)
+        code, out = h.ap("ticket", "02", "route", "--provider", "deepseek", "--model", "flash-test", "--effort", "high",
+                         "--reason", "выбрано")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(h.state()["tickets"][1]["routing"], self.EXTERNAL)
+
     def test_an_external_provider_route_is_refused_in_a_strict_run_and_for_a_started_ticket(self):
         h = self.project()
         run_moves.publish_plan(h.a)

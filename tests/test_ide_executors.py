@@ -806,6 +806,58 @@ INTERIM = {"result": EARLY}
 SAID = {"say": "дальше"}
 
 
+SHELL = {"system": {"subtype": "task_started", "task_type": "local_bash", "task_id": "sh"}}
+SHELL_DONE = {"system": {"subtype": "task_notification", "task_id": "sh", "status": "completed"}}
+STALE = {"system": {"subtype": "task_notification", "task_id": "old", "status": "stopped"}}
+NOTHING = {"result": {"result": "No response requested.", "usage": {"input_tokens": 0}, "total_cost_usd": 0}}
+LAST = {"result": {"result": "STATUS: DONE\nFILES: b.py"}}
+
+
+class Turns(Case):
+    """Что считать концом хода: долгая команда и чужой ход после `--resume`."""
+
+    serial = True
+
+    def short(self, **patches):
+        quiet = mock.patch.object(claude.claude_stream.Session, "quiet", 0.6)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        for name, value in dict({"CLOSE_WAIT": 0.3, "GRACE": 0.3}, **patches).items():
+            found = mock.patch.object(claude, name, value)
+            found.start()
+            self.addCleanup(found.stop)
+
+    def test_the_session_may_wait_for_a_command_as_long_as_the_run(self):
+        self.run_task(steps=[{"result": {}}])
+        row = next(r for r in self.fake.calls("bash") if "-p" in r["args"])
+        self.assertEqual(row["bash"], ["600000", str(claude.TIME_LIMIT * 1000)])
+
+    def test_a_background_command_is_waited_for(self):
+        self.short()
+        outcome = self.run_task(steps=[SHELL, {"result": {}}, {"sleep": 1.5}, SHELL_DONE, SAID, LAST])
+        self.assertEqual((outcome.ended, outcome.reply.files, outcome.usage.usd), ("done", ("b.py",), 0.5))
+
+    def test_a_server_that_never_ends_does_not_hang_the_run(self):
+        for patches in ({"SHELL_WAIT": 1}, {"SHELL_WAIT": 60, "TIME_LIMIT": 3}):
+            with self.subTest(patches):
+                self.short(**patches)
+                began = time.monotonic()
+                outcome = self.run_task(steps=[SHELL, {"result": {}}])
+                self.assertEqual((outcome.ended, outcome.reply.status, outcome.usage.usd), ("done", "DONE", 0.5))
+                self.assertLess(time.monotonic() - began, 30)
+
+    def test_the_turn_about_an_old_task_is_not_the_end_of_a_resumed_session(self):
+        self.short()
+        real = dict(NOTHING["result"], usage={"input_tokens": 5}, total_cost_usd=0.1)
+        for name, early in (("notification", [STALE, {"result": real}]), ("empty", [NOTHING])):
+            with self.subTest(name):
+                human = Human("да")
+                outcome = self.run_task(self.task(session="fake-session-1"), ask=human,
+                                        steps=[*early, {"sleep": 0.3}, bash("git push"), SAID, LAST])
+                self.assertEqual((outcome.ended, outcome.reply.files), ("done", ("b.py",)))
+                self.assertEqual(self.fake.calls("asked")[-1]["reply"]["behavior"], "allow")
+
+
 class Timing(Case):
     """Остановки и пределы времени. Пределы короткие, поэтому класс идёт без соседей по загрузке."""
 

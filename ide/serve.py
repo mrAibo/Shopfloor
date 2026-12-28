@@ -60,6 +60,7 @@ class App:
         self.lock = threading.Lock()
         self.engine = self.thread = self.last = self.checks = self.choices = self.billing = None
         self.routes = engine.Routes()            # смены модели из таблицы плана, ещё не записанные движком
+        self.agreed = {}                         # согласия на сборку за жизнь окна
         self.running, self.spent = False, []
 
     def state(self):
@@ -189,7 +190,7 @@ class App:
 
     def _engine(self):
         built = words.Said(self.project, self.hub, self.find, self.clock, stop=self.hub.stop)
-        built.routes = self.routes
+        built.routes, built.agreed = self.routes, self.agreed
         return built
 
     def _aside(self):
