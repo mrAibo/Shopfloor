@@ -429,7 +429,8 @@
     caveats.append(...landed.caveats.map(text => el("li", "", text)));
     box.replaceChildren(el("h2", "", landed.caveats.length ? T.landedWith : T.landed), el("p", "", landed.result),
       ...(landed.caveats.length ? [caveats] : []), state.report && state.report.by_user
-        ? el("p", "", T.landedByWords + " «" + state.report.by_user + "»") : el("p", "same-model", T.sameModel));
+        ? el("p", "", T.landedByWords + " «" + state.report.by_user + "»") : el("p", "same-model",
+          state.report && state.report.deepseek.length ? T.byDeepseek.join(state.report.deepseek.join(", ")) : T.sameModel));
     if (!landed.report) return;
     const doc = el("details", "doc");
     doc.append(el("summary", "", T.report), el("pre", "", landed.report));

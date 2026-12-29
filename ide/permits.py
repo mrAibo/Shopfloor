@@ -132,42 +132,45 @@ class Permits:
             data[kind] = {"run": self.run, "runs": runs, "minutes": minutes, "tokens": tokens, "usd": usd,
                           "opus": bool(opus), "expires": self.clock() + hours * 3600, "launches": {}}
 
-    def take(self, kind):
-        """Один запуск из разрешения: сначала записан на диск как потраченный, потом выдан."""
+    def take(self, kind, priced=True):
+        """Один запуск из разрешения: сначала записан на диск как потраченный, потом выдан. `priced=False` — у
+        исполнителя нет цены (DSH): доллары не удерживаются и их остаток запуск не останавливает."""
+        counted = self.money and priced
         with self._data() as data:
             permit = self._permit(data, kind)
             left = self._left(permit)
-            if self.money and permit["usd"] is None:
+            if counted and permit["usd"] is None:
                 raise PermitError("в разрешении нет предела в долларах, а для ключа API он обязателен")
-            budget = math.floor(left["usd"] * SHARE * 100 + 1e-6) / 100 if self.money else None
+            budget = math.floor(left["usd"] * SHARE * 100 + 1e-6) / 100 if counted else None
             for over, words in ((left["expires"] <= 0, "срок разрешения %s вышел"),
                                 (left["runs"] <= 0, "кончились запуски разрешения %s"),
                                 (left["seconds"] < 1, "кончились минуты разрешения %s"),
                                 (left["tokens"] <= 0, "кончились токены разрешения %s"),
-                                (self.money and budget < 0.01, "кончилась сумма разрешения %s")):
+                                (counted and budget < 0.01, "кончилась сумма разрешения %s")):
                 if over:
                     raise PermitError(words % KINDS[kind])
             ident = uuid.uuid4().hex
-            permit["launches"][ident] = {"usd": budget, "tokens": None, "seconds": 0, "closed": False}
+            permit["launches"][ident] = {"usd": budget if priced else 0, "tokens": None, "seconds": 0, "closed": False}
         launch = _OPEN[ident] = Launch(ident, kind, budget, min(left["seconds"], left["expires"]),
                                        permit.get("opus") is True)
         return launch                                         # только после записи: не записано — запуска нет
 
-    def close(self, launch, usage, free=False):
+    def close(self, launch, usage, free=False, priced=True):
         """Записать расход вместо удержанного предела. Второй раз и после нового разрешения — ничего.
         `free` — запуск не засчитывается в число запусков (кончился лимит подписки), расход остаётся.
+        `priced=False` — у исполнителя нет цены: за запуском доллары не числятся, что бы он ни сообщил.
         → сколько долларов числится за запуском; None — ничего или по подписке без суммы."""
         started = _OPEN.pop(launch.ident, None) is None      # убрал `use`; после перезапуска IDE — тоже «начат»
         usage = usage or Usage()
         with self._data() as data:
             record = ((data.get(launch.kind) or {}).get("launches") or {}).get(launch.ident)
             if record and not record["closed"]:
-                usd = _number(usage.usd)
+                usd = _number(usage.usd) if priced else 0
                 if usd is None:                              # сумма неизвестна (сбой, время, стоп) — держим предел
                     usd = record["usd"] if started or record["usd"] is None else 0
                 record.update(closed=True, tokens=_number(usage.tokens), usd=usd, free=bool(free),
                               seconds=_number(usage.seconds) or 0)
-                return usd if self.money else None             # по подписке сумма — справка, не удержание
+                return usd if self.money and priced else None  # по подписке сумма — справка, не удержание
         return None
 
     def held(self):

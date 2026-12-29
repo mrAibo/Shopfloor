@@ -39,7 +39,7 @@
 | Модуль | Отвечает за |
 |---|---|
 | `engine.py` | цикл тасков, обрывы, возврат агенту, вопросы человеку |
-| `executors/` | договор исполнителя (`base.py`) и Claude Code |
+| `executors/` | договор исполнителя (`base.py`), Claude Code (`claude.py`) и DeepSeek Harness (`dsh.py`); выбор по провайдеру маршрута — `for_provider` |
 | `claude_stream.py` | весь обмен с программой `claude` (им пользуется и `probe.py`) |
 | `rights.py`, `shell.py`, `hook.py` | единственное место правил прав; разбор командной строки |
 | `watch.py`, `aside.py` | снимки и сверка; отложенные правки без потери |

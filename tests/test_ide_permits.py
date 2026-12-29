@@ -152,6 +152,57 @@ class Spending(Case):
         self.assertEqual((left["runs"], left["tokens"], left["usd"]), (3, 1000, 10))
 
 
+class Unpriced(Case):
+    """Запуск без цены (DSH): доллары не удерживаются, не списываются и не мешают взять запуск."""
+
+    def test_an_unpriced_launch_holds_no_money_and_ignores_an_empty_sum(self):
+        box = self.granted(runs=5)
+        box.close(box.take("build"), permits.Usage(1, 10.0, 1))           # сумма кончилась
+        self.refused(lambda: box.take("build"), "кончилась сумма")
+        launch = box.take("build", priced=False)
+        self.assertIsNone(launch.usd)
+        self.assertEqual((launch.kind, launch.seconds > 0), ("build", True))
+        self.assertEqual(box.held(), 0)
+        self.assertEqual(self.file()["build"]["launches"][launch.ident]["usd"], 0)
+        launch.use()                                                      # он годится для запуска, как и обычный
+
+    def test_closing_an_unpriced_launch_writes_zero_dollars_whatever_the_usage_says(self):
+        box = self.granted()
+        launch = box.take("build", priced=False)
+        self.assertIsNone(box.close(launch, permits.Usage(40, 3.0, 5), priced=False))
+        record = self.file()["build"]["launches"][launch.ident]
+        self.assertEqual((record["usd"], record["tokens"], record["seconds"], record["closed"]), (0, 40, 5, True))
+        left = box.left("build")
+        self.assertEqual((left["usd"], left["tokens"], left["runs"]), (10, 960, 2))
+
+    def test_an_unpriced_launch_cut_short_or_forgotten_leaves_nothing_held(self):
+        box = self.granted()
+        for forget in (False, True):
+            launch = box.take("build", priced=False)
+            launch.use()
+            if forget:
+                permits._OPEN.clear()                                     # IDE перезапустилась
+            self.assertIsNone(box.close(launch, None, priced=False))
+            self.assertEqual((box.held(), box.left("build")["usd"]), (0, 10))
+        self.assertEqual(box.left("build")["no_data"], 2)                 # токенов не знаем — «нет данных», не ноль
+
+    def test_the_other_limits_still_hold_for_an_unpriced_launch(self):
+        box = self.granted(runs=1)
+        box.take("build", priced=False)
+        self.refused(lambda: box.take("build", priced=False), "кончились запуски")
+        box = self.granted("plan", tokens=5)
+        box.close(box.take("plan", priced=False), permits.Usage(5, None, 1), priced=False)
+        self.refused(lambda: box.take("plan", priced=False), "кончились токены")
+        self.refused(lambda: self.permits(OTHER).take("build", priced=False), "другому прогону")
+
+    def test_the_default_is_priced_as_before(self):
+        box = self.granted()
+        launch = box.take("build")
+        self.assertEqual(launch.usd, 8.0)
+        self.assertEqual(box.close(launch, permits.Usage(1, 2.5, 1)), 2.5)
+        self.assertEqual(box.left("build")["usd"], 7.5)
+
+
 class Launches(Case):
     def test_a_launch_is_used_once_and_only_one_that_was_taken(self):
         box = self.granted()

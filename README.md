@@ -249,7 +249,7 @@ Shopfloor works in two ways: the skill in the chat, and Shopfloor Studio, a prog
 | Started with | `/shopfloor <idea>` | `ide/serve.py` |
 | Who runs the build | The agent in the chat | The program: it hands tickets to the model, checks and commits |
 | What you decide | You answer in the chat | You press buttons on cards |
-| Models | Whatever your agent has | Only Claude through Claude Code for now |
+| Models | Whatever your agent has | Claude through Claude Code; single tickets can go to DeepSeek, not tried live yet |
 | State | Stable release | In development, branch `ide`, window in Russian only |
 
 <p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio before a build: ticket table with models, limits and feed; demonstration data"></p>
@@ -295,6 +295,22 @@ The button names are given as they appear in the window, with a translation.
 4. **Questions and plan.** Answer the cards, then approve the specification and the plan. You can send the plan back with a remark.
 5. **Build.** The table shows which model does which ticket; you can change it for a ticket that has not started. Press «Начать сборку» (start the build) and choose: «Авто» (auto) runs the project's code without asking, «Спрашивать» (ask) asks first.
 6. **Result.** Studio runs the review and the acceptance itself and asks whether you accept the result. Then it shows a report: what was done for each requirement, what is left and how to start the project.
+
+### Give a ticket to DeepSeek (optional)
+
+Claude always plans and checks, but DeepSeek can write the code of a single ticket through the program DeepSeek Harness (`dsh`). This has not been tried with the real DeepSeek yet, so start with one simple ticket.
+
+1. **Prepare.** `dsh --version` must work in the terminal; Studio is made for version `0.2.2-rc.1`. Put the DeepSeek key into the environment variable `DEEPSEEK_API_KEY`, or as a line `DEEPSEEK_API_KEY=…` into the project's `.env`. That file must not get into git.
+2. **Choose the ticket.** Approve the plan and do not start the build. The window cannot choose DeepSeek yet, so run this in the project folder (`01` is the ticket number; on macOS and Linux use `python3` instead of `py -3`):
+
+   ```bash
+   py -3 .shopfloor/ap.py ticket 01 route --provider deepseek --model deepseek-flash --effort high --reason "simple ticket"
+   ```
+
+   The model here is only a note: `dsh` takes it from its own settings.
+3. **Start.** Wait five minutes and press «Начать сборку» (start the build). Studio asks whether the project's code may go to DeepSeek. Nothing is sent without your yes.
+
+Studio does not count DeepSeek dollars; see them in your DeepSeek account. The number of launches and the time are limited as usual.
 
 ### Stopping, limits and failures
 
@@ -715,7 +731,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->2124<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->2201<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

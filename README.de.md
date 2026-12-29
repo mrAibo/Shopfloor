@@ -248,7 +248,7 @@ Shopfloor arbeitet auf zwei Arten: als Skill im Chat und als Shopfloor Studio, e
 | Start mit | `/shopfloor <Idee>` | `ide/serve.py` |
 | Wer den Bau führt | Der Agent im Chat | Das Programm: Es gibt dem Modell die Tasks, prüft und committet |
 | Was du entscheidest | Du antwortest im Chat | Du drückst Knöpfe auf Karten |
-| Modelle | Was dein Agent bietet | Vorerst nur Claude über Claude Code |
+| Modelle | Was dein Agent bietet | Claude über Claude Code; einzelne Tasks über DeepSeek, noch nicht live erprobt |
 | Stand | Stabile Version | In Entwicklung, Branch `ide`, Fenster nur auf Russisch |
 
 <p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio vor dem Bau: Task-Tabelle mit Modellen, Grenzen und Verlauf; Demonstrationsdaten"></p>
@@ -294,6 +294,22 @@ Die Knöpfe stehen hier so, wie sie im Fenster heißen, mit Übersetzung.
 4. **Fragen und Plan.** Beantworte die Karten, dann gib Spezifikation und Plan frei. Den Plan kannst du mit einer Anmerkung zurückgeben.
 5. **Bau.** Die Tabelle zeigt, welches Modell welchen Task übernimmt; bei einem nicht begonnenen Task kannst du es ändern. Drücke «Начать сборку» (Bau starten) und wähle: «Авто» (automatisch) führt den Code des Projekts ohne Rückfrage aus, «Спрашивать» (fragen) fragt vorher.
 6. **Ergebnis.** Review und Abnahme macht Studio selbst und fragt, ob du das Ergebnis annimmst. Danach zeigt es einen Bericht: was zu jeder Anforderung erledigt ist, was offen bleibt und wie das Projekt gestartet wird.
+
+### Einen Task an DeepSeek geben (optional)
+
+Planung und Prüfung macht immer Claude, aber den Code eines einzelnen Tasks kann DeepSeek über das Programm DeepSeek Harness (`dsh`) schreiben. Mit dem echten DeepSeek wurde das noch nicht erprobt, fang also mit einem einfachen Task an.
+
+1. **Vorbereiten.** `dsh --version` muss im Terminal funktionieren; Studio ist auf Version `0.2.2-rc.1` ausgelegt. Den DeepSeek-Schlüssel legst du in die Umgebungsvariable `DEEPSEEK_API_KEY` oder als Zeile `DEEPSEEK_API_KEY=…` in die `.env` des Projekts. Diese Datei darf nicht in git landen.
+2. **Task wählen.** Gib den Plan frei und starte den Bau noch nicht. Im Fenster lässt sich DeepSeek noch nicht wählen, gib deshalb im Projektordner ein (`01` ist die Nummer des Tasks; unter macOS und Linux `python3` statt `py -3`):
+
+   ```bash
+   py -3 .shopfloor/ap.py ticket 01 route --provider deepseek --model deepseek-flash --effort high --reason "einfacher Task"
+   ```
+
+   Das Modell ist hier nur ein Vermerk: `dsh` nimmt es aus den eigenen Einstellungen.
+3. **Starten.** Warte fünf Minuten und drücke «Начать сборку» (Bau starten). Studio fragt, ob der Code des Projekts an DeepSeek gehen darf. Ohne dein Ja wird nichts gesendet.
+
+Dollar für DeepSeek zählt Studio nicht, du siehst sie in deinem DeepSeek-Konto. Zahl der Starts und Zeit sind wie sonst begrenzt.
 
 ### Anhalten, Grenzen und Fehlschläge
 
@@ -714,7 +730,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->2124<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->2201<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 

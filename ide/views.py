@@ -156,7 +156,7 @@ def _why(tickets, row):
 
 def report(project):
     """Отчёт по всем требованиям → {requirements: [{id, quote, status, why}], empty: [имена пустых переменных], start: как
-    запустить, by_user: слова, с которыми сдано с оговорками}; прогона нет — None."""
+    запустить, by_user: слова, с которыми сдано с оговорками, deepseek: [таски, код которых писал DeepSeek]}; прогона нет — None."""
     project = os.path.realpath(project)
     base = os.path.join(project, brand.FOLDER)
     state = run_core.read(base)
@@ -171,7 +171,8 @@ def report(project):
         "start": next(filter(None, (_start(text) for text in (
             _read(run_core.run_dir(base, state.get("dir")), "report.md"), _read(project, "AGENTS.md"),
             _read(project, "CLAUDE.md")))), ""),
-        "by_user": (state.get("landedWith") or {}).get("byUser") or ""}
+        "by_user": (state.get("landedWith") or {}).get("byUser") or "",
+        "deepseek": engine.by_deepseek(state)}
 
 
 # ── открыть файл ────────────────────────────────────────────────────────────
