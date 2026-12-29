@@ -79,6 +79,12 @@ def _ticket(state, ident):
     return next((t for t in state.get("tickets") or [] if t["id"] == ident), None)
 
 
+def _dsh_ids(state):
+    """Не посаженные таски, чей маршрут отдан DeepSeek (исполнитель DSH)."""
+    return [t["id"] for t in state.get("tickets") or []
+            if t["status"] != "done" and (t.get("routing") or {}).get("provider") == "deepseek"]
+
+
 def advice(text):
     """Что советует программа по файлу таска → (модель, усилие)."""
     chosen = model_router.choose_route("anthropic", model_router.assess_ticket(text))
@@ -164,8 +170,8 @@ class Engine:
     def __init__(self, project, human, find=None, clock=time.time, stop=None):
         self.project = os.path.realpath(project)
         self.base = os.path.join(self.project, brand.FOLDER)
-        self.human, self.clock, self.stop = human, clock, stop
-        self.executor = executors.get("claude", find)
+        self.human, self.clock, self.stop, self.find = human, clock, stop, find
+        self.executor = executors.get("claude", find)      # вход, планирование, ревью и приёмка; таск — `_executor_of`
         self.home, self.side = home.folder(self.project), home.side(self.project)
         self.journal = journal.Journal(self.home)
         self.approved = set()                    # «да, до конца сборки» — на все запуски
@@ -644,15 +650,58 @@ class Engine:
             raise Stop(ui.NO_TICKET_FILE % ident)
         return run, found[0], Path(found[0]).read_text(encoding="utf-8-sig")
 
+    def _executor_of(self, tk):
+        """Кто запускает таск: исполнитель по провайдеру его маршрута, без маршрута — Claude (`self.executor`)."""
+        provider = (tk.get("routing") or {}).get("provider")
+        return self.executor if provider in (None, "anthropic") else executors.for_provider(provider, self.find)
+
     def _route(self, state, tk):
         """`route`, но модель, которую так не запустить, — стоп."""
         provider = (tk.get("routing") or {}).get("provider")
-        if provider not in (None, "anthropic") and tk["status"] != "done":
+        taken = tk["status"] != "done"                 # сданный таск провайдер не проверяет
+        if taken and provider not in (None, *executors.PROVIDERS):
             raise Stop(ui.NO_EXECUTOR % (tk["id"], provider))
         model, effort, opus = route(state, tk, lambda: self._file(state, tk["id"])[2])
-        if tk["status"] != "done" and not model_router.is_allowed_subagent_model(model, premium_ok=opus):
+        if taken and provider == "deepseek":           # «модель Claude» — не для него; закрытые имена и ядро отказывает
+            if run_moves.is_external_premium(model):
+                raise Stop(ui.WRONG_MODEL % (tk["id"], model))
+            return model, effort, False
+        if taken and not model_router.is_allowed_subagent_model(model, premium_ok=opus):
             raise Stop(ui.WRONG_MODEL % (tk["id"], model))
         return model, effort, opus
+
+    def _dsh_probe(self):
+        """Проба DSH до согласия и до запуска: нет программы или ключа — стоп с причиной."""
+        probe = executors.for_provider("deepseek", self.find).probe(self.project)
+        if probe.problem:
+            raise Stop(probe.problem)
+        return probe
+
+    def _dsh_gate(self, state, probe=None):
+        """Перед первым запуском DSH: что уйдёт в DeepSeek и как он работает — строками, потом «да/нет». Согласие одно
+        на сборку и на источник ключа; сменился источник или появился таск DeepSeek, которого оно не называло, —
+        спрашивается снова. Ключа на экране нет, только откуда он."""
+        named = _dsh_ids(state)
+        if not named:
+            return
+        probe = probe or self._dsh_probe()
+        source = executors.dsh.key_source(self.project)
+        key = ("dsh", self.run_id, source)
+        known = self.agreed.get(key) or frozenset()
+        if set(named) <= known:
+            return
+        ways = []
+        for ident in named:
+            routing = _ticket(state, ident).get("routing") or {}
+            ways.append("%s: %s/%s" % (ident, routing.get("model") or "—", routing.get("effort") or "—"))
+        for line in (ui.DSH_SENDS % (", ".join(named), probe.version or "?"), ui.DSH_NO_ASK, ui.DSH_SANDBOX,
+                     ui.DSH_KEY % ui.DSH_KEYS.get(source, "?"), ui.DSH_MODEL % "; ".join(ways), ui.DSH_USAGE,
+                     *probe.warnings):
+            self.say(line)
+        answer = self.human.ask(ui.DSH_ASK % ", ".join(named), [ui.YES, ui.NO])
+        if answer != ui.YES:
+            raise Stop(ui.DSH_NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
+        self.agreed[key] = known | frozenset(named)
 
     def _agree(self, lines):
         if any(run_core.mask_secrets(line) != line for line in lines):
@@ -732,10 +781,13 @@ class Engine:
         if rules.hooks_off:
             raise Stop(ui.HOOKS_OFF)
         lines = watch.check_lines(self.base, state)
+        named = _dsh_ids(state)
+        dsh = self._dsh_probe() if named else None         # нет dsh или ключа — стоп до вопросов
         key = self._agreement(lines)
         if key in self.agreed:
             self.consent, self.pressed, self.auto = watch.approval(lines), True, self.agreed[key]
             self.say(ui.SAME_CONSENT)
+            self._dsh_gate(state, dsh)
             return
         self.say(ui.PLAN_HEAD)
         for tk in state["tickets"]:
@@ -743,9 +795,12 @@ class Engine:
             text = self._file(state, tk["id"])[2]
             facts = [(re.search(r"(?m)^\*\*%s:\*\*(.*)$" % name, text) or [None, " —"])[1].strip()
                      for name in ui.FACTS]
-            self.say(ui.PLAN_ROW
+            self.say((ui.PLAN_ROW_DSH if tk["id"] in named else ui.PLAN_ROW)
                      % (tk["id"], WORDS.get(tk["status"], tk["status"]), tk.get("title", ""), model, effort, *facts))
-        self.say(ui.CODE_GOES % (probe.version or "?", probe.auth))
+        if dsh:
+            self.say(ui.CODE_GOES_DSH % (probe.version or "?", probe.auth, dsh.version or "?", dsh.auth, ", ".join(named)))
+        else:
+            self.say(ui.CODE_GOES % (probe.version or "?", probe.auth))
         self.say(ui.WILL_RUN)
         self._say_lines(lines)
         if rules.allow:                                    # по одному: скрытое в правиле не прячет следующие
@@ -759,6 +814,7 @@ class Engine:
             self.say(ui.BY_PLAN)
         self.say(ui.FOLDERS_NOTE % (self.home, home.closed_file()))
         self._agree(lines)
+        self._dsh_gate(state, dsh)
 
     def _reconsent(self):
         state = run_core.read(self.base)
@@ -852,17 +908,20 @@ class Engine:
         with contextlib.suppress(permits.PermitError):
             self.left = self.permits.left(self.kind)
 
-    def _take(self):
-        self._rate_gate()
+    def _take(self, priced=True):
+        """Запуск из разрешения. `priced=False` (DSH) — без долларов: ни малого остатка суммы, ни лимита подписки Claude
+        этот запуск не ждёт."""
+        if priced:
+            self._rate_gate()
         while True:
             try:
                 left = self.permits.left(self.kind)
                 # остаток стал малым по ходу работы (выданное маленьким с начала — выбор человека)
-                if (not self.low_ok and _usable(left) and left["usd"] is not None
+                if (priced and not self.low_ok and _usable(left) and left["usd"] is not None
                         and left["usd"] < LOW_USD <= self.permits.size(self.kind)):
                     if self._offer(self.kind, left):
                         self._grant()
-                launch = self.permits.take(self.kind)
+                launch = self.permits.take(self.kind, priced=priced)
                 self.chose_rest = False
                 return launch
             except permits.PermitError as exc:
@@ -951,8 +1010,8 @@ class Engine:
             self._reconsent()
             ident = tk["id"]
             self._route(state, tk)                      # чужой исполнитель — стоп до того, как таск взят
-            if tk["status"] == "pending":
-                self._rate_gate()                      # резерв подписки — до того, как таск взят в работу
+            if tk["status"] == "pending" and self._executor_of(tk).priced:
+                self._rate_gate()                      # резерв подписки (Claude) — до того, как таск взят в работу
             step = self._resume(ident) if tk["status"] == "in-progress" else self._start(ident)
             if step != "held":
                 continue
@@ -1044,6 +1103,8 @@ class Engine:
             if not words:
                 return "held"
             prompt = "Ответ человека: " + words
+            if not session:                                      # без сессии (DSH) агент задания не помнит: целиком
+                prompt = self._task(ident) + "\n\n" + prompt
         return self._work(ident, prompt, session)
 
     def _task(self, ident):
@@ -1071,17 +1132,23 @@ class Engine:
         self._halted()
         self._mine()
         state = run_core.read(self.base)
-        model, effort, opus = self._route(state, _ticket(state, ident))
+        tk = _ticket(state, ident)
+        model, effort, opus = self._route(state, tk)
+        executor = self._executor_of(tk)
+        if isinstance(executor, executors.Dsh):
+            self._dsh_gate(state)                      # маршрут мог появиться после согласия на сборку
         checks = tuple(c for c in (run_land.full_check_command(self.base, state),
                                    run_land.targeted_check_command(self.base, state, ident)) if c)
         task = executors.Task("Таск %s. %s" % (ident, prompt), self.project, model, effort, checks=checks,
                               session=session, approved=self.approved, opus=opus, auto=bool(self.auto),
                               granted=self.auto is not None)
         difficulty = model_router.ticket_headers(self._file(state, ident)[2])[0]
-        return self._session(ident, task, self._take(), difficulty=difficulty)
+        return self._session(ident, task, self._take(priced=executor.priced), difficulty=difficulty, executor=executor)
 
-    def _session(self, ident, task, launch, difficulty=None, **hooks):
-        """Взятый запуск: журнал → снимок → модель → сверка → расход. → (итог, сверка). `hooks` — в `Claude.run`."""
+    def _session(self, ident, task, launch, difficulty=None, executor=None, **hooks):
+        """Взятый запуск: журнал → снимок → модель → сверка → расход. → (итог, сверка). `hooks` — в `Claude.run`;
+        `executor` — не Claude, если таск отдан другому."""
+        executor = executor or self.executor
         self._drop_reply()
         self.withdrawn = False
         # класс, модель и роль — для прогноза по истории (`forecast.py`)
@@ -1091,19 +1158,19 @@ class Engine:
         try:
             self._arm(ident, task.role)
             try:
-                outcome = self.executor.run(task, launch, ask=self._agent_asks, stop=self.stop, on_rate=self._limit_seen,
-                                            feed=getattr(self.human, "feed", self.say), **hooks)
+                outcome = executor.run(task, launch, ask=self._agent_asks, stop=self.stop, on_rate=self._limit_seen,
+                                       feed=getattr(self.human, "feed", self.say), **hooks)
             finally:
                 if task.role in OWN_ROLES:
                     self._remember()                   # state.js эта роль меняет законно, через ap.py
             self._replied(outcome)
             self._save_reply(dict(self._row(ident, launch.ident, outcome), seconds=outcome.usage.seconds,
-                                  rejected=False, kind=launch.kind))
+                                  rejected=False, kind=launch.kind, priced=executor.priced))
             verdict = self._quiet() if outcome.ended == "stopped" else self._judge()
         finally:
             if self.armed and not self.armed["reported"]:
                 self._quiet()                          # в папку IDE пишется только после сверки
-            self._end(ident, launch, outcome, verdict)
+            self._end(ident, launch, outcome, verdict, priced=executor.priced)
         if verdict == "stop" and outcome.ended != "stopped":
             raise Stop(ui.AFTER_COMPARE)
         self._apply_routes()                           # сверено: отложенные из окна смены можно писать
@@ -1133,7 +1200,8 @@ class Engine:
                     tokens=usage.tokens if usage else None, usd=usage.usd if usage else None,
                     seconds=usage.seconds if usage else None)
 
-    def _end(self, ident, launch, outcome, verdict):
+    def _end(self, ident, launch, outcome, verdict, priced=True):
+        """`priced=False` — у исполнителя нет цены (DSH): в разрешении за запуском доллары не числятся."""
         if outcome and outcome.usage:
             self.spent.append(outcome.usage)
         clean = verdict != "stop"
@@ -1142,7 +1210,7 @@ class Engine:
             self.journal.add("rate", **self.rates[0])
             del self.rates[0]
         held = self.permits.close(launch, outcome.usage if outcome else None,
-                                  free=bool(outcome) and outcome.ended == "rate")
+                                  free=bool(outcome) and outcome.ended == "rate", priced=priced)
         if held and (not outcome or outcome.ended != "done"):
             self.say(ui.HELD % held)
             self.journal.add("held", run=self.run_id, ticket=ident, usd=held)
@@ -1180,13 +1248,15 @@ class Engine:
         if not saved:
             return
         seconds, rejected, kind = saved["seconds"], saved.pop("rejected"), saved.pop("kind", "build")
+        priced = saved.pop("priced", True)                   # запись `end` в журнале его не несёт
         if not any(r["event"] == "end" and r.get("launch") == saved["launch"] and r.get("clean")
                    for r in self.journal.read()):
             self.journal.add("end", clean=not rejected, **saved)
         with contextlib.suppress(permits.PermitError):       # испорченный файл разрешений спросит новое сам
             permits.Permits(self.home, saved["run"], self.clock).close(
                 permits.Launch(saved["launch"], kind, 0, 0),
-                permits.Usage(saved["tokens"], saved["usd"], seconds), free=saved.get("ended") == "rate")
+                permits.Usage(saved["tokens"], saved["usd"], seconds), free=saved.get("ended") == "rate",
+                priced=priced)
         self._drop_reply()
 
     @staticmethod

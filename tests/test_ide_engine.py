@@ -28,6 +28,7 @@ import home  # noqa: E402
 import journal  # noqa: E402
 import permits  # noqa: E402
 from executors import claude as claude_exec
+from executors import dsh as dsh_exec
 from executors.base import UNANSWERED
 import run_core  # noqa: E402
 import run_land  # noqa: E402
@@ -40,6 +41,8 @@ import watch  # noqa: E402
 WIN = os.name == "nt"
 SH = shutil.which("sh")          # до подмены PATH: хукам проекта на Windows нужна оболочка
 TOKEN ="ghp_" + "a1B2c3D4e5" * 4
+KEY = "ds-test-" + "Zq7mX4pA2b" * 3          # выдуманный ключ DeepSeek
+MARK = "[REDACTED:DEEPSEEK_API_KEY]"
 FULL = "Полная проверка: `\"%s\" check.py`" % sys.executable
 CHECK = """import pathlib, sys
 texts = [p.read_text() for p in pathlib.Path("src").rglob("*.txt")]
@@ -162,6 +165,8 @@ class Case(unittest.TestCase):
         self.project = self.make()
         self.base = self.project / ".shopfloor"
         self.claude = ide_fakes.FakeClaude(self.top / "bin")
+        self.dsh = ide_fakes.FakeDsh(self.top / "bin")
+        self.find = lambda name: self.claude.find(name) or self.dsh.find(name)      # движок находит обе подделки
         self.plan({n: [work(n)] for n in range(1, self.COUNT + 1)})
 
     def make(self, name="проект один"):
@@ -173,8 +178,8 @@ class Case(unittest.TestCase):
     def plan(self, tickets, **extra):
         self.claude.scenario(tickets={"%02d" % n: queue for n, queue in tickets.items()}, **extra)
 
-    def ide(self, human=None, project=None, later=LATER, **kwargs):
-        built = engine.Engine(str(project or self.project), human or Human(), find=self.claude.find,
+    def ide(self, human=None, project=None, later=LATER, find=None, **kwargs):
+        built = engine.Engine(str(project or self.project), human or Human(), find=find or self.find,
                               clock=lambda: time.time() + later, **kwargs)
         built.pause = 0
         return built
@@ -186,6 +191,11 @@ class Case(unittest.TestCase):
 
     def state(self):
         return run_core.read(str(self.base))
+
+    def set_route(self, n, **route):
+        """Маршрут таска n, записанный в обход ядра: так ядро его бы не приняло."""
+        with run_core.change(str(self.base)) as state:
+            state["tickets"][n - 1]["routing"] = route
 
     def ticket(self, ident):
         return next(t for t in self.state()["tickets"] if t["id"] == ident)
@@ -1001,13 +1011,15 @@ class Landing(Case):
             asked.append(sum("Согласен" in q for q in human.asked))
         self.assertEqual(asked, [1, 0, 1], human.output())
 
-    def test_a_route_of_another_provider_stops_before_any_model(self):
-        run_moves.route_ticket(str(self.base), "01", provider="deepseek", model="flash-test", effort="high", reason="x")
+    def test_a_route_of_a_provider_without_an_executor_stops_before_any_model(self):
+        self.set_route(1, provider="openai", model="gpt-test", effort="high", reason="x")
         self.assertEqual(self.run_ide(), 1, self.human.output())
-        self.assertIn("исполнителю «deepseek», а такого исполнителя в IDE ещё нет", self.human.output())
-        self.assertEqual((self.statuses(), self.claude.sessions()), (["pending", "pending"], []))
+        self.assertIn("исполнителю «openai», а такого исполнителя в IDE ещё нет", self.human.output())
+        for known in ("anthropic", "deepseek"):                        # что известно, сказано в той же фразе
+            self.assertIn(known, self.human.output().split("«openai»")[1])
+        self.assertEqual((self.statuses(), self.claude.sessions(), self.dsh.sessions()), (["pending", "pending"], [], []))
         row = views.plan_rows(str(self.project))[0]
-        self.assertEqual((row["model"], row["effort"]), ("flash-test", "high"))
+        self.assertEqual((row["model"], row["effort"]), ("gpt-test", "high"))
 
     def test_the_note_about_built_does_not_cancel_consent(self):
         self.assertEqual(self.run_ide(), 0, self.human.output())
@@ -1022,6 +1034,393 @@ class Landing(Case):
         self.assertEqual(self.run_ide(human=human), 1, human.output())
         self.assertIn("кто-то другой", human.output())
         self.assertEqual(self.statuses(), ["done", "pending"])
+
+
+# IDE снимают в начале запуска DSH (запуск уже взят из разрешения, программа не началась) или сразу после его ответа
+KILL_DSH = r'''
+import os, sys, time
+ROOT, project, claude, dsh, where = sys.argv[1:6]
+sys.path[:0] = [ROOT + "/tests", ROOT + "/ide", ROOT + "/skills/shopfloor/tools"]
+import test_ide_engine as t
+import engine, watch
+from executors.dsh import Dsh
+if where == "запуск":
+    Dsh.run = lambda *args, **kwargs: os._exit(99)
+else:
+    watch.compare = lambda *args, **kwargs: os._exit(99)           # первое, что идёт за ответом, — сверка
+found = {"claude": claude, "dsh": dsh}
+engine.Engine(project, t.Human({t.DeepSeek.ASK: "да"}), find=found.get, clock=lambda: time.time() + 3600).run()
+'''
+
+
+class DeepSeek(Case):
+    """Таск с маршрутом deepseek уходит DSH (поддельный `dsh`); Claude ведёт всё остальное. Таск 01 — DeepSeek."""
+
+    ASK = "Отдать код проекта в DeepSeek"
+    YES = {ASK: "да"}
+
+    def setUp(self):
+        super().setUp()
+        os.environ["DEEPSEEK_API_KEY"] = KEY               # вернёт isolate вместе со всем окружением
+        self.route(1)
+        self.dsh.scenario(steps=self.steps(1))
+
+    def route(self, n):
+        run_moves.route_ticket(str(self.base), "%02d" % n, provider="deepseek", model="flash-test", effort="high",
+                               reason="x")
+
+    @staticmethod
+    def steps(n, *more, usage=(3, 4), text=None):
+        """Запуск DSH таска n: правка в зоне, шаг (`usage=None` — без расхода), отчёт по договору, конец «completed»."""
+        used = {"inputTokens": usage[0], "outputTokens": usage[1]} if usage else None
+        return [{"write": ["src/t%d/a.txt" % n, "ok %d\n" % n]}, *more, {"step_end": used},
+                {"say": text or REPLY.format(n=n)}, {"final": "completed"}]
+
+    def swap(self, *steps):
+        """Другой сценарий к следующему запуску DSH; журнал вызовов остаётся."""
+        (self.dsh.folder / "dsh_scenario.json").write_text(json.dumps({"steps": list(steps)}), encoding="utf-8")
+
+    def between(self, act=None):
+        """Перед каждым таском сценарий DSH — для него; `act(движок, номер)` — своё."""
+        def hook(built):
+            tk = built._next(run_core.read(built.base), set())
+            if tk:
+                self.swap(*self.steps(int(tk["id"])))
+                if act:
+                    act(built, tk["id"])
+        return mock.patch.object(engine.Engine, "_between", hook)
+
+    def asked(self, human):
+        return [q for q in human.asked if self.ASK in q]
+
+    def ignore_env_file(self):
+        with open(self.project / ".gitignore", "a", encoding="utf-8") as f:
+            f.write(".env\n")
+        git(self.project, "commit", "-qm", "ignore env", "--", ".gitignore")
+
+    def permit(self):
+        return json.loads(self.permit_file().read_text(encoding="utf-8"))["build"]
+
+    def left(self):
+        return permits.Permits(home.folder(str(self.project)), run_moves.run_id(self.state())).left("build")
+
+    def spy(self, prompts):
+        """Задания, с которыми зовут DSH, — в `prompts`; сам запуск настоящий."""
+        real = dsh_exec.Dsh.run
+
+        def run(dsh, task, *args, **kwargs):
+            prompts.append(task.prompt)
+            return real(dsh, task, *args, **kwargs)
+        return mock.patch.object(dsh_exec.Dsh, "run", run)
+
+    def test_a_deepseek_ticket_goes_to_dsh_and_lands_by_the_core_while_claude_keeps_the_rest(self):
+        prompts = []
+        with self.spy(prompts):
+            self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual((self.commits("01"), self.commits("02")), (1, 1))
+        self.assertEqual(self.prompts("01"), [])                       # Claude этого таска не видел
+        self.assertEqual((len(self.prompts("02")), len(self.claude.sessions())), (1, 1))
+        call, = self.dsh.sessions()
+        self.assertEqual(call["args"], ["headless", "--json", "--permission-mode", "workspace-write",
+                                        "--approval-policy", "never", "-"])      # ни модели, ни усилия, ни --add-dir
+        self.assertEqual(call["bytecode"], "1")
+        self.assertEqual(len(prompts), 1)
+        for part in ("Таск 01.", "Исполнителю таска", "Полная проверка", "src/t1/"):
+            self.assertIn(part, prompts[0])
+        start = self.rows("start")[0]
+        self.assertEqual((start["ticket"], start["model"], start["effort"]), ("01", "flash-test", "high"))
+        self.assertIsInstance(self.engine.executor, claude_exec.Claude)     # вход, планирование, ревью — по-прежнему Claude
+        self.assertEqual(sum(self.ASK in q for q in self.human.asked), 1)
+
+    def test_a_closed_model_name_on_a_deepseek_route_is_refused(self):
+        self.set_route(1, provider="deepseek", model="claude-opus-5", effort="high", reason="x")
+        self.assertEqual(self.run_ide(self.YES), 1, self.human.output())
+        self.assertIn("таск 01: модель claude-opus-5 так не запускается", self.human.output())
+        self.assertEqual((self.dsh.sessions(), self.claude.sessions(), self.statuses()), ([], [], ["pending", "pending"]))
+
+    def test_the_screen_and_one_question_come_before_the_first_launch(self):
+        human, seen = Human(self.YES), []
+        human.on_ask = lambda question: seen.append((question, human.output(), len(self.dsh.sessions())))
+        self.assertEqual(self.run_ide(human=human), 0, human.output())
+        (question, said, launches), = [s for s in seen if self.ASK in s[0]]
+        self.assertEqual(launches, 0)                                  # вопрос — до запуска
+        for part in ("уйдёт в DeepSeek", "песочниц", "на Windows", "из окружения", "не спрашивает разрешений",
+                     "Модель выбирает DSH", "доллары DeepSeek", "нет данных"):
+            self.assertIn(part, said)
+        lines = said.splitlines()
+        row = next(x for x in lines if x.startswith("  01 ["))
+        self.assertIn("DeepSeek", row)                                 # в плане таск DeepSeek помечен
+        self.assertNotIn("DeepSeek", next(x for x in lines if x.startswith("  02 [")))
+        goes = next(x for x in lines if x.startswith("Код проекта уйдёт"))
+        for part in ("Anthropic", "DeepSeek", dsh_exec.Dsh.VERIFIED):
+            self.assertIn(part, goes)
+        for text in (said, question, human.output()):
+            self.assertNotIn(KEY, text)
+
+    def test_an_unknown_version_of_dsh_is_a_warning_on_the_screen_and_no_refusal(self):
+        for version, shown in (("dsh 0.9.9", "версия DSH 0.9.9 не проверялась"), ("dsh 0.2.2-rc.1", None)):
+            with self.subTest(version):
+                self.project = self.make(version)
+                self.base = self.project / ".shopfloor"
+                self.route(1)
+                self.dsh.scenario(version=version, steps=self.steps(1))
+                human, before = Human(self.YES), []
+                human.on_ask = lambda question: before.append(human.output()) if self.ASK in question else None
+                self.assertEqual(self.run_ide(human=human), 0, human.output())
+                self.assertEqual(self.statuses(), ["done", "done"], human.output())
+                self.assertEqual("не проверялась" in before[0], shown is not None)       # на экране до вопроса
+                if shown:
+                    self.assertIn(shown, before[0])
+
+    def test_without_a_yes_no_code_goes_to_deepseek(self):
+        for reply in ("нет", None):
+            with self.subTest(reply):
+                self.assertEqual(self.run_ide({self.ASK: reply}), 1, self.human.output())
+                self.assertEqual(len(self.asked(self.human)), 1)
+                self.assertIn("без согласия на отправку кода в DeepSeek", self.human.output())
+                self.assertEqual((self.dsh.sessions(), self.claude.sessions(), self.statuses()),
+                                 ([], [], ["pending", "pending"]))
+                self.assertFalse(self.permit_file().exists())
+
+    def test_a_second_deepseek_ticket_does_not_ask_again(self):
+        self.route(2)
+        with self.between():
+            self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual((len(self.dsh.sessions()), self.claude.sessions()), (2, []))
+        question, = self.asked(self.human)
+        self.assertIn("01, 02", question)
+
+    def test_a_new_source_of_the_key_asks_again(self):
+        self.ignore_env_file()
+        self.route(2)
+
+        def move_the_key(built, ident):
+            if ident == "02":
+                del os.environ["DEEPSEEK_API_KEY"]
+                (self.project / ".env").write_text("DEEPSEEK_API_KEY=%s\n" % KEY, encoding="utf-8")
+        human, seen = Human(self.YES), []
+        human.on_ask = lambda question: seen.append((question, human.output()))
+        with self.between(move_the_key):
+            self.assertEqual(self.run_ide(human=human), 0, human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], human.output())
+        (_, first), (_, second) = [s for s in seen if self.ASK in s[0]]
+        self.assertIn("из окружения", first)
+        self.assertNotIn("из файла .env проекта", first)
+        self.assertIn("из файла .env проекта", second)
+        self.assertEqual(["DEEPSEEK_API_KEY" in row["env"] for row in self.dsh.sessions()], [True, False])  # .env читает сам DSH
+        self.assertNotIn(KEY, human.output())
+
+    def test_a_new_deepseek_ticket_that_the_consent_did_not_name_asks_again(self):
+        def route_second(built, ident):
+            if ident == "02":
+                built._core(run_moves.route_ticket, "02", provider="deepseek", model="flash-test", effort="high",
+                            reason="x")
+        with self.between(route_second):
+            self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        first, second = self.asked(self.human)
+        self.assertIn("01", first)
+        self.assertNotIn("02", first)
+        self.assertIn("02", second)
+        self.assertEqual((len(self.dsh.sessions()), self.claude.sessions()), (2, []))
+
+    def test_without_a_key_or_without_dsh_the_build_stops_before_anything_starts(self):
+        for name, word in (("no key", "DEEPSEEK_API_KEY"), ("no dsh", "dsh")):
+            with self.subTest(name):
+                if name == "no key":
+                    del os.environ["DEEPSEEK_API_KEY"]
+                self.human = Human(self.YES)
+                built = self.ide(self.human, find=self.claude.find if name == "no dsh" else None)
+                self.assertEqual(built.run(), 1, self.human.output())
+                self.assertIn(word, self.human.output())
+                self.assertEqual((self.dsh.sessions(), self.claude.sessions(), self.statuses()),
+                                 ([], [], ["pending", "pending"]))
+                self.assertEqual((self.asked(self.human), self.permit_file().exists()), ([], False))
+
+    def test_a_key_from_the_dotenv_of_the_project_is_named_and_never_shown(self):
+        self.ignore_env_file()
+        del os.environ["DEEPSEEK_API_KEY"]
+        (self.project / ".env").write_text("DEEPSEEK_API_KEY=%s\n" % KEY, encoding="utf-8")
+        self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertIn("из файла .env проекта", self.human.output())
+        call, = self.dsh.sessions()
+        self.assertNotIn("DEEPSEEK_API_KEY", call["env"])               # в окружение IDE его не кладёт: DSH читает .env сам
+        for text in (self.human.output(), (home.folder(str(self.project)) / "journal.jsonl").read_text(encoding="utf-8"),
+                     (self.run_folder() / "interfaces.md").read_text(encoding="utf-8")):
+            self.assertNotIn(KEY, text)
+
+    def test_the_key_printed_by_dsh_is_replaced_in_the_feed_the_journal_and_the_notes(self):
+        text = REPLY.format(n=1).replace("CONCERNS: —", "CONCERNS: ключ " + KEY)
+        self.dsh.scenario(steps=self.steps(1, {"leak": KEY}, text=text))
+        self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertIn("ключ " + MARK, self.human.output())
+        for text in (self.human.output(), (home.folder(str(self.project)) / "journal.jsonl").read_text(encoding="utf-8"),
+                     (self.run_folder() / "interfaces.md").read_text(encoding="utf-8"),
+                     (self.base / "state.js").read_text(encoding="utf-8")):
+            self.assertNotIn(KEY, text)
+
+    def test_a_failed_run_of_dsh_is_asked_about_and_holds_no_dollars(self):
+        cut = [{"step_end": {"inputTokens": 3, "outputTokens": 4}}, {"say": REPLY.format(n=1)}]        # без final
+        for name, steps, words in (("code 1", [{"leak": KEY}, {"exit": 1}], "DSH вышел с кодом 1: auth failed for " + MARK),
+                                   ("cut stream", cut, "поток событий DSH оборвался")):
+            with self.subTest(name):
+                self.project = self.make(name)
+                self.base = self.project / ".shopfloor"
+                self.route(1)
+                self.dsh.scenario(steps=steps)
+                rules = dict(self.YES, **{"Повторить запуск": "остановить", "Брать следующий": "нет"})
+                self.assertEqual(self.run_ide(rules), 0, self.human.output())
+                self.assertIn(words, self.human.output())
+                self.assertNotIn(KEY, self.human.output())
+                self.assertNotIn("удержано", self.human.output())
+                self.assertEqual(self.statuses(), ["in-progress", "pending"])
+                self.assertEqual(self.rows("end")[-1]["ended"], "crash")
+                launch, = self.permit()["launches"].values()
+                self.assertEqual((launch["closed"], launch["usd"]), (True, 0))
+                self.assertEqual(self.left()["usd"], self.permit()["usd"])         # сумма разрешения не тронута
+
+    def test_a_repeated_launch_of_dsh_after_a_failure_does_not_ask_for_the_code_again(self):
+        self.dsh.scenario(steps=[{"stderr": "что-то сломалось"}, {"exit": 1}])
+        human = Human(dict(self.YES, **{"Повторить запуск": "повторить"}),
+                      on_ask=lambda q: "Повторить запуск" in q and self.swap(*self.steps(1)))
+        self.assertEqual(self.run_ide(human=human), 0, human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], human.output())
+        self.assertIn("что-то сломалось", human.output())
+        self.assertEqual((len(self.dsh.sessions()), len(self.asked(human))), (2, 1))
+        self.assertEqual([r["ended"] for r in self.rows("end")], ["crash", "done", "done"])
+
+    def test_dsh_writing_outside_the_zone_goes_back_to_dsh(self):
+        self.dsh.scenario(steps=self.steps(1, {"write": ["stray.txt", "x\n"]}))
+        fix = [{"remove": "stray.txt"}, {"say": REPLY.format(n=1)}, {"final": "completed"}]
+        human = Human(dict(self.YES, **{"не твои правки": "да"}),
+                      on_ask=lambda q: "не твои правки" in q and self.swap(*fix))
+        prompts = []
+        with self.spy(prompts):
+            self.assertEqual(self.run_ide(human=human), 0, human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], human.output())
+        self.assertIn("\n  stray.txt\n", human.output())             # человеку показан список
+        self.assertEqual(len(self.dsh.sessions()), 2)
+        self.assertIn("stray.txt", prompts[1])                         # возврат исполнителю называет файл
+        self.assertFalse((self.project / "stray.txt").exists())
+        self.assertEqual(len(self.asked(human)), 1)
+
+    def test_a_launch_without_usage_is_no_data_and_not_zero(self):
+        self.dsh.scenario(steps=self.steps(1, usage=None))
+        self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        first, second = self.permit()["launches"].values()
+        self.assertEqual((first["tokens"], second["tokens"]), (None, 7))
+        left = self.left()
+        self.assertEqual(left["no_data"], 1)
+        self.assertEqual(left["tokens"], self.permit()["tokens"] - 7)
+
+    def test_the_usage_of_dsh_reduces_the_one_permit_it_shares_with_claude_and_costs_no_dollars(self):
+        self.dsh.scenario(steps=self.steps(1, usage=(100, 23)))
+        self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        permit, left = self.permit(), self.left()
+        first, second = permit["launches"].values()
+        self.assertEqual((first["tokens"], second["tokens"]), (123, 7))
+        self.assertEqual((first["usd"], second["usd"]), (0, 0.5))      # у DSH цены нет; у Claude — 0.5 от поддельной программы
+        self.assertEqual(left["tokens"], permit["tokens"] - 130)
+        self.assertEqual(left["usd"], permit["usd"] - 0.5)
+        self.assertEqual((left["runs"], left["no_data"]), (permit["runs"] - 2, 0))   # запуски общие с Claude
+        self.assertGreater(first["seconds"], 0)
+        self.assertLess(left["minutes"], permit["minutes"] - (first["seconds"] + second["seconds"]) / 60 + 1e-6)
+        self.assertNotIn("удержано", self.human.output())
+
+    def killed(self, where):
+        script = self.top / "kill_dsh.py"
+        script.write_text(KILL_DSH, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(script), str(ROOT), str(self.project), self.claude.path, self.dsh.path,
+                            where], capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
+        self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
+
+    def test_an_ide_cut_right_after_the_reply_of_dsh_closes_the_launch_without_dollars(self):
+        self.killed("ответ")
+        saved = json.loads((home.side(str(self.project)) / "reply.json").read_text(encoding="ascii"))
+        self.assertEqual((saved["priced"], saved["usd"], saved["tokens"]), (False, None, 7))
+        self.assertEqual(len(self.rows("end")), 0)                    # запись о конце ещё не сделана
+        self.human = Human(dict(self.YES, **{"Таск 01 в работе": "продолжить"}))
+        self.assertEqual(self.ide(self.human, later=0).run(), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual(len(self.dsh.sessions()), 1)                  # ответ получен и сохранён: второй запуск не нужен
+        self.assertNotIn("удержано", self.human.output())
+        first, _ = self.permit()["launches"].values()
+        self.assertEqual((first["closed"], first["tokens"], first["usd"]), (True, 7, 0))
+        self.assertFalse((home.side(str(self.project)) / "reply.json").exists())
+        self.assertNotIn("priced", self.rows("end")[0])                # журнал прежней формы
+
+    def test_an_ide_cut_in_the_middle_of_a_dsh_launch_holds_no_dollars(self):
+        self.killed("запуск")
+        launch, = self.permit()["launches"].values()
+        self.assertEqual((launch["closed"], launch["usd"]), (False, 0))       # у Claude здесь висел бы весь предел запуска
+        human = Human(dict(self.YES, **{"Таск 01 в работе": "пропустить", "Брать следующий": "нет"}))
+        self.assertEqual(self.ide(human, later=0).run(), 0, human.output())
+        self.assertIn("оборван", human.output())
+        self.assertNotIn("удержано", human.output())
+        self.assertEqual(permits.Permits(home.folder(str(self.project)), run_moves.run_id(self.state())).held(), 0)
+
+    def test_the_stop_button_kills_dsh_and_the_ticket_stays_in_work(self):
+        self.dsh.scenario(steps=[{"child": 1}, {"step_end": {"inputTokens": 5, "outputTokens": 6}}, {"sleep": 60}])
+        stop, codes = threading.Event(), []
+        self.human = Human(self.YES, on_say=lambda text: "шаг завершён" in text and stop.set())
+        built = self.ide(self.human, stop=stop)
+        thread = threading.Thread(target=lambda: codes.append(built.run()), daemon=True)
+        thread.start()
+        thread.join(60)
+        self.assertFalse(thread.is_alive(), self.human.output())
+        self.assertEqual(codes, [130], self.human.output())
+        self.assertTrue(ide_fakes.dies(self.dsh.calls("child")[0]["child"]))
+        end = self.rows("end")[-1]
+        self.assertEqual((end["ended"], end["tokens"], end["usd"]), ("stopped", 11, None))     # расход — что успели
+        self.assertEqual((self.ticket("01")["status"], self.commits("01")), ("in-progress", 0))
+        self.assertEqual((len(self.dsh.sessions()), self.claude.sessions()), (1, []))
+
+    def test_the_key_stays_out_of_claude_and_out_of_the_checks(self):
+        seen = self.top / "seen.txt"
+        (self.project / "check.py").write_text(
+            "import os, pathlib\nif 'DEEPSEEK_API_KEY' in os.environ:\n    pathlib.Path(%r).write_text('seen')\n" % str(seen)
+            + CHECK, encoding="utf-8")
+        git(self.project, "commit", "-qm", "check", "--", "check.py")
+        self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertFalse(seen.exists())                                # проверки посадки ключа не видели
+        rows = self.claude.calls("env")
+        self.assertTrue(rows)
+        self.assertTrue(all("DEEPSEEK_API_KEY" not in row["env"] for row in rows))
+        call, = self.dsh.sessions()
+        self.assertIn("DEEPSEEK_API_KEY", call["env"])                 # DSH его получает; чужих ключей и своей папки — нет
+        self.assertNotIn("SHOPFLOOR_HOME", call["env"])
+
+    def test_a_dsh_launch_is_not_held_back_by_the_subscription_limit_of_claude(self):
+        seen, real = [], engine.Engine._rate_gate
+
+        def gate(built):
+            seen.append(len(self.dsh.sessions()))
+            return real(built)
+        with mock.patch.object(engine.Engine, "_rate_gate", gate):
+            self.assertEqual(self.run_ide(self.YES), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertTrue(seen)                                          # Claude-таск 02 лимит проверил
+        self.assertEqual(set(seen), {1})                               # а запуск DSH её не ждал: до него проверок не было
+
+    def test_the_answer_of_the_human_to_a_blocked_dsh_goes_with_the_whole_task(self):
+        self.dsh.scenario(steps=[{"say": "STATUS: BLOCKED\nBLOCKERS: нужен ключ стенда"}, {"final": "completed"}])
+        prompts = []
+        with self.spy(prompts):
+            self.assertEqual(self.run_ide(dict(self.YES, **{"Агент не может продолжать": "", "Брать следующий": "нет"})),
+                             0, self.human.output())
+            self.assertEqual(self.statuses(), ["in-progress", "pending"])
+            self.swap(*self.steps(1))
+            rules = dict(self.YES, **{"Таск 01 в работе": "продолжить", "Агент не может продолжать": "бери порт 80"})
+            self.assertEqual(self.run_ide(rules), 0, self.human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
+        self.assertEqual(len(prompts), 2)
+        for part in ("Исполнителю таска", "бери порт 80"):             # у DSH нет сессии: ответ идёт заданием целиком
+            self.assertIn(part, prompts[1])
 
 
 class Interrupted(Case):
