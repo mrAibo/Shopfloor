@@ -59,7 +59,7 @@ What is *not* claimed: there is no measured "X% fewer tokens" figure. The extra 
 - [Continue or audit an existing project](#continue-an-existing-project) and [resume after an interruption](#resume-when-an-agent-or-chat-is-interrupted)
 - [Keys are never requested](#keys-passwords-and-access); you only name them
 - [Cost control](#spending-less)
-- [IDE](#ide-build-in-a-window-of-its-own): the same build in its own window, without a chat (in development)
+- [Shopfloor Studio](#shopfloor-studio-build-in-a-window-of-its-own): the same build in its own window, without a chat (in development)
 
 <p align="center">
   <a href="assets/dashboard-31-desktop.png"><img src="assets/dashboard-31-desktop.png" width="650" alt="Dashboard 3.1, desktop layout using synthetic data"></a>
@@ -173,7 +173,7 @@ Without `-g` the skill is installed into the current project folder only.
 
 ## How to use it
 
-This part is about the skill in the chat. To build in a separate window, see the [IDE](#ide-build-in-a-window-of-its-own).
+This part is about the skill in the chat. To build in a separate window, see [Shopfloor Studio](#shopfloor-studio-build-in-a-window-of-its-own).
 
 Open your agent in the folder of the future project and type:
 
@@ -239,11 +239,11 @@ In **Codex** every scenario is one pass: there is no second chat. Watch progress
 
 ---
 
-## IDE: build in a window of its own
+## Shopfloor Studio: build in a window of its own
 
-Shopfloor works in two ways. Both share the same rules, requirements and checks.
+Shopfloor works in two ways: the skill in the chat, and Shopfloor Studio, a program of its own. Both share the same rules, requirements and checks. The window and the documents still call Studio “IDE”.
 
-| | Skill in the chat | IDE |
+| | Skill in the chat | Shopfloor Studio |
 |---|---|---|
 | Where | A Claude Code, Codex or Cursor chat | A program of its own, a page in the browser |
 | Started with | `/shopfloor <idea>` | `ide/serve.py` |
@@ -252,20 +252,34 @@ Shopfloor works in two ways. Both share the same rules, requirements and checks.
 | Models | Whatever your agent has | Only Claude through Claude Code for now |
 | State | Stable release | In development, branch `ide`, window in Russian only |
 
-<p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="The IDE before a build: ticket table with models, limits and feed; demonstration data"></p>
+<p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio before a build: ticket table with models, limits and feed; demonstration data"></p>
 <p align="center"><sub>The plan before a build · demonstration data</sub></p>
 
-### What the IDE needs
+### Why Studio exists
+
+In the chat, one agent both runs the build and watches over the rules. In a long build its context grows, and it can skip an important step. In Studio an ordinary program keeps the order; the model only writes code and answers questions.
+
+- **The model's word is not enough.** “Done” means nothing until Studio has run the check itself. Studio also makes the commit.
+- **Stray changes show at once.** After every ticket Studio compares which files changed, and shows you edits outside the ticket's zone.
+- **You decide what matters.** A paid launch, the plan and the final acceptance wait for your button.
+- **Running the build costs no tokens.** Only the model's own work does; how much this saves has not been measured.
+- **An interruption is not a disaster.** Studio remembers where it stopped and shows the spend and what is left of the limit.
+
+**Which one to choose:** the skill in the chat if you need the stable version, Codex or Cursor. Studio if you want the whole build in one window and accept a version in development.
+
+**Planned, not working yet:** driving Studio from a chat with Claude Code, Codex or another agent. It will be able to start a build, follow it and read the result as a second pair of eyes. That helps more when the second agent runs on a different model. The decisions stay with you.
+
+### What Studio needs
 
 - [Python](https://www.python.org/downloads) 3.11 or newer and [Git](https://git-scm.com/downloads) with your name and email set.
-- Claude Code, signed in: `claude auth login`. A subscription is enough; the IDE has no field for a key.
+- Claude Code, signed in: `claude auth login`. A subscription is enough; Studio has no field for a key.
 - The repository itself: `npx skills add` installs only the skill. Get the `ide` branch:
 
 ```bash
 git clone -b ide https://github.com/mrAibo/Shopfloor.git
 ```
 
-### Your first build in the IDE
+### Your first build in Studio
 
 The button names are given as they appear in the window, with a translation.
 
@@ -280,15 +294,15 @@ The button names are given as they appear in the window, with a translation.
 3. **Task.** Describe in your own words what to build, choose the planner and press «Начать планирование» (start planning). The model starts only after you allow the limits: number of launches, minutes, tokens and hours.
 4. **Questions and plan.** Answer the cards, then approve the specification and the plan. You can send the plan back with a remark.
 5. **Build.** The table shows which model does which ticket; you can change it for a ticket that has not started. Press «Начать сборку» (start the build) and choose: «Авто» (auto) runs the project's code without asking, «Спрашивать» (ask) asks first.
-6. **Result.** The IDE runs the review and the acceptance itself and asks whether you accept the result. Then it shows a report: what was done for each requirement, what is left and how to start the project.
+6. **Result.** Studio runs the review and the acceptance itself and asks whether you accept the result. Then it shows a report: what was done for each requirement, what is left and how to start the project.
 
 ### Stopping, limits and failures
 
 - **Stop:** the «Остановить» (stop) button or Ctrl+C in the terminal. Closing the tab does not stop the build. Run the same command again and press «Продолжить» (continue): finished work is kept.
 - **Spend:** every model launch costs money or uses your subscription limit. The window shows the spend, a forecast and what is left of the limit, and asks when less than your reserve remains. Limits are soft: one launch can exceed what is left.
 - **A ticket failed or acceptance did not pass:** «Вернуть в очередь» (return to the queue) gives the ticket another try, «Сдать с оговорками» (finish with reservations) ends the build as it is. Both need your own words.
-- **«state.js только что менял кто-то другой»:** something other than the IDE changed the run recently. Wait five minutes.
-- **A project it refuses:** the copy of Shopfloor the IDE itself runs from.
+- **«state.js только что менял кто-то другой»:** something other than Studio changed the run recently. Wait five minutes.
+- **A project it refuses:** the copy of Shopfloor Studio itself runs from.
 - **Safety:** the project's code runs on your computer. Files outside the project and the network are not fully closed off.
 
 All questions, the limits of the protection and the way without a browser (in Russian): [docs/ide/engine.md](docs/ide/engine.md). Plans: [docs/ide-brief.md](docs/ide-brief.md). What changed: [CHANGELOG.md](CHANGELOG.md).
@@ -691,7 +705,7 @@ skills/shopfloor/
 └── tools/
     └── ap.py                   build bookkeeping: state, dashboard, server — one command per event
 
-ide/                             ← the IDE: build in a window (`serve.py`) or in the console (`run.py`)
+ide/                             ← Shopfloor Studio: build in a window (`serve.py`) or in the console (`run.py`)
 docs/shopfloor/design.md         ← why it's built this way, with measurements
 tools/measure-run.py             ← measuring a real run from Claude Code logs
 CHANGELOG.md                     ← what's new, by version
