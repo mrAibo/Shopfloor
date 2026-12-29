@@ -26,6 +26,7 @@ window.STRINGS = {
   landed: "Сборка сдана",
   landedWith: "Сборка сдана с оговорками",
   sameModel: "Проверено той же моделью: код писала и проверяла Claude.",
+  byDeepseek: ["Код тасков ", " писал DeepSeek, проверяла Claude."],
   report: "Отчёт о сдаче",
   landedByWords: "Сдано твоими словами:",
   ticketDone: "Что сделано",

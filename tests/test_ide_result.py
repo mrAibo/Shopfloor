@@ -194,6 +194,11 @@ class Ticket(Case):
                          [("R01", "done", ""), ("R02", "in-ticket", "таск 02 провален"), ("R03", "placeholder", "цену пришлёт")])
         self.assertEqual((found["empty"], found["start"]), (["A", "B"], ""))
         self.assertNotIn(BAIT, json.dumps(found))
+        self.assertEqual(found["deepseek"], [])
+        with run_core.change(str(self.base)) as state:                 # в списке — только посаженные
+            for tk in state["tickets"]:
+                tk["routing"] = {"provider": "deepseek"}
+        self.assertEqual(views.report(self.project)["deepseek"], ["01"])
 
 
 class Open(unittest.TestCase):
@@ -560,7 +565,7 @@ PAGE = window.DOM.replace("  const out = {}, past", """  Node.prototype.showModa
   const out = {}, past""", 1).replace("""  console.log(JSON.stringify(out));""", """
   const press = async (box, text) => { await box.querySelectorAll("button").find((b) => b.textContent === text).on.click(); await wait(); };
   const report = {requirements: [{id: "R01", quote: "<b>раз</b>", status: "done", why: ""}, {id: "R02", quote: "два", status: "placeholder", why: "цена"},
-    {id: "R03", quote: "три", status: "in-ticket", why: ""}, {id: "R04", quote: "четыре", status: "dropped", why: "не надо"}], empty: ["SMTP"], start: "py x", by_user: ""};
+    {id: "R03", quote: "три", status: "in-ticket", why: ""}, {id: "R04", quote: "четыре", status: "dropped", why: "не надо"}], empty: ["SMTP"], start: "py x", by_user: "", deepseek: []};
   tab = await open([], {running: false, tickets: [{...row, status: "failed"}], limits: {runs: 9, minutes: 60, tokens: 100, usd: 5, hours: 24}, report});
   out.report = tab.get("report").textContent + tab.get("report-title").textContent + tab.get("report-body").textContent;
   out.drops = tab.get("report-body").querySelectorAll("button").length;

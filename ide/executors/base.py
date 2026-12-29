@@ -1,4 +1,5 @@
 """Договор исполнителя (spec §5): задание, итог, разбор ответа по `prompts/executor.md`."""
+import os
 import re
 import shutil
 import sys
@@ -6,8 +7,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "shopfloor" / "tools"))
 
 from permits import Usage  # noqa: E402
+from run_core import redact_secrets  # noqa: E402
 
 # ответы на вопрос о разрешении (spec §4.10): консоль возвращает один из них
 YES, ALWAYS, NO = "да", "да, до конца сборки", "нет"
@@ -74,12 +77,33 @@ class Probe(NamedTuple):
 class Executor:
     """Адаптер: `probe(root)`, `command(task, launch)`,
     `run(task, launch, ask, feed, stop, choose, survey, opened, on_rate)`, `usage(event)`, `outcome(events)`.
-    `find(имя)` — поиск программы."""
+    `find(имя)` — поиск программы. `priced` — у запуска есть цена в долларах: нет (DSH) — разрешение их не удерживает."""
 
     name = ""
+    priced = True
 
     def __init__(self, find=None):
         self.find = find or shutil.which
+
+
+def visible(text):
+    """Управляющие знаки — видимыми: команда на экране не может спрятать часть себя."""
+    return "".join(c if c.isprintable() or c == "\n" else repr(c)[1:-1] for c in str(text))
+
+
+def brief(text):
+    """Одна короткая строка ленты без значений секретов."""
+    return visible(" ".join(redact_secrets(str(text))[0].split()))[:200]
+
+
+def planted(path, root):
+    """Программа из текущей папки или из проекта — чужой файл (Windows ищет и в текущей папке)."""
+    if os.path.dirname(os.path.normcase(path)) == os.path.normcase(os.getcwd()):
+        return True
+    if not root:
+        return False
+    top = os.path.join(os.path.normcase(os.path.realpath(root)), "")
+    return any(os.path.normcase(p).startswith(top) for p in (path, os.path.realpath(path)))
 
 
 STATUS = re.compile(r"^[ \t>*_`#-]*STATUS[*_`]*[ \t]*:[ \t*_`]*(DONE_WITH_CONCERNS|DONE|BLOCKED|NEEDS_CONTEXT)\b"

@@ -717,6 +717,15 @@ class Killed(Case):
                      "python todo.py --file e.json add x\npython todo.py list"):
             self.assertIn(part, question)
 
+    def test_the_question_and_the_end_name_the_tickets_of_deepseek(self):
+        self.turns(CLEAN, SEEN, ASKED)
+        self.rules["Принять сдачу?"] = review.ACCEPT
+        with mock.patch.object(engine, "by_deepseek", return_value=["01", "03"]):
+            self.done(self.work("build"))
+        self.assertIn("Код тасков 01, 03 писал DeepSeek", self.cards("Принять сдачу")[-1]["question"])
+        self.assertIn("Код тасков 01, 03 писал DeepSeek", self.output())
+        self.assertNotIn("той же моделью", self.output())
+
     def test_manual_waits_for_the_button_with_the_report(self):
         tries = [*LAND[:-1], ap("finish --result готово"), ap('ask accept --note "принять сдачу"'), ap("answered"),
                  ap("finish --result готово"), said()]
@@ -842,6 +851,8 @@ PAGE = window.DOM.replace("""  console.log(JSON.stringify(out));""", """
   out.landed = {off: tab.get("landed").hidden, text: tab.get("landed").textContent};
   tab = await open([], {phase: "task", running: false, checks: [], landed: {...landed, caveats: ["осталось <i>одно</i>"]}});
   out.caveats = tab.get("landed").textContent;
+  tab = await open([], {phase: "task", running: false, checks: [], landed, report: {requirements: [], empty: [], start: "", by_user: "", deepseek: ["01", "03"]}});
+  out.deepseek = tab.get("landed").textContent;
   tab = await open([], {running: false, landed: null, tickets: [{...row, status: "done"}], limits: {runs: 9, minutes: 60, tokens: 100, usd: 5, hours: 24},
                         waiting: {kind: "accept", note: "принять", since: "t", here: true}});
   out.done = {launch: tab.get("launch").hidden, go: tab.get("go").textContent, landed: tab.get("landed").hidden, waiting: tab.get("waiting").textContent};
@@ -871,6 +882,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("оговорк", seen["landed"]["text"])
         for part in ("Сборка сдана с оговорками", "осталось <i>одно</i>"):
             self.assertIn(part, seen["caveats"])
+        self.assertIn("Код тасков 01, 03 писал DeepSeek, проверяла Claude.", seen["deepseek"])
+        self.assertNotIn("той же моделью", seen["deepseek"])
         done = seen["done"]
         self.assertEqual((done["launch"], done["go"], done["landed"], done["card"]), (False, "Продолжить", True, True))
         self.assertIn("откроется здесь карточкой", done["waiting"])

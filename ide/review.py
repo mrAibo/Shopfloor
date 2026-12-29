@@ -650,7 +650,10 @@ def _accepted(e):
         if secret:
             e.say(ui.CANNOT_ACCEPT)
         unrun = e.book.get("unrun")                            # прямо в вопросе: отчёт читают не до конца
-        ask = ui.UNRUN % tuple(unrun) + "\n\n" + ui.ACCEPT_ASK if unrun else ui.ACCEPT_ASK
+        others = engine.by_deepseek(state)
+        ask = ui.ACCEPT_DEEPSEEK_ASK % ", ".join(others) if others else ui.ACCEPT_ASK
+        if unrun:
+            ask = ui.UNRUN % tuple(unrun) + "\n\n" + ask
         words = e.human.approve(ask, None if secret else ACCEPT, docs)
         if words != ACCEPT or secret:
             manifest_guard.heard(e.project, words)
@@ -714,7 +717,12 @@ def _close(e):
         failed = run_core.redact_secrets(str(exc))[0]
     e.journal.add("landed", run=e.book["run"])
     _drop_books(e)
-    e.say(ui.LANDED_WITH_WORDS if (_read(e).get("landedWith") or {}).get("byUser") else ui.LANDED)
+    state = _read(e)
+    others = engine.by_deepseek(state)
+    if (state.get("landedWith") or {}).get("byUser"):
+        e.say(ui.LANDED_WITH_WORDS)
+    else:
+        e.say(ui.LANDED_DEEPSEEK % ", ".join(others) if others else ui.LANDED)
     if failed:
         raise engine.Stop(ui.LAST_COMMIT_FAILED % failed)
 
