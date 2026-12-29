@@ -1187,6 +1187,29 @@ class DeepSeek(Case):
         self.assertIsInstance(self.engine.executor, claude_exec.Claude)     # вход, планирование, ревью — по-прежнему Claude
         self.assertEqual(sum(self.ASK in q for q in self.human.asked), 1)
 
+    def test_dsh_without_a_report_gets_one_follow_up_then_the_question_then_lands(self):
+        silent = [s for s in self.steps(1) if "say" not in s]          # ход завершён, блока STATUS: нет
+        self.swap(*silent)
+        prompts = []
+        human = Human({**self.YES, "не по договору": "ответь по форме"},
+                      on_ask=lambda q: "не по договору" in q and self.swap(*self.steps(1)))
+        with self.spy(prompts):
+            self.assertEqual(self.run_ide(human=human), 0, human.output())
+        self.assertEqual(self.statuses(), ["done", "done"], human.output())
+        self.assertEqual(len(self.dsh.sessions()), 3)
+        first = next(p for p in prompts if "Таск 01." in p)
+        self.assertEqual(len([p for p in prompts if "Таск 01." in p]), 3)
+        again = [p for p in prompts if "Таск 01." in p][1]
+        self.assertIn("верни отчёт по договору", again)               # просьба вернуть отчёт
+        self.assertNotIn("верни отчёт по договору", first)
+        self.assertIn(first.splitlines()[0], again)                    # задание — таск целиком
+        self.assertIn("Исполнителю таска", again)
+        self.assertIn("src/t1/", again)
+        self.assertEqual(sum("не по договору" in q for q in human.asked), 1)
+        self.assertEqual(sum(self.ASK in q for q in human.asked), 1)
+        self.assertEqual(self.commits("01"), 1)
+        self.assertEqual(self.prompts("01"), [])                       # Claude этого таска не видел
+
     def test_a_closed_model_name_on_a_deepseek_route_is_refused(self):
         self.set_route(1, provider="deepseek", model="claude-opus-5", effort="high", reason="x")
         self.assertEqual(self.run_ide(self.YES), 1, self.human.output())
