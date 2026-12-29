@@ -847,6 +847,25 @@ class Turns(Case):
         outcome = self.run_task(steps=[SHELL, {"result": {}}, {"sleep": 1.5}, SHELL_DONE, SAID, LAST])
         self.assertEqual((outcome.ended, outcome.reply.files, outcome.usage.usd), ("done", ("b.py",), 0.5))
 
+    def waiting(self):
+        return [line for line in self.lines if "жду фоновую команду" in line]
+
+    def test_the_feed_says_once_that_a_background_command_is_awaited(self):
+        self.short(SHELL_WAIT=120)
+        self.run_task(steps=[SHELL, {"result": {}}, {"sleep": 1.5}, SHELL_DONE, SAID, LAST])
+        self.assertEqual(self.waiting(), ["Ход кончен, жду фоновую команду (не дольше 2 мин)"])
+
+    def test_the_feed_says_it_again_for_the_next_background_command(self):
+        self.short(SHELL_WAIT=60)
+        self.run_task(steps=[SHELL, {"result": {}}, {"sleep": 1.5}, SHELL_DONE, SHELL, {"result": {}},
+                             {"sleep": 1.5}, SHELL_DONE, SAID, LAST])
+        self.assertEqual(len(self.waiting()), 2, self.lines)
+
+    def test_no_background_command_no_waiting_line(self):
+        self.short()
+        self.run_task(steps=[{"result": {}}])
+        self.assertEqual(self.waiting(), [])
+
     def test_a_server_that_never_ends_does_not_hang_the_run(self):
         for patches in ({"SHELL_WAIT": 1}, {"SHELL_WAIT": 60, "TIME_LIMIT": 3}):
             with self.subTest(patches):

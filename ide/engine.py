@@ -182,6 +182,7 @@ class Engine:
         self.auto = None                         # выбор на карточке согласия: «Авто» — True; None — согласия не было
         self.pause = 2.0                         # между повторами при занятом state.lock
         self.seen = self.armed = self.consent = self.permits = self.run_id = None
+        self.deps = frozenset()                    # файлы зависимостей, на которые дано согласие
         self.own = []                            # отпечатки state.js, записанные самой IDE (копия state.sha)
         self.before = []                         # state.sha, каким его оставил прошлый запуск IDE
         self.concerns, self.spent, self.why = [], [], {}
@@ -706,16 +707,22 @@ class Engine:
     def _agree(self, lines):
         if any(run_core.mask_secrets(line) != line for line in lines):
             raise Stop(ui.SECRET_IN_CHECK)
-        found = [n for n in sorted(os.listdir(self.project)) if DEPENDENCIES.fullmatch(n)]
+        found = self._deps()
         answer = self.human.ask(CONSENT % (", ".join(found) or ui.NO_DEPS), [ui.AUTO, ui.ASK_MODE, ui.NO])
         if answer not in (ui.AUTO, ui.ASK_MODE):
             raise Stop(ui.NO_CONSENT + ("" if answer else ui.CONSOLE_ONLY))
         self.consent, self.pressed, self.auto = watch.approval(lines), True, answer == ui.AUTO
+        self.deps = frozenset(found)
         self.agreed[self._agreement(lines)] = self.auto
+
+    def _deps(self):
+        """Файлы зависимостей в корне проекта сейчас."""
+        return tuple(n for n in sorted(os.listdir(self.project)) if DEPENDENCIES.fullmatch(n))
 
     def _agreement(self, lines):
         """На что человек сказал «да»: то же самое в этом окне второй раз не спрашивается."""
-        return (self.run_id, watch.approval(lines), tuple(rights.project_rules(self.project).allow), self.billing)
+        return (self.run_id, watch.approval(lines), tuple(rights.project_rules(self.project).allow), self.billing,
+                self._deps())
 
     # ── вход и лимит подписки ──
 
@@ -786,6 +793,7 @@ class Engine:
         key = self._agreement(lines)
         if key in self.agreed:
             self.consent, self.pressed, self.auto = watch.approval(lines), True, self.agreed[key]
+            self.deps = frozenset(self._deps())
             self.say(ui.SAME_CONSENT)
             self._dsh_gate(state, dsh)
             return
@@ -821,9 +829,13 @@ class Engine:
         if self.consent is None:                       # начали с открытой карточки: согласие — перед первым кодом модели
             return self._consent(state)
         lines = watch.check_lines(self.base, state)
+        fresh = [n for n in self._deps() if n not in self.deps]
+        if fresh:
+            self.say(ui.DEPS_NEW % ", ".join(fresh))
         if watch.approval(lines) != self.consent:
             self.say(ui.CHECKS_CHANGED)
             self._say_lines(lines)
+        if fresh or watch.approval(lines) != self.consent:
             self._agree(lines)
 
     def _permit(self):

@@ -997,6 +997,60 @@ class Landing(Case):
         self.assertEqual(self.statuses(), ["done", "pending"], human.output())
         self.assertEqual(sum("Согласен" in q for q in human.asked), 2)
 
+    def plant_deps(self, answers, change=None, before=None):
+        """Согласие дано; после таска 01 в корне меняется набор файлов зависимостей → Human."""
+        with open(self.project / ".gitignore", "a", encoding="utf-8") as f:     # чистое дерево не мешает таску 02
+            f.write("requirements.txt\n")
+        git(self.project, "commit", "-qm", "ignore deps", "--", ".gitignore")
+        if before:
+            (self.project / "requirements.txt").write_text("a\n", encoding="utf-8")
+
+        def say(text):
+            if "таск 01 посажен" in text:
+                (change or (lambda: (self.project / "requirements.txt").write_text("b\n", encoding="utf-8")))()
+        human = Human({"Согласен": answers}, on_say=say)
+        return human, self.run_ide(human=human)
+
+    def test_a_new_dependency_file_asks_for_consent_again_by_name(self):
+        for answer in ("Спрашивать", "Авто"):
+            with self.subTest(answer):
+                self.setUp()
+                human, code = self.plant_deps(["Спрашивать", answer])
+                self.assertEqual(code, 0, human.output())
+                self.assertEqual(self.statuses(), ["done", "done"])
+                asked = [q for q in human.asked if "Согласен" in q]
+                self.assertEqual(len(asked), 2)
+                self.assertNotIn("requirements.txt", asked[0])
+                self.assertIn("requirements.txt", asked[1])
+                self.assertIn("Появился файл зависимостей: requirements.txt", human.output())
+
+    def test_no_to_the_new_dependency_file_stops_the_build(self):
+        human, code = self.plant_deps(["Спрашивать", "нет"])
+        self.assertEqual(code, 1, human.output())
+        self.assertEqual(self.statuses(), ["done", "pending"])
+
+    def test_a_dependency_file_changed_or_removed_does_not_ask_again(self):
+        for name, change in (("changed", None), ("removed", lambda: (self.project / "requirements.txt").unlink())):
+            with self.subTest(name):
+                self.setUp()
+                human, code = self.plant_deps(["Спрашивать"], change, before=True)
+                self.assertEqual(code, 0, human.output())
+                self.assertEqual(sum("Согласен" in q for q in human.asked), 1)
+                self.assertNotIn("Появился файл зависимостей", human.output())
+
+    def test_a_restarted_window_asks_again_when_the_dependency_set_differs(self):
+        self.plan({1: [[{"result": {"result": "STATUS: BLOCKED\nBLOCKERS: нет"}}]], 2: [work(2)]})
+        agreed, asked = {}, []
+        for turn in range(3):
+            if turn == 2:
+                (self.project / "requirements.txt").write_text("a\n", encoding="utf-8")
+            human = Human({"Таск 01 в работе": "пропустить", "не может продолжать": None, "Брать": "нет"})
+            built = self.ide(human)
+            built.agreed = agreed
+            built.run()
+            asked.append(sum("Согласен" in q for q in human.asked))
+        self.assertEqual(asked, [1, 0, 1], human.output())
+
     def test_the_window_asks_for_consent_again_only_when_something_changed(self):
         self.plan({1: [[{"result": {"result": "STATUS: BLOCKED\nBLOCKERS: нет"}}]], 2: [work(2)]})
         agreed, asked = {}, []
