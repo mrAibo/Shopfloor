@@ -59,6 +59,7 @@ Was **nicht** behauptet wird: Eine gemessene Zahl „X % weniger Tokens“ gibt 
 - [Ein vorhandenes Projekt fortsetzen oder prüfen](#ein-vorhandenes-projekt-weiterentwickeln) und [nach einem Abbruch fortsetzen](#fortsetzen-wenn-ein-agent-oder-chat-unterbrochen-wurde)
 - [Schlüssel werden nie verlangt](#schlüssel-passwörter-und-zugänge), du nennst sie nur
 - [Kostenkontrolle](#sparsamer-arbeiten)
+- [Shopfloor Studio](#shopfloor-studio-bauen-in-einem-eigenen-fenster): derselbe Bau in einem eigenen Fenster, ohne Chat (in Entwicklung)
 
 <p align="center">
   <a href="assets/dashboard-31-desktop.png"><img src="assets/dashboard-31-desktop.png" width="650" alt="Dashboard 3.1, Desktop-Layout mit synthetischen Daten"></a>
@@ -171,6 +172,8 @@ Ohne `-g` wird der Skill nur in den aktuellen Projektordner installiert.
 
 ## So benutzt du es
 
+Hier geht es um den Skill im Chat. Den Bau in einem eigenen Fenster führt [Shopfloor Studio](#shopfloor-studio-bauen-in-einem-eigenen-fenster).
+
 Öffne deinen Agenten im Ordner des künftigen Projekts und tippe:
 
 ```
@@ -232,6 +235,76 @@ Fragen kommen in **Runden**: mehrere auf einmal, nummeriert, jeweils mit der Ant
 | **Nach einer Pause oder einem abgebrochenen Chat weitermachen** | — | Neuer Chat im selben Ordner: `/shopfloor` — macht an derselben Stelle weiter |
 
 In **Codex** ist jedes Szenario ein Durchgang, ohne zweiten Chat. Den Fortschritt zeigt das Dashboard, das der Agent selbst öffnet; am Ende kommt ein Bericht in einfachen Worten.
+
+---
+
+## Shopfloor Studio: Bauen in einem eigenen Fenster
+
+Shopfloor arbeitet auf zwei Arten: als Skill im Chat und als Shopfloor Studio, ein eigenes Programm. Regeln, Anforderungen und Prüfungen sind dieselben. Im Fenster und in den Dokumenten heißt Studio noch „IDE“.
+
+| | Skill im Chat | Shopfloor Studio |
+|---|---|---|
+| Wo | Chat in Claude Code, Codex oder Cursor | Eigenes Programm, Seite im Browser |
+| Start mit | `/shopfloor <Idee>` | `ide/serve.py` |
+| Wer den Bau führt | Der Agent im Chat | Das Programm: Es gibt dem Modell die Tasks, prüft und committet |
+| Was du entscheidest | Du antwortest im Chat | Du drückst Knöpfe auf Karten |
+| Modelle | Was dein Agent bietet | Vorerst nur Claude über Claude Code |
+| Stand | Stabile Version | In Entwicklung, Branch `ide`, Fenster nur auf Russisch |
+
+<p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio vor dem Bau: Task-Tabelle mit Modellen, Grenzen und Verlauf; Demonstrationsdaten"></p>
+<p align="center"><sub>Der Plan vor dem Bau · Demonstrationsdaten</sub></p>
+
+### Wozu es Studio gibt
+
+Im Chat führt ein und derselbe Agent den Bau und achtet auch auf die Regeln. Bei einem langen Bau wächst sein Kontext, und er kann einen wichtigen Schritt auslassen. In Studio hält ein gewöhnliches Programm die Reihenfolge ein; das Modell schreibt nur Code und beantwortet Fragen.
+
+- **Das Wort des Modells reicht nicht.** „Fertig“ zählt erst, wenn Studio die Prüfung selbst ausgeführt hat. Auch den Commit macht Studio.
+- **Fremde Änderungen fallen sofort auf.** Nach jedem Task vergleicht Studio, welche Dateien sich geändert haben, und zeigt dir Änderungen außerhalb der Zone des Tasks.
+- **Wichtiges entscheidest du.** Ein bezahlter Start, der Plan und die Abnahme warten auf deinen Knopf.
+- **Das Führen des Baus kostet keine Tokens.** Nur die Arbeit des Modells kostet welche; wie viel das spart, wurde nicht gemessen.
+- **Ein Abbruch ist nicht schlimm.** Studio merkt sich, wo es aufgehört hat, und zeigt den Verbrauch und den Rest des Limits.
+
+**Was du wählen solltest:** den Skill im Chat, wenn du die stabile Version, Codex oder Cursor brauchst. Studio, wenn du den ganzen Bau in einem Fenster sehen willst und eine Version in Entwicklung akzeptierst.
+
+**Geplant, funktioniert noch nicht:** Studio aus einem Chat mit Claude Code, Codex oder einem anderen Agenten steuern. Er kann dann einen Bau starten, ihn verfolgen und das Ergebnis als zweites Paar Augen lesen. Das hilft mehr, wenn der zweite Agent mit einem anderen Modell arbeitet. Die Entscheidungen bleiben bei dir.
+
+### Was Studio braucht
+
+- [Python](https://www.python.org/downloads) 3.11 oder neuer und [Git](https://git-scm.com/downloads) mit deinem Namen und deiner E-Mail.
+- Claude Code mit Anmeldung: `claude auth login`. Ein Abo reicht, ein Feld für Schlüssel hat Studio nicht.
+- Das Repository selbst: `npx skills add` installiert nur den Skill. Hol dir den Branch `ide`:
+
+```bash
+git clone -b ide https://github.com/mrAibo/Shopfloor.git
+```
+
+### Der erste Bau in Studio
+
+Die Knöpfe stehen hier so, wie sie im Fenster heißen, mit Übersetzung.
+
+1. **Starte Studio** in einem normalen Terminal (PowerShell, cmd, Terminal). Der Projektordner muss existieren und darf leer sein:
+
+   ```bash
+   python Shopfloor/ide/serve.py --project "PFAD ZUM PROJEKT"
+   ```
+
+   Der Browser öffnet sich von selbst. Wenn nicht, beende Studio und starte es mit `--url`: Dann wird die vollständige Adresse ausgegeben. Sie enthält den Zugangsschlüssel zum Fenster, gehört also nicht in Chats oder Screenshots.
+2. **Erste Prüfung.** Das Fenster zeigt, was fehlt und was zu tun ist. Das Git-Repository legt ein Knopf an.
+3. **Aufgabe.** Beschreibe mit eigenen Worten, was gebaut werden soll, wähle den Planer und drücke «Начать планирование» (Planung starten). Das Modell startet erst, wenn du die Grenzen erlaubst: Zahl der Starts, Minuten, Tokens und Stunden.
+4. **Fragen und Plan.** Beantworte die Karten, dann gib Spezifikation und Plan frei. Den Plan kannst du mit einer Anmerkung zurückgeben.
+5. **Bau.** Die Tabelle zeigt, welches Modell welchen Task übernimmt; bei einem nicht begonnenen Task kannst du es ändern. Drücke «Начать сборку» (Bau starten) und wähle: «Авто» (automatisch) führt den Code des Projekts ohne Rückfrage aus, «Спрашивать» (fragen) fragt vorher.
+6. **Ergebnis.** Review und Abnahme macht Studio selbst und fragt, ob du das Ergebnis annimmst. Danach zeigt es einen Bericht: was zu jeder Anforderung erledigt ist, was offen bleibt und wie das Projekt gestartet wird.
+
+### Anhalten, Grenzen und Fehlschläge
+
+- **Anhalten:** Knopf «Остановить» (anhalten) oder Strg+C im Terminal. Ein geschlossener Tab hält den Bau nicht an. Starte denselben Befehl wieder und drücke «Продолжить» (fortsetzen): Erledigtes bleibt erhalten.
+- **Verbrauch:** Jeder Modellstart kostet Geld oder zählt auf das Limit deines Abos. Das Fenster zeigt Verbrauch, Prognose und Rest des Limits und fragt, wenn weniger als deine Reserve übrig ist. Die Grenzen sind weich: Ein Start kann den Rest überschreiten.
+- **Ein Task ist gescheitert oder die Abnahme nicht bestanden:** «Вернуть в очередь» (zurück in die Warteschlange) gibt dem Task einen neuen Versuch, «Сдать с оговорками» (mit Vorbehalt abschließen) beendet den Bau so, wie er ist. Beides braucht deine eigenen Worte.
+- **«state.js только что менял кто-то другой»:** Etwas anderes als Studio hat den Lauf gerade geändert. Warte fünf Minuten.
+- **Welches Projekt Studio ablehnt:** die Kopie von Shopfloor, aus der es selbst läuft.
+- **Sicherheit:** Der Code des Projekts läuft auf deinem Rechner. Dateien außerhalb des Projekts und das Netz sind nicht vollständig gesperrt.
+
+Alle Fragen, die Grenzen des Schutzes und der Weg ohne Browser (auf Russisch): [docs/ide/engine.md](docs/ide/engine.md). Pläne: [docs/ide-brief.md](docs/ide-brief.md). Was neu ist: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -631,6 +704,7 @@ skills/shopfloor/
 └── tools/
     └── ap.py                   Buchführung des Baus: Zustand, Dashboard, Server — ein Befehl pro Ereignis
 
+ide/                             ← Shopfloor Studio: Bau im Fenster (`serve.py`) oder in der Konsole (`run.py`)
 docs/shopfloor/design.md         ← warum es so gebaut ist, mit Messungen
 tools/measure-run.py             ← Messung eines echten Laufs anhand der Claude-Code-Logs
 CHANGELOG.md                     ← was neu ist, nach Version

@@ -1,8 +1,8 @@
 // Подписи страницы. Английский — такой же файл рядом и строка в index.html.
 window.STRINGS = {
   locale: "ru",
-  title: "Shopfloor — сборка",
-  titleAsk: "● Нужен ответ — Shopfloor",
+  title: "Shopfloor Studio",
+  titleAsk: "● Нужен ответ — Shopfloor Studio",
   noToken: "В адресе нет токена. Открой окно той ссылкой, которую дала программа, или запусти ide/serve.py с --url.",
   lost: "Нет связи с программой: она остановлена или перезапущена. Запусти ide/serve.py и открой новый адрес.",
   retrying: "Связь прервалась, подключаюсь снова…",
