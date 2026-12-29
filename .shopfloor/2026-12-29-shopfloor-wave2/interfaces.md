@@ -54,3 +54,51 @@
 
 - `Engine._agreement(lines)` включает кортеж файлов зависимостей корня проекта; `Engine._reconsent()` сверяет набор с согласованным и при новом файле зовёт `_agree` заново; `ui.DEPS_NEW`.
 - `Claude._converse` пишет в ленту `ui.SHELL_WAITING % минуты` один раз на ожидание.
+
+<!-- built:01 -->
+### Построено: таск 01
+
+executors.for_provider(provider, find=None) -> Executor      # None|"anthropic"→Claude, "deepseek"→Dsh, иное ExecutorError
+executors.PROVIDERS = {"anthropic": "claude", "deepseek": "dsh"}; REGISTRY = {"claude": Claude, "dsh": Dsh}
+Executor.priced = True; Dsh.priced = False; Dsh.VERIFIED = "0.2.2-rc.1"
+Dsh.probe(root=None) -> Probe; Dsh.command(task, launch=None, path=None) -> list
+Dsh.run(task, launch, ask=None, feed=None, stop=None, choose=None, survey=None, opened=None, on_rate=None) -> Outcome
+Dsh.usage(event) -> Usage | None; Dsh.outcome(events, code=0, words="") -> Outcome
+executors.dsh.key_source(root, environ=None) -> "env" | "dotenv" | None
+executors.base.visible(text); brief(text); planted(path, root)   # вынесены из claude.py, там импортируются
+Permits.take(kind, priced=True); Permits.close(launch, usage, free=False, priced=True)
+ide_fakes.FakeDsh(folder): scenario(**plan), calls(key=None), sessions(), find(name); FAKES["dsh"]
+Файлы: ide/executors/dsh.py, ide/executors/__init__.py, ide/executors/base.py, ide/executors/claude.py, ide/permits.py, tests/ide_fakes.py, tests/test_ide_executors_dsh.py, tests/test_ide_executors.py, tests/test_ide_permits.py
+<!-- /built:01 -->
+
+<!-- built:02 -->
+### Построено: таск 02
+
+Engine.find; engine._dsh_ids(state) -> [id]
+Engine._executor_of(tk) -> Executor; Engine._dsh_probe() -> Probe; Engine._dsh_gate(state, probe=None)
+Engine._take(priced=True); Engine._end(ident, launch, outcome, verdict, priced=True)
+Engine._session(ident, task, launch, difficulty=None, executor=None, **hooks)
+Engine.agreed[("dsh", run_id, "env"|"dotenv")] = frozenset(ticket ids)
+reply.json: поле `priced` (bool)
+ui.DSH_KEYS, DSH_SENDS, DSH_NO_ASK, DSH_SANDBOX, DSH_KEY, DSH_MODEL, DSH_USAGE, DSH_ASK, DSH_NO_CONSENT, CODE_GOES_DSH, PLAN_ROW_DSH
+Файлы: ide/engine.py, ide/strings_ru.py, tests/test_ide_engine.py
+<!-- /built:02 -->
+
+<!-- built:03 -->
+### Построено: таск 03
+
+`Engine._deps() -> tuple[str]`; `Engine.deps: frozenset`; `ui.DEPS_NEW = "Появился файл зависимостей: %s. …"`; `ui.SHELL_WAITING = "Ход кончен, жду фоновую команду (не дольше %d мин)"`; `Engine._agreement(lines)` теперь включает `_deps()`.
+Файлы: ide/engine.py, ide/strings_ru.py, ide/executors/claude.py, tests/test_ide_engine.py, tests/test_ide_executors.py
+<!-- /built:03 -->
+
+<!-- built:04 -->
+### Построено: таск 04
+
+Файлы: CHANGELOG.md, docs/ide/engine.md, AGENTS.md, docs/architecture.md, docs/adr/0054-dsh-executor.md
+<!-- /built:04 -->
+
+<!-- built:F1 -->
+### Построено: таск F1
+
+Файлы: tests/test_ide_engine.py
+<!-- /built:F1 -->
