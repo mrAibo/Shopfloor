@@ -21,7 +21,7 @@ import permits  # noqa: E402
 import rights  # noqa: E402
 import shell  # noqa: E402
 from executors.base import (ALWAYS, NO, UNANSWERED, YES, Executor, ExecutorError, Outcome, Probe, Usage,  # noqa: E402
-                            parse_reply)
+                            brief, parse_reply, planted as _planted, visible)
 from model_router import is_allowed_subagent_model, is_opus_model  # noqa: E402
 from run_core import mask_secrets, redact_secrets  # noqa: E402
 
@@ -46,31 +46,11 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", 
 MODEL_FIELDS = ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")
 
 
-def visible(text):
-    """Управляющие знаки — видимыми: команда на экране не может спрятать часть себя."""
-    return "".join(c if c.isprintable() or c == "\n" else repr(c)[1:-1] for c in str(text))
-
-
-def brief(text):
-    """Одна короткая строка ленты без значений секретов."""
-    return visible(" ".join(redact_secrets(str(text))[0].split()))[:200]
-
-
 def _detail(data):
     for key in ("command", "file_path", "notebook_path"):
         if isinstance(data.get(key), str):
             return data[key]
     return json.dumps(data, ensure_ascii=False)
-
-
-def _planted(path, root):
-    """Программа из текущей папки или из проекта — чужой файл (Windows ищет и в текущей папке)."""
-    if os.path.dirname(os.path.normcase(path)) == os.path.normcase(os.getcwd()):
-        return True
-    if not root:
-        return False
-    top = os.path.join(os.path.normcase(os.path.realpath(root)), "")
-    return any(os.path.normcase(p).startswith(top) for p in (path, os.path.realpath(path)))
 
 
 def _check_project(root):

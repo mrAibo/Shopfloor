@@ -17,10 +17,14 @@ import claude_stream  # noqa: E402
 import console  # noqa: E402
 import executors  # noqa: E402
 import permits  # noqa: E402
-from executors import claude  # noqa: E402
+from executors import claude, dsh  # noqa: E402
 
 RUN = "demo|2026-12-25T10:00:00"
 TOKEN = "ghp_" + "a1B2c3D4e5" * 4
+MODULES = {"claude": claude, "dsh": dsh}
+# что у адаптера своё: версия подделки, есть ли выбор модели и усилия, сессия и доллары в итоге
+OWN = {"claude": {"version": "2.1.330", "choices": True, "session": "fake-session-1", "usd": 0.5},
+       "dsh": {"version": "0.2.2-rc.1", "choices": False, "session": None, "usd": None}}
 
 
 class Tty(io.StringIO):
@@ -73,6 +77,8 @@ class Case(unittest.TestCase):
         for name in executors.REGISTRY:
             with self.subTest(name):
                 self.fake = ide_fakes.FAKES[name](self.top / "bin")
+                if name == "dsh":
+                    os.environ["DEEPSEEK_API_KEY"] = "fake-ds-key-0001"      # без ключа dsh не запускается
                 yield name
 
     def replies(self):
@@ -105,10 +111,12 @@ class Common(Case):
     def test_probe_names_the_program_version_login_and_choices(self):
         for name in self.adapters():
             info = self.executor(name).probe()
+            own = OWN[name]
             self.assertEqual((info.problem, info.warnings), (None, ()))
             self.assertEqual(info.path, self.fake.path)
-            self.assertEqual(info.version, "2.1.330")
-            self.assertTrue(info.auth and info.models and info.efforts)
+            self.assertEqual(info.version, own["version"])
+            self.assertTrue(info.auth)
+            self.assertEqual(bool(info.models and info.efforts), own["choices"])    # у DSH имён моделей нет: их не угадывают
             self.assertNotIn("example.invalid", info.auth)           # почта из статуса в консоль не идёт
 
     def test_without_a_launch_or_with_a_used_one_nothing_starts(self):
@@ -135,9 +143,9 @@ class Common(Case):
         for name in self.adapters():
             outcome = self.executor(name).run(self.task(), self.take(), None, self.lines.append, threading.Event())
             self.assertEqual((outcome.ended, outcome.reply.status, outcome.reply.files), ("done", "DONE", ("a.py",)))
-            self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (7, 0.5))
+            self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (7, OWN[name]["usd"]))
             self.assertGreater(outcome.usage.seconds, 0)
-            self.assertEqual(outcome.session, "fake-session-1")
+            self.assertEqual(outcome.session, OWN[name]["session"])
             self.assertEqual(self.fake.calls("prompt")[0]["prompt"], "Сделай таск 01.")
 
 
@@ -469,6 +477,8 @@ class Login(Case):
         self.run_task()
         session, = self.fake.sessions()
         self.assertEqual(session["env"], ["CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"])
+        for call in self.fake.calls("args"):                        # ключ DeepSeek не достаётся ни сессии, ни `--version`
+            self.assertNotIn("DEEPSEEK_API_KEY", call["env"], call["args"])
         self.assertEqual(session["mds"], "1")
         self.assertIn("вход Claude Code", " ".join(self.lines))
 
@@ -871,8 +881,9 @@ class Timing(Case):
                 if how == "stopped":
                     threading.Timer(3, stop.set).start()
                 began = time.monotonic()
-                with mock.patch.object(claude, "TIME_LIMIT", 3 if how == "timeout" else 60), \
-                        mock.patch.object(claude, "GRACE", 0.3), mock.patch.object(claude, "CLOSE_WAIT", 0.3):
+                module = MODULES[name]
+                with mock.patch.object(module, "TIME_LIMIT", 3 if how == "timeout" else 60), \
+                        mock.patch.object(module, "GRACE", 0.3, create=True), mock.patch.object(module, "CLOSE_WAIT", 0.3):
                     outcome = self.executor(name).run(self.task(), self.take(), None, None, stop)
                 self.assertEqual(outcome.ended, how, outcome.text)
                 self.assertLess(time.monotonic() - began, 30)
