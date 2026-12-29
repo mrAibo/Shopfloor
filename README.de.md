@@ -59,6 +59,7 @@ Was **nicht** behauptet wird: Eine gemessene Zahl „X % weniger Tokens“ gibt 
 - [Ein vorhandenes Projekt fortsetzen oder prüfen](#ein-vorhandenes-projekt-weiterentwickeln) und [nach einem Abbruch fortsetzen](#fortsetzen-wenn-ein-agent-oder-chat-unterbrochen-wurde)
 - [Schlüssel werden nie verlangt](#schlüssel-passwörter-und-zugänge), du nennst sie nur
 - [Kostenkontrolle](#sparsamer-arbeiten)
+- [IDE](#ide-bauen-in-einem-eigenen-fenster): derselbe Bau in einem eigenen Fenster, ohne Chat (in Entwicklung)
 
 <p align="center">
   <a href="assets/dashboard-31-desktop.png"><img src="assets/dashboard-31-desktop.png" width="650" alt="Dashboard 3.1, Desktop-Layout mit synthetischen Daten"></a>
@@ -171,6 +172,8 @@ Ohne `-g` wird der Skill nur in den aktuellen Projektordner installiert.
 
 ## So benutzt du es
 
+Hier geht es um den Skill im Chat. Den Bau in einem eigenen Fenster führt die [IDE](#ide-bauen-in-einem-eigenen-fenster).
+
 Öffne deinen Agenten im Ordner des künftigen Projekts und tippe:
 
 ```
@@ -232,6 +235,62 @@ Fragen kommen in **Runden**: mehrere auf einmal, nummeriert, jeweils mit der Ant
 | **Nach einer Pause oder einem abgebrochenen Chat weitermachen** | — | Neuer Chat im selben Ordner: `/shopfloor` — macht an derselben Stelle weiter |
 
 In **Codex** ist jedes Szenario ein Durchgang, ohne zweiten Chat. Den Fortschritt zeigt das Dashboard, das der Agent selbst öffnet; am Ende kommt ein Bericht in einfachen Worten.
+
+---
+
+## IDE: Bauen in einem eigenen Fenster
+
+Shopfloor arbeitet auf zwei Arten. Regeln, Anforderungen und Prüfungen sind dieselben.
+
+| | Skill im Chat | IDE |
+|---|---|---|
+| Wo | Chat in Claude Code, Codex oder Cursor | Eigenes Programm, Seite im Browser |
+| Start mit | `/shopfloor <Idee>` | `ide/serve.py` |
+| Wer den Bau führt | Der Agent im Chat | Das Programm: Es gibt dem Modell die Tasks, prüft und committet |
+| Was du entscheidest | Du antwortest im Chat | Du drückst Knöpfe auf Karten |
+| Modelle | Was dein Agent bietet | Vorerst nur Claude über Claude Code |
+| Stand | Stabile Version | In Entwicklung, Branch `ide`, Fenster nur auf Russisch |
+
+<p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Die IDE vor dem Bau: Task-Tabelle mit Modellen, Grenzen und Verlauf; Demonstrationsdaten"></p>
+<p align="center"><sub>Der Plan vor dem Bau · Demonstrationsdaten</sub></p>
+
+### Was die IDE braucht
+
+- [Python](https://www.python.org/downloads) 3.11 oder neuer und [Git](https://git-scm.com/downloads) mit deinem Namen und deiner E-Mail.
+- Claude Code mit Anmeldung: `claude auth login`. Ein Abo reicht, ein Feld für Schlüssel hat die IDE nicht.
+- Das Repository selbst: `npx skills add` installiert nur den Skill. Hol dir den Branch `ide`:
+
+```bash
+git clone -b ide https://github.com/mrAibo/Shopfloor.git
+```
+
+### Der erste Bau in der IDE
+
+Die Knöpfe stehen hier so, wie sie im Fenster heißen, mit Übersetzung.
+
+1. **Starte sie** in einem normalen Terminal (PowerShell, cmd, Terminal). Der Projektordner muss existieren und darf leer sein:
+
+   ```bash
+   python Shopfloor/ide/serve.py --project "PFAD ZUM PROJEKT"
+   ```
+
+   Der Browser öffnet sich von selbst. Wenn nicht, beende sie und starte mit `--url`: Dann wird die vollständige Adresse ausgegeben. Sie enthält den Zugangsschlüssel zum Fenster, gehört also nicht in Chats oder Screenshots.
+2. **Erste Prüfung.** Das Fenster zeigt, was fehlt und was zu tun ist. Das Git-Repository legt ein Knopf an.
+3. **Aufgabe.** Beschreibe mit eigenen Worten, was gebaut werden soll, wähle den Planer und drücke «Начать планирование» (Planung starten). Das Modell startet erst, wenn du die Grenzen erlaubst: Zahl der Starts, Minuten, Tokens und Stunden.
+4. **Fragen und Plan.** Beantworte die Karten, dann gib Spezifikation und Plan frei. Den Plan kannst du mit einer Anmerkung zurückgeben.
+5. **Bau.** Die Tabelle zeigt, welches Modell welchen Task übernimmt; bei einem nicht begonnenen Task kannst du es ändern. Drücke «Начать сборку» (Bau starten) und wähle: «Авто» (automatisch) führt den Code des Projekts ohne Rückfrage aus, «Спрашивать» (fragen) fragt vorher.
+6. **Ergebnis.** Review und Abnahme macht die IDE selbst und fragt, ob du das Ergebnis annimmst. Danach zeigt sie einen Bericht: was zu jeder Anforderung erledigt ist, was offen bleibt und wie das Projekt gestartet wird.
+
+### Anhalten, Grenzen und Fehlschläge
+
+- **Anhalten:** Knopf «Остановить» (anhalten) oder Strg+C im Terminal. Ein geschlossener Tab hält den Bau nicht an. Starte denselben Befehl wieder und drücke «Продолжить» (fortsetzen): Erledigtes bleibt erhalten.
+- **Verbrauch:** Jeder Modellstart kostet Geld oder zählt auf das Limit deines Abos. Das Fenster zeigt Verbrauch, Prognose und Rest des Limits und fragt, wenn weniger als deine Reserve übrig ist. Die Grenzen sind weich: Ein Start kann den Rest überschreiten.
+- **Ein Task ist gescheitert oder die Abnahme nicht bestanden:** «Вернуть в очередь» (zurück in die Warteschlange) gibt dem Task einen neuen Versuch, «Сдать с оговорками» (mit Vorbehalt abschließen) beendet den Bau so, wie er ist. Beides braucht deine eigenen Worte.
+- **«state.js только что менял кто-то другой»:** Etwas anderes als die IDE hat den Lauf gerade geändert. Warte fünf Minuten.
+- **Welches Projekt sie ablehnt:** die Kopie von Shopfloor, aus der die IDE selbst läuft.
+- **Sicherheit:** Der Code des Projekts läuft auf deinem Rechner. Dateien außerhalb des Projekts und das Netz sind nicht vollständig gesperrt.
+
+Alle Fragen, die Grenzen des Schutzes und der Weg ohne Browser (auf Russisch): [docs/ide/engine.md](docs/ide/engine.md). Pläne: [docs/ide-brief.md](docs/ide-brief.md). Was neu ist: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -631,6 +690,7 @@ skills/shopfloor/
 └── tools/
     └── ap.py                   Buchführung des Baus: Zustand, Dashboard, Server — ein Befehl pro Ereignis
 
+ide/                             ← die IDE: Bau im Fenster (`serve.py`) oder in der Konsole (`run.py`)
 docs/shopfloor/design.md         ← warum es so gebaut ist, mit Messungen
 tools/measure-run.py             ← Messung eines echten Laufs anhand der Claude-Code-Logs
 CHANGELOG.md                     ← was neu ist, nach Version
