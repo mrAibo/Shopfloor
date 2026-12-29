@@ -335,6 +335,7 @@ for step in steps:
         log(child=child.pid)
     elif kind == "close_out":                             # вывод закрыт, а сама программа жива
         sys.stdout.close()
+        os.close(1)
     elif kind == "sleep":
         time.sleep(value)
     elif kind == "deaf":

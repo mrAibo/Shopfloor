@@ -274,7 +274,7 @@ class Timing(Case):
         self.dead()
 
     def test_a_program_that_closes_its_output_and_does_not_exit_is_killed(self):
-        self.fake.scenario(steps=[{"child": True}, step_end(1, 2), FINAL, {"close_out": True}, {"deaf": True}])
+        self.fake.scenario(steps=[step_end(1, 2), FINAL, {"close_out": True}, {"deaf": True}])    # без потомка: он держал бы вывод
         began = time.monotonic()
         with mock.patch.object(dsh, "CLOSE_WAIT", 1), mock.patch.object(dsh, "TIME_LIMIT", 6):
             outcome = self.executor().run(self.task(), self.take(), None, None, threading.Event())
