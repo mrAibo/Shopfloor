@@ -249,7 +249,7 @@ Shopfloor работает двумя способами: навык в чате
 | Чем запускается | `/shopfloor <идея>` | `ide/serve.py` |
 | Кто ведёт сборку | Агент в чате | Программа: сама даёт таски модели, проверяет и коммитит |
 | Что решаете вы | Отвечаете в чате | Нажимаете кнопки на карточках |
-| Модели | Те, что есть у агента | Claude через Claude Code; отдельные таски — DeepSeek, вживую ещё не проверен |
+| Модели | Те, что есть у агента | Claude через Claude Code; отдельные таски — DeepSeek (вживую проверен один) |
 | Состояние | Стабильный релиз | В разработке, ветка `ide`, окно только на русском |
 
 <p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio перед сборкой: таблица тасков с моделями, пределы и лента; демонстрационные данные"></p>
@@ -296,7 +296,7 @@ git clone -b ide https://github.com/mrAibo/Shopfloor.git
 
 ### Отдать таск DeepSeek (по желанию)
 
-Планирует и проверяет всегда Claude, а код отдельного таска может написать DeepSeek через программу DeepSeek Harness (`dsh`). С настоящим DeepSeek это ещё не проверялось, начните с одного простого таска.
+Планирует и проверяет всегда Claude, а код отдельного таска может написать DeepSeek через программу DeepSeek Harness (`dsh`). С настоящим DeepSeek пока проверен один таск на Windows, поэтому начните с простого.
 
 1. **Подготовьте.** Команда `dsh --version` должна работать в терминале; Studio рассчитана на версию `0.2.2-rc.1`. Ключ DeepSeek положите в переменную окружения `DEEPSEEK_API_KEY` или строкой `DEEPSEEK_API_KEY=…` в файл `.env` проекта. Этот файл не должен попасть в git.
 2. **Выберите таск.** Утвердите план и не начинайте сборку. В окне DeepSeek выбрать пока нельзя, поэтому дайте команду в папке проекта (`01` — номер таска; на macOS и Linux — `python3` вместо `py -3`):
@@ -731,7 +731,7 @@ CHANGELOG.md                     ← что нового по версиям
 
 Всё это обычный markdown. Можно открыть и прочитать: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-В наборе <!-- tests:count -->2201<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
+В наборе <!-- tests:count -->2202<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

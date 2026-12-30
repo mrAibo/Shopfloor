@@ -2067,13 +2067,13 @@ def cmd_numbers(state, name, pos, multi):
         set_gate(state, "G4", valid and not d["mismatches"],
                  checked=d.get("checked"), matched=d.get("matched"))
     else:
+        if d["found"] != d["fixed"] + d["deferred"]:
+            die("coverage: found=%d, а fixed + deferred = %d — ничего не записано, G2 не пройден. Каждая находка либо "
+                "исправлена или принята (fixed), либо отложена (deferred): разбери остальные и повтори"
+                % (d["found"], d["fixed"] + d["deferred"]))
         d["items"] = multi.get("item", [])
         state[name] = d
-        num = lambda k: d.get(k) if isinstance(d.get(k), int) else 0
-        set_gate(state, "G2", all(isinstance(d.get(k), int) and d[k] >= 0
-                                  for k in ("found", "fixed", "deferred"))
-                 and num("found") == num("fixed") + num("deferred"),
-                 found=num("found"), fixed=num("fixed"), deferred=num("deferred"))
+        set_gate(state, "G2", True, found=d["found"], fixed=d["fixed"], deferred=d["deferred"])
 
 
 def cmd_ask(state, pos, opt):

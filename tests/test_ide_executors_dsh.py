@@ -108,6 +108,9 @@ class Parts(unittest.TestCase):
         adapter = dsh.Dsh()
         self.assertEqual(adapter.usage(self.END), permits.Usage(3, None))
         self.assertEqual(adapter.usage(dict(self.END, usage=None)), permits.Usage(None, None))
+        cached = {"inputTokens": 1, "outputTokens": 2, "cacheReadTokens": 100, "cacheWriteTokens": 10, "reasoningTokens": 2}
+        self.assertEqual(adapter.usage(dict(self.END, usage=cached)).tokens, 113)        # рассуждения уже в `outputTokens`
+        self.assertIsNone(adapter.usage(dict(self.END, usage=dict(cached, cacheReadTokens="много"))).tokens)
         for event in (self.FINAL, {"type": "status", "phase": "start"}, {}):
             self.assertIsNone(adapter.usage(event))
 
