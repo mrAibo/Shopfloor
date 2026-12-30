@@ -249,7 +249,7 @@ Shopfloor works in two ways: the skill in the chat, and Shopfloor Studio, a prog
 | Started with | `/shopfloor <idea>` | `ide/serve.py` |
 | Who runs the build | The agent in the chat | The program: it hands tickets to the model, checks and commits |
 | What you decide | You answer in the chat | You press buttons on cards |
-| Models | Whatever your agent has | Claude through Claude Code; single tickets can go to DeepSeek, not tried live yet |
+| Models | Whatever your agent has | Claude through Claude Code; single tickets can go to DeepSeek (one tried live) |
 | State | Stable release | In development, branch `ide`, window in Russian only |
 
 <p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio before a build: ticket table with models, limits and feed; demonstration data"></p>
@@ -298,7 +298,7 @@ The button names are given as they appear in the window, with a translation.
 
 ### Give a ticket to DeepSeek (optional)
 
-Claude always plans and checks, but DeepSeek can write the code of a single ticket through the program DeepSeek Harness (`dsh`). This has not been tried with the real DeepSeek yet, so start with one simple ticket.
+Claude always plans and checks, but DeepSeek can write the code of a single ticket through the program DeepSeek Harness (`dsh`). Only one ticket has been tried with the real DeepSeek so far, on Windows, so start with a simple one.
 
 1. **Prepare.** `dsh --version` must work in the terminal; Studio is made for version `0.2.2-rc.1`. Put the DeepSeek key into the environment variable `DEEPSEEK_API_KEY`, or as a line `DEEPSEEK_API_KEY=…` into the project's `.env`. That file must not get into git.
 2. **Choose the ticket.** Approve the plan and do not start the build. The window cannot choose DeepSeek yet, so run this in the project folder (`01` is the ticket number; on macOS and Linux use `python3` instead of `py -3`):
@@ -731,7 +731,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->2201<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->2202<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

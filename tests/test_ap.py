@@ -613,6 +613,7 @@ class Run(unittest.TestCase):
         for args in (["coverage"], ["coverage", "fixed=1"], ["coverage", "found=1", "fixed=1"],
                      ["coverage", "found=two", "fixed=1", "deferred=1"],
                      ["coverage", "found=1", "fixed=1", "deferred=0", "extra=1"],
+                     ["coverage", "found=8", "fixed=0", "deferred=0"], ["coverage", "found=1", "fixed=1", "deferred=1"],
                      ["blind"], ["blind", "checked=4"], ["blind", "checked=3", "matched=4"]):
             code, out = self.ap(*args)
             self.assertNotEqual(code, 0, args)
@@ -629,7 +630,7 @@ class Run(unittest.TestCase):
         self.assertIn("Учёт прогона Shopfloor", out)
         self.assertFalse(os.path.exists(os.path.join(self.a, "state.js")))
         self.init()
-        self.ap("coverage", "found=2", "fixed=1", "deferred=0")
+        self.ap("coverage", "found=2", "fixed=1", "deferred=1")
         before = read(os.path.join(self.a, "state.js"))
         for args in (["--help"], ["-h"], ["help"], ["coverage", "--help"], ["blind", "-h"],
                      ["stage", "final", "--help"]):
@@ -637,7 +638,7 @@ class Run(unittest.TestCase):
             self.assertEqual(code, 0, args)
             self.assertIn("ap.py coverage found=", out, args)
         self.assertEqual(read(os.path.join(self.a, "state.js")), before)
-        self.assertFalse(self.state()["gates"]["G2"]["ok"])
+        self.assertEqual(self.state()["coverage"]["found"], 2)
 
     def test_requirements_carry_the_users_words(self):
         self.init()
@@ -2728,7 +2729,9 @@ class Run(unittest.TestCase):
 
     def test_finish_refuses_red_gate_unless_the_user_says_so(self):
         self.ready_to_finish()
-        self.ap("coverage", "found=2", "fixed=0", "deferred=0")
+        st = self.state()
+        st["gates"]["G2"]["ok"] = False
+        self.edit_state(gates=st["gates"])
         self.refused_then_landed("проверки G2")
 
     def test_finish_refuses_ticket_not_done_unless_the_user_says_so(self):

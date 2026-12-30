@@ -726,6 +726,16 @@ class Killed(Case):
         self.assertIn("Код тасков 01, 03 писал DeepSeek", self.output())
         self.assertNotIn("той же моделью", self.output())
 
+    def test_the_question_names_what_the_acceptance_did_not_confirm(self):
+        secret = "ghp_" + "Zz9Yy8Xx7W" * 4
+        red = '--mismatch "пустой файл не проверен, ключ %s"' % secret
+        self.turns(CLEAN, SEEN, [ap("blind checked=5 matched=4 " + red), *LAND[1:]], SEEN,
+                   [ap("blind checked=1 matched=0 " + red), *ASKED[1:]])
+        self.assertIn("Принять сдачу?", self.work("build"))
+        question = self.cards("Принять сдачу")[-1]["question"]
+        self.assertIn("приёмка не подтвердила пунктов: 1 из 5\n- пустой файл не проверен", question)
+        self.assertNotIn(secret, question)
+
     def test_manual_waits_for_the_button_with_the_report(self):
         tries = [*LAND[:-1], ap("finish --result готово"), ap('ask accept --note "принять сдачу"'), ap("answered"),
                  ap("finish --result готово"), said()]

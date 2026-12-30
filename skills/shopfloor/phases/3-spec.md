@@ -126,7 +126,7 @@ Which section covers which requirement lives in the manifest's «Где» column
 > Не оценивай качество и не предлагай улучшений. Только факт расхождения,
 > по строке на находку. Расхождений нет — так и скажи.
 
-Act on it before leaving: *missing* or *half-covered* → write what is missing; *not in the brief* → attach to a parent as `A##` or cut. Record it in one call — `ap.py coverage found=N fixed=N deferred=N --item "…"` with an `--item` for each finding not fixed in the spec. A finding here costs a paragraph; at G4 it costs the build.
+Act on it before leaving: *missing* or *half-covered* → write what is missing; *not in the brief* → attach to a parent as `A##` or cut. Record it in one call — `ap.py coverage found=N fixed=N deferred=N --item "…"` with an `--item` for each finding not fixed in the spec; `found` = `fixed` (or accepted) + `deferred`, else it refuses. A finding here costs a paragraph; at G4 it costs the build.
 
 ## Showing it
 

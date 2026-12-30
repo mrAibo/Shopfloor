@@ -652,6 +652,10 @@ def _accepted(e):
         unrun = e.book.get("unrun")                            # прямо в вопросе: отчёт читают не до конца
         others = engine.by_deepseek(state)
         ask = ui.ACCEPT_DEEPSEEK_ASK % ", ".join(others) if others else ui.ACCEPT_ASK
+        blind = state.get("blind") or {}
+        if blind.get("mismatches"):
+            ask = ui.UNMATCHED % (len(blind["mismatches"]), blind.get("checked") or 0, "\n".join(
+                "- " + run_core.redact_secrets(str(x))[0] for x in blind["mismatches"])) + "\n\n" + ask
         if unrun:
             ask = ui.UNRUN % tuple(unrun) + "\n\n" + ask
         words = e.human.approve(ask, None if secret else ACCEPT, docs)

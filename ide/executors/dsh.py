@@ -80,9 +80,11 @@ def _is_step_end(event):
 
 
 def _tokens(event):
-    """`inputTokens + outputTokens` шага; нет `usage` или он неполный — None: неполную сумму числом не выдают."""
+    """Токены шага вместе с кэшем, как у Claude: в `inputTokens` DSH кэш не входит. Нет `usage` или он неполный — None:
+    неполную сумму числом не выдают."""
     usage = event.get("usage")
-    parts = [usage.get(k) for k in ("inputTokens", "outputTokens")] if isinstance(usage, dict) else [None]
+    parts = [usage.get("inputTokens"), usage.get("outputTokens"), usage.get("cacheReadTokens", 0),
+             usage.get("cacheWriteTokens", 0)] if isinstance(usage, dict) else [None]
     return sum(parts) if all(type(p) is int and p >= 0 for p in parts) else None
 
 

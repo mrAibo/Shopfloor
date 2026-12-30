@@ -248,7 +248,7 @@ Shopfloor arbeitet auf zwei Arten: als Skill im Chat und als Shopfloor Studio, e
 | Start mit | `/shopfloor <Idee>` | `ide/serve.py` |
 | Wer den Bau führt | Der Agent im Chat | Das Programm: Es gibt dem Modell die Tasks, prüft und committet |
 | Was du entscheidest | Du antwortest im Chat | Du drückst Knöpfe auf Karten |
-| Modelle | Was dein Agent bietet | Claude über Claude Code; einzelne Tasks über DeepSeek, noch nicht live erprobt |
+| Modelle | Was dein Agent bietet | Claude über Claude Code; einzelne Tasks über DeepSeek (einer live erprobt) |
 | Stand | Stabile Version | In Entwicklung, Branch `ide`, Fenster nur auf Russisch |
 
 <p align="center"><img src="assets/ru/ide-plan.png" width="830" alt="Studio vor dem Bau: Task-Tabelle mit Modellen, Grenzen und Verlauf; Demonstrationsdaten"></p>
@@ -297,7 +297,7 @@ Die Knöpfe stehen hier so, wie sie im Fenster heißen, mit Übersetzung.
 
 ### Einen Task an DeepSeek geben (optional)
 
-Planung und Prüfung macht immer Claude, aber den Code eines einzelnen Tasks kann DeepSeek über das Programm DeepSeek Harness (`dsh`) schreiben. Mit dem echten DeepSeek wurde das noch nicht erprobt, fang also mit einem einfachen Task an.
+Planung und Prüfung macht immer Claude, aber den Code eines einzelnen Tasks kann DeepSeek über das Programm DeepSeek Harness (`dsh`) schreiben. Mit dem echten DeepSeek ist bisher ein Task erprobt, unter Windows, fang also mit einem einfachen an.
 
 1. **Vorbereiten.** `dsh --version` muss im Terminal funktionieren; Studio ist auf Version `0.2.2-rc.1` ausgelegt. Den DeepSeek-Schlüssel legst du in die Umgebungsvariable `DEEPSEEK_API_KEY` oder als Zeile `DEEPSEEK_API_KEY=…` in die `.env` des Projekts. Diese Datei darf nicht in git landen.
 2. **Task wählen.** Gib den Plan frei und starte den Bau noch nicht. Im Fenster lässt sich DeepSeek noch nicht wählen, gib deshalb im Projektordner ein (`01` ist die Nummer des Tasks; unter macOS und Linux `python3` statt `py -3`):
@@ -730,7 +730,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->2201<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->2202<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 
