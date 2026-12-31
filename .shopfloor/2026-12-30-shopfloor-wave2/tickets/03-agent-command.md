@@ -55,5 +55,5 @@
 - [ ] Устаревший `agent.json` при мёртвой Studio: `state` и `wait` печатают «Studio не запущена: `start`» и выходят кодом 3, не зависая; обрыв сервера во время `wait` — код 3
 - [ ] `second-look` без `--asked` — отказ (код 2 или 1 с пояснением), с ним — материал и строка «та же / другая модель» в ленте, прогон не меняется
 - [ ] `ide/claude/shopfloor-studio/SKILL.md` есть; тест сверяет, что каждая команда `agent.py …` из него разбирается парсером `agent.py`; в навыке нет токена и пути машины
-- [ ] `py -3 ide/serve.py --project ПУТЬ` (без `--no-browser`) и `py -3 ide/run.py --project ПУТЬ` работают как раньше: прежние тесты `test_ide_web.py`, `test_ide_engine.py` зелёные
+- [ ] `py -3 ide/serve.py --project ПУТЬ` (без `--no-browser`) и `py -3 ide/run.py --project ПУТЬ` работают как раньше: зелёная целевая проверка. Все `test_ide*.py`, `test_ide_engine.py` и полный прогон исполнитель не запускает: полный делает Studio перед ревью
 - [ ] `py -3 -m unittest discover -s tests -p "test_ide_agent*.py"` зелёный; настоящие `claude`, `dsh`, `codex` и браузер не запускались

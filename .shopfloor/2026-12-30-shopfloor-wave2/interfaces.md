@@ -61,3 +61,39 @@
 ### Документы (T04)
 
 - `docs/ide/agent.md` (подробно: команды, права, `wait`, второй взгляд, `agent.json`, ограничения); раздел «Studio из чата» и замена строки «Planned, not working yet» в `README.md`, `README.ru.md`, `README.de.md`; строка в `CHANGELOG.md`; `docs/architecture.md`; `AGENTS.md`; `docs/adr/0055-studio-from-chat.md`.
+
+<!-- built:01 -->
+### Построено: таск 01
+
+Файлы: ide/aside.py, ide/executors/__init__.py, ide/executors/claude.py, ide/executors/dsh.py, ide/page/strings.ru.js, ide/probe.py, ide/run.py, ide/serve.py, ide/strings_ru.py, ide/watch.py, tests/test_ide_engine.py, tests/test_ide_watch.py, tests/test_studio_words.py
+<!-- /built:01 -->
+
+<!-- built:02 -->
+### Построено: таск 02
+
+- `agent_door.AgentWords(str)`, у него `by_agent = True`; `web.AgentWords` — тот же класс.
+- `manifest_guard.handed_by_agent(project)`.
+- `manifest_guard.violations(before, after, words, approved, drops=(), by_agent=False)`.
+- `plan.TASK_BY_AGENT`.
+- `ui.ROW_DEFERRED_BY_AGENT`.
+Файлы: ide/web.py, ide/agent_door.py, ide/plan.py, ide/manifest_guard.py, ide/review.py, ide/strings_ru.py, docs/ide/protocol.md, tests/test_ide_agent.py
+<!-- /built:02 -->
+
+<!-- built:03 -->
+### Построено: таск 03
+
+- `agent.main(argv=None) -> int`, коды 0, 1, 2, 3.
+- `agent.TRAPS`: 18 имён запретов. Тест сверяет их с `agent_door.HUMAN_ONLY`.
+- `agent.parser()`, `agent.read_door(project)`, `agent.request(info, method, path, query, body, timeout)`.
+- Константы `agent.DOOR` и `agent.LOG` (`studio.log` в `home.side`).
+- `Down` — исключение «Studio не отвечает».
+- `serve.py --no-browser`: браузер не открывается, в журнал идёт адрес без токена. `--url` вместе с ним игнорируется.
+- Тексты `ui.CLI_*` в `strings_ru.py`.
+Файлы: ide/agent.py, ide/serve.py, ide/strings_ru.py, ide/claude/shopfloor-studio/SKILL.md, tests/test_ide_agent_cli.py
+<!-- /built:03 -->
+
+<!-- built:04 -->
+### Построено: таск 04
+
+Файлы: README.md, README.ru.md, README.de.md, CHANGELOG.md, docs/ide/agent.md, docs/architecture.md, AGENTS.md, docs/adr/0055-studio-from-chat.md
+<!-- /built:04 -->
