@@ -14,6 +14,7 @@ for _folder in (str(Path(__file__).resolve().parent), str(Path(__file__).resolve
     if _folder not in sys.path:
         sys.path.insert(0, _folder)
 
+import agent_door  # noqa: E402
 import run_core  # noqa: E402
 import strings_ru as ui  # noqa: E402
 from executors.claude import visible  # noqa: E402
@@ -23,9 +24,15 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/strings.ru.js": ("strings.ru.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 ROUTES = {("GET", "/api/state"): "send_state", ("GET", "/api/events"): "send_events", ("GET", "/api/ticket"): "send_ticket",
           ("POST", "/api/answer"): "take_answer", ("POST", "/api/action"): "take_action",
-          ("POST", "/api/words"): "take_words"}
+          ("POST", "/api/words"): "take_words",
+          # вторая дверь: свой токен и меньше прав (`agent_door`)
+          ("GET", "/api/agent/state"): "agent_state", ("GET", "/api/agent/wait"): "agent_wait",
+          ("GET", "/api/agent/ticket"): "send_ticket", ("POST", "/api/agent/do"): "agent_do"}
+AGENT_PATHS = "/api/agent/"
+WAIT_MAX, WAIT_DEFAULT = 3600, 100                 # сек.: потолок и срок `wait` по умолчанию
 KINDS = ("say", "feed", "card", "answered", "run")
 KEPT = 2000                  # событий в памяти: столько же видит вкладка, открытая заново
+TOLD = 300                   # знаков ответа агента в строке ленты
 BODY_MAX = 65536
 BEAT = 15                    # сек. между пустыми строками потока: так видно, что вкладку закрыли
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; "
@@ -62,6 +69,9 @@ def unread(header):
     except ValueError:
         length = -1
     return 2 * BODY_MAX if length < 0 else min(length, 2 * BODY_MAX)
+
+
+AgentWords = agent_door.AgentWords        # ответ агента на обычную карточку: не слова пользователя
 
 
 class Hub:
@@ -110,31 +120,32 @@ class Hub:
         """Несколько чисел одной карточкой → {имя: набранное}. `fields`: [{name, label, value, whole, max}]."""
         return json.loads(self._wait([self._card("form", question, options=[dict(f) for f in fields], send=send)])[0])
 
-    def choose(self, question):
+    def choose(self, question, ordinary=False):
         """Вопрос агента в форме `AskUserQuestion` → выбранные варианты через запятую или свой ответ."""
-        return self.survey([question])[0]
+        return self.survey([question], ordinary=ordinary)[0]
 
-    def survey(self, questions, taken=None):
+    def survey(self, questions, taken=None, ordinary=False):
         """Вопросы одного вызова `AskUserQuestion` сразу → ответы по порядку. `taken(место, ответ)` — на каждый ответ,
-        не дожидаясь остальных."""
+        не дожидаясь остальных. `ordinary` — обычный вопрос модели: на него может ответить агент (`answer_by_agent`)."""
         with self.changed:                       # карточки — разом: между ними не вклинится остановка
             numbers = [self._card("choose", q.get("question", ""), header=q.get("header") or "",
-                                  multi=bool(q.get("multiSelect")), options=[
+                                  multi=bool(q.get("multiSelect")), ordinary=ordinary, options=[
                                       {"label": o.get("label", ""), "description": o.get("description") or ""}
                                       for o in q.get("options") or []]) for q in questions]
         return self._wait(numbers, taken)
 
-    def _card(self, kind, question, allowed=None, header="", multi=False, options=(), docs=(), send=""):
+    def _card(self, kind, question, allowed=None, header="", multi=False, options=(), docs=(), send="", ordinary=False):
         """Показать карточку → её номер."""
         with self.changed:
             if self.stop.is_set():
                 raise KeyboardInterrupt
             self.number += 1
-            self.cards[self.number] = {"type": kind, "allowed": allowed,
-                                       "fields": options if kind == "form" else None}
+            self.cards[self.number] = {"type": kind, "allowed": allowed, "fields": options if kind == "form" else None,
+                                       "ordinary": ordinary, "question": str(question), "header": header, "multi": multi,
+                                       "options": options, "send": send}
             self.emit("card", {"card": self.number, "type": kind, "question": str(question), "header": header,
                                "options": options, "multi": multi, "context": list(self.context), "docs": docs,
-                               "send": send})
+                               "send": send, "ordinary": ordinary})
             self.context.clear()
             return self.number
 
@@ -185,7 +196,7 @@ class Hub:
             return self.since(seq)
 
     def answer(self, card, value):
-        """Ответ на открытую карточку принимается один раз; чужой вариант и пустой ответ агенту — нет."""
+        """Ответ человека на открытую карточку принимается один раз; чужой вариант и пустой ответ модели — нет."""
         with self.changed:
             found = self.cards.get(card)
             if (not found or "value" in found or found["allowed"] is not None and value not in found["allowed"]
@@ -197,8 +208,39 @@ class Hub:
                 if shown is None:
                     return False
             found["value"] = value
-            self.emit("answered", {"card": card, "value": shown})
+            self.emit("answered", {"card": card, "value": shown, "by": "human"})
             return True
+
+    def answer_by_agent(self, card, value):
+        """Ответ агента: только на обычную карточку (вопрос модели), один раз → "ok", "closed" (нет, отвечена, снята или
+        пустой ответ) или "human-only" (карточка не обычная). В ленте — строка «Ответил агент»; в `context` следующей
+        карточки она не попадает."""
+        with self.changed:
+            found = self.cards.get(card)
+            if not found or "value" in found:
+                return "closed"
+            if not found["ordinary"]:
+                return "human-only"
+            if not value.strip():
+                return "closed"
+            found["value"] = AgentWords(value)
+            self.emit("answered", {"card": card, "value": value, "by": "agent"})
+            self.emit("say", {"text": ui.AGENT_SAID % self.told(value)})
+            return "ok"
+
+    @staticmethod
+    def told(value):
+        """Слова агента для строки ленты: секреты замаскированы, больше `TOLD` знаков обрезано. Маска — до обрезки: обрезанный
+        секрет маска уже не узнаёт."""
+        shown = clean(str(value))
+        return shown if len(shown) <= TOLD else shown[:TOLD - 1].rstrip() + "…"
+
+    def open_cards(self):
+        """Карточки без ответа: card, type, question, header, options, multi, ordinary, send."""
+        with self.changed:
+            return [dict({"card": number}, **{key: found[key] for key in (
+                "type", "question", "header", "options", "multi", "ordinary", "send")})
+                    for number, found in self.cards.items() if "value" not in found]
 
     def open(self):
         """Начало прогона: остановка прошлого больше не действует."""
@@ -213,10 +255,11 @@ class Hub:
             self.changed.notify_all()
 
 
-def make_server(hub, app, token, port=0):
+def make_server(hub, app, token, port=0, agent_token=None):
     """HTTP-сервер окна на 127.0.0.1. `app`: `state() -> dict`, `ticket(ident) -> dict | None`, `action(name, data)` и
     `words(kind, ident, text)` → dict с полем `ok`.
-    403 — чужой Host или Origin, `Sec-Fetch-Site: cross-site`; для данных ещё и без `?t=<token>`."""
+    403 — чужой Host или Origin, `Sec-Fetch-Site: cross-site`; для данных ещё и без `?t=<token>`. С `agent_token` есть
+    вторая дверь, `/api/agent/*`: пути страницы принимают только токен страницы, агентские — только токен агента."""
 
     class Handler(http.server.BaseHTTPRequestHandler):
         body_taken = False
@@ -239,11 +282,22 @@ def make_server(hub, app, token, port=0):
                     and (origin is None or origin.lower() == "http://" + host))
 
         def signed(self, url):
-            given = (urllib.parse.parse_qs(url.query).get("t") or [""])[0]
-            return hmac.compare_digest(given.encode("utf-8", "replace"), token.encode())
+            """Чей токен в адресе: "page", "agent" или None. Оба сверяются всегда: время ответа не выдаёт, какой ближе."""
+            given = (urllib.parse.parse_qs(url.query).get("t") or [""])[0].encode("utf-8", "replace")
+            page = hmac.compare_digest(given, token.encode())
+            agent = hmac.compare_digest(given, (agent_token or "").encode()) and agent_token is not None
+            return "page" if page else "agent" if agent else None
 
-        def reply(self, status, payload):
-            self.send(status, "application/json", json.dumps(clean(payload), ensure_ascii=False).encode("utf-8"))
+        def door(self, url):
+            """Какой токен нужен пути: у агентских — токен агента, у остальных — страницы."""
+            return "agent" if url.path.startswith(AGENT_PATHS) else "page"
+
+        def reply(self, status, payload, hide=()):
+            """Ответ JSON. `hide` — значения, которых в ответе быть не должно (токен страницы в ответах агенту)."""
+            text = json.dumps(clean(payload), ensure_ascii=False)
+            for secret in filter(None, hide):
+                text = text.replace(secret, "…")
+            self.send(status, "application/json", text.encode("utf-8"))
             self.close_connection = True
             if not self.body_taken:           # непрочитанное тело: закрытый сокет слал бы RST и рвал ответ
                 try:
@@ -267,9 +321,14 @@ def make_server(hub, app, token, port=0):
         def refuse(self, status, error):
             self.reply(status, {"ok": False, "error": error})
 
+        def route(self, method, url):
+            """Метод обработчика по пути; агентских путей без `agent_token` нет."""
+            name = ROUTES.get((method, url.path))
+            return None if self.door(url) == "agent" and agent_token is None else name
+
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
-            name = ROUTES.get(("GET", url.path))
+            name = self.route("GET", url)
             if not self.local():
                 return self.refuse(403, "forbidden")
             if url.path in STATIC:
@@ -277,14 +336,14 @@ def make_server(hub, app, token, port=0):
                 return self.send(200, kind, (PAGE / file).read_bytes())
             if not name:
                 return self.refuse(404, "not-found")
-            if not self.signed(url):
+            if self.signed(url) != self.door(url):
                 return self.refuse(403, "forbidden")
             getattr(self, name)()
 
         def do_POST(self):
             url = urllib.parse.urlsplit(self.path)
-            name = ROUTES.get(("POST", url.path))
-            if (not self.local() or not self.signed(url) or not self.headers.get("Origin")
+            name = self.route("POST", url)
+            if (not self.local() or self.signed(url) != self.door(url) or not self.headers.get("Origin")
                     or "Content-Type" not in self.headers or self.headers.get_content_type() != "application/json"):
                 return self.refuse(403, "forbidden")
             if not name:
@@ -313,7 +372,7 @@ def make_server(hub, app, token, port=0):
             found = app.ticket(ident)
             if found is None:
                 return self.refuse(404, "not-found")
-            self.reply(200 if found.get("ok", True) else 409, found)
+            self.reply(200 if found.get("ok", True) else 409, found, hide=(token,))
 
         def send_events(self):
             """Поток событий; `Last-Event-ID` браузер шлёт сам, когда соединение оборвалось."""
@@ -349,6 +408,29 @@ def make_server(hub, app, token, port=0):
         def take_words(self, body):
             result = app.words(*(body.get(key) for key in ("kind", "ident", "text")))
             self.reply(200 if result.get("ok") else 409, result)
+
+        # ── вторая дверь: токена страницы в её ответах нет (`hide`), даже если он попал в текст ──
+
+        def query(self):
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+
+        def agent_state(self):
+            self.reply(200, agent_door.view(app, hub, (self.query().get("full") or [""])[0] == "1"), hide=(token,))
+
+        def agent_wait(self):
+            """Блокирующий запрос: молчит до события или срока (`timeout` секунд, 1…`WAIT_MAX`)."""
+            query = self.query()
+            timeout, since = (query.get("timeout") or [str(WAIT_DEFAULT)])[0], (query.get("since") or [None])[0]
+            if (not re.fullmatch("[0-9]{1,5}", timeout) or not 1 <= int(timeout) <= WAIT_MAX
+                    or since is not None and not re.fullmatch("[0-9]{1,15}", since)):
+                return self.refuse(400, "bad-request")
+            self.reply(200, agent_door.wait(app, hub, int(timeout), None if since is None else int(since)), hide=(token,))
+
+        def agent_do(self, body):
+            if not isinstance(body.get("name"), str):
+                return self.refuse(400, "bad-request")
+            status, payload = agent_door.do(app, hub, body["name"], body)
+            self.reply(status, payload, hide=(token,))
 
     class Server(http.server.ThreadingHTTPServer):
         allow_reuse_address = sys.platform != "win32"          # на Windows это пустило бы на тот же порт чужую программу

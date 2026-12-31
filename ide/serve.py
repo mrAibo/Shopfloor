@@ -6,6 +6,7 @@ if sys.version_info < (3, 11):
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
+import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import secrets  # noqa: E402
@@ -37,7 +38,7 @@ import views  # noqa: E402
 import web  # noqa: E402
 import words  # noqa: E402
 
-ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route", "open", "reserve")
+ACTIONS = ("check", "repo", "plan", "build", "stop", "return", "restore", "route", "open", "reserve", "agent-answers")
 STOP_WAIT = 20                # сек.: вежливая остановка модели — до 5 с на итог и 10 с на выход
 
 
@@ -62,6 +63,10 @@ class App:
         self.routes = engine.Routes()            # смены модели из таблицы плана, ещё не записанные движком
         self.agreed = {}                         # согласия на сборку за жизнь окна
         self.running, self.spent = False, []
+        self.agent_answers = False               # агент отвечает на обычные вопросы: включает только страница, в память
+        self.agent_cursor = 0                    # номер события, до которого агенту рассказано (`agent_door.wait`)
+        self.quit = threading.Event()            # агент просит закрыть Studio
+        self.open_page = None                    # `() -> bool`: открыть окно ещё раз; ставит `main`
 
     def state(self):
         """Снимок для страницы; только чтение: пишет в прогон один движок."""
@@ -98,6 +103,7 @@ class App:
             "waiting": waiting and dict({k: waiting.get(k) for k in ("kind", "note", "since")},
                                         here=waiting.get("kind") == "plan" or review.opened(self.project, run["run"])),
             "aside": self._aside(),
+            "agent": {"answers": self.agent_answers},
             "report": self._report(),
             "spend": {"runs": len(self.spent), "tokens": spent("tokens"), "usd": spent("usd"),
                       "no_data": sum(u.tokens is None for u in self.spent)},
@@ -207,8 +213,12 @@ class App:
                 isinstance(ticket, str) and re.fullmatch(r"[A-Za-z0-9]{1,10}(\.[0-9]{1,3})?", ticket)) or not (
                 isinstance(task, str) and isinstance(model, str)) or name == "plan" and model not in plan.PLANNERS or (
                 name == "route" and not (model in self._choices()["models"] and effort in self._choices()["efforts"])) or (
-                "limits" in data and not _limits(limits)):
+                "limits" in data and not _limits(limits)) or name == "agent-answers" and type(data.get("on")) is not bool:
             return {"ok": False, "error": "bad-request"}
+        if name == "agent-answers":                            # только страница: агентская дверь этого не открывает
+            self.agent_answers = data["on"]
+            self.hub.emit("say", {"text": ui.AGENT_ANSWERS_ON if self.agent_answers else ui.AGENT_ANSWERS_OFF})
+            return {"ok": True}
         if name == "check":                                    # модель не вызывается, прогон не нужен
             self._check()
             return {"ok": True}
@@ -308,6 +318,23 @@ class App:
             self.thread.join(0.2)                              # на Windows долгий join не слышит Ctrl+C
 
 
+DOOR = "agent.json"
+
+
+def publish_door(project, port, token, boot):
+    """Файл двери агента — в служебной папке (`home.side`), не в проекте: порт, токен агента, `pid`, номер запуска, проект.
+    Читать его может только владелец. Токена страницы здесь нет и быть не должно → путь файла."""
+    folder = home.side(project)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / DOOR
+    row = {"port": port, "token": token, "pid": os.getpid(), "boot": boot, "project": os.path.realpath(project)}
+    path.unlink(missing_ok=True)                            # новый файл — с правами владельца, а не прежними
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(row, f)
+    return path
+
+
 def main(argv=None, browser=webbrowser.open):
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
@@ -322,10 +349,10 @@ def main(argv=None, browser=webbrowser.open):
         print("Studio: папки проекта нет: %s" % project)
         return 1
     os.chdir(IDE)                       # программы и модули из папки проекта не подхватываются
-    hub, token = web.Hub(), secrets.token_urlsafe(32)
+    hub, token, door = web.Hub(), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     app = App(project, hub)
     try:
-        server = web.make_server(hub, app, token, args.port)
+        server = web.make_server(hub, app, token, args.port, agent_token=door)
     except (OSError, OverflowError) as exc:
         print("порт %d не открылся (%s): возьми другой или запусти без --port" % (args.port, type(exc).__name__))
         return 1
@@ -333,21 +360,32 @@ def main(argv=None, browser=webbrowser.open):
     app.wake()
     address = "http://127.0.0.1:%d/" % server.server_port
     link = address + "?t=" + token
-    try:
-        print("Окно Studio: %s" % (link if args.url else address), flush=True)
+
+    def open_page():
+        """Открыть окно ещё раз (`window` агента): ссылка с токеном страницы уходит только браузеру."""
         try:
-            opened = browser(link)
+            return bool(browser(link))
         except Exception:                                      # чужое сообщение могло бы назвать адрес
-            opened = False
-        if not opened:
+            return False
+    app.open_page = open_page
+    path = None
+    try:
+        try:
+            path = publish_door(project, server.server_port, door, app.boot)
+        except OSError as exc:                                 # окно работает и без двери: агент к нему не подключится
+            print("Файл двери агента не записан (%s): агент к этому окну не подключится" % type(exc).__name__, flush=True)
+        print("Окно Studio: %s" % (link if args.url else address), flush=True)
+        if not open_page():
             print("Браузер не открылся: " + ("открой этот адрес сам" if args.url else
                                              "останови и запусти с --url — адрес напечатается с токеном"), flush=True)
         print("Закрытая вкладка сборку не останавливает. Остановить всё: Ctrl+C", flush=True)
-        while True:
+        while not app.quit.is_set():                           # Ctrl+C или «закрыть» от агента — один и тот же выход
             time.sleep(0.5)
     except KeyboardInterrupt:
         print("Останавливаю…", flush=True)
     finally:
+        if path:
+            path.unlink(missing_ok=True)                       # убитая Studio файл не уберёт: его проверяют по ответу сервера
         app.shutdown()
         server.shutdown()
         server.server_close()

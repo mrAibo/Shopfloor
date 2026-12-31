@@ -317,7 +317,9 @@
     else if (kind === "card") putCard(data);
     else if (kind === "answered") {
       const asked = dropCard(data);
-      addLine("you", asked + (data.value === null ? T.dropped : T.you + " " + (data.value || T.emptyAnswer)), at);
+      // ответ агента — с пометкой: это не слова пользователя
+      const who = data.by === "agent" ? T.agentSaid : T.you;
+      addLine("you", asked + (data.value === null ? T.dropped : who + " " + (data.value || T.emptyAnswer)), at);
     } else if (kind === "run" && data.state === "started") addLine("you", T.runStarted, at);
     drawTop();
     refreshSoon();
@@ -356,6 +358,7 @@
     $("start").hidden = state.running || state.phase !== "planning";
     $("stop").hidden = !state.running;
     $("stop").disabled = state.stopping;
+    drawAgent();
     drawFirst();
     drawOutcome();
     drawLanded();
@@ -365,6 +368,14 @@
     drawReport();
     drawSpend();
     scrollFeed();
+  }
+
+  // переключатель: может ли агент из чата отвечать на обычные вопросы; включает только человек, при каждом запуске окна выключен
+  function drawAgent() {
+    const on = state.agent.answers, button = $("agent-answers");
+    button.textContent = T.agentAnswers + ": " + (on ? T.agentOn : T.agentOff);
+    button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("title", T.agentNote);
   }
 
   // первая проверка и поле задачи; когда всё в порядке и прогон идёт, их нет
@@ -884,6 +895,7 @@
       if (!$("plan").disabled) act({ name: "plan", task: $("task").value, model: picked.value });
     });
     $("stop").addEventListener("click", () => act({ name: "stop" }));
+    $("agent-answers").addEventListener("click", () => act({ name: "agent-answers", on: !state.agent.answers }));
     $("as-is").addEventListener("click", () => askWords("finish", ""));
     if (!await refresh()) return show($("link"), T.lost);
     boot = state.boot;

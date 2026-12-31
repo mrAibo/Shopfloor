@@ -115,8 +115,9 @@ def _inside(piece, others):
     return any(piece.casefold() in other.casefold() for other in others)
 
 
-def _trouble(old, new, words, approved, drops=()):
-    """Что в строке `new` поменялось незаконно, словами, или None. `old` — она же до хода; None — строка новая."""
+def _trouble(old, new, words, approved, drops=(), by_agent=False):
+    """Что в строке `new` поменялось незаконно, словами, или None. `old` — она же до хода; None — строка новая.
+    `by_agent` — задачу передал агент: «отложена» без слов пользователя не принимается и до утверждения плана."""
     was = _pieces(old["quote"]) if old else ([], "")
     fresh = []
     if old and new["quote"] != old["quote"]:
@@ -126,8 +127,9 @@ def _trouble(old, new, words, approved, drops=()):
         if (not fresh or rest not in ("", was[1])
                 or not all(_typed(p, words) and not _inside(p, was[0]) for p in fresh)):
             return ui.QUOTE_CHANGED
-    closed = ui.ROW_CLOSED
-    if new["status"] in (closed if approved else ("dropped",)) and (not old or old["status"] != new["status"]):
+    closed = ui.ROW_CLOSED if approved else dict(
+        {"dropped": ui.ROW_CLOSED["dropped"]}, **({"deferred": ui.ROW_DEFERRED_BY_AGENT} if by_agent else {}))
+    if new["status"] in closed and (not old or old["status"] != new["status"]):
         if drops:                                              # идёт снятие из окна: только эта строка и эти слова
             asked = [d["words"] for d in drops if d["id"] == new["id"] and new["status"] == "dropped"]
             whole = any("«%s»" % text in new["why"] or text.strip(EDGE) in _said(new["why"]) for text in asked)
@@ -140,9 +142,10 @@ def _trouble(old, new, words, approved, drops=()):
     return None
 
 
-def violations(before, after, words, approved, drops=()):
+def violations(before, after, words, approved, drops=(), by_agent=False):
     """Незаконные изменения между `before` и `after` (оба — `rows`) → [Violation]. `words` — набранное пользователем;
-    `approved` — план уже утверждён; `drops` — начатые снятия из окна. Секреты скрыты, строки показаны целиком."""
+    `approved` — план уже утверждён; `drops` — начатые снятия из окна; `by_agent` — задачу передал агент (`handed_by_agent`).
+    Секреты скрыты, строки показаны целиком."""
     out = []
 
     def add(ident, why, old, new):
@@ -158,7 +161,7 @@ def violations(before, after, words, approved, drops=()):
         if has[ident] < had[ident]:
             add(ident, ui.ROW_LOST, first[ident], None)
     for row in after:
-        why = None if row in before else _trouble(first.get(row["id"]), row, words, approved, drops)
+        why = None if row in before else _trouble(first.get(row["id"]), row, words, approved, drops, by_agent)
         if why:
             add(row["id"], why, first.get(row["id"]), row)
     return out
@@ -249,12 +252,24 @@ def _own(text, labels):
 
 def heard(project, text, question=None):
     """Запомнить набранное пользователем. `question` — вопрос агента (`AskUserQuestion`), на который это ответ:
-    выбранные варианты — слова агента, они не запоминаются."""
+    выбранные варианты — слова агента, они не запоминаются. Ответ агента-посредника (`web.AgentWords`) — тоже не слова
+    пользователя."""
+    if getattr(text, "by_agent", False):
+        return
     own = _own(_tidy(text), _labels(question))
     if own:
         data = _load(project)
         data["words"].append(run_core.redact_secrets(own)[0])
         _save(project, data)
+
+
+def handed_by_agent(project):
+    """Задачу этого прогона передал агент (`web.AgentWords`), а не сам пользователь: её слова не запомнены, а «отложена» без
+    слов пользователя не принимается и до утверждения плана. Пометка лежит рядом с копией строк — перезапуск её не теряет;
+    новый прогон начинает без неё."""
+    data = _load(project)
+    data["by_agent"] = True
+    _save(project, data)
 
 
 def dropping(project, ident, words):
@@ -305,8 +320,8 @@ def begin(project):
 
 
 def _found(project, data):
-    return violations(data["rows"], rows(_base(project)), data["words"], data["approved"],
-                      data["drops"]) if data["open"] else []
+    return violations(data["rows"], rows(_base(project)), data["words"], data["approved"], data["drops"],
+                      bool(data.get("by_agent"))) if data["open"] else []
 
 
 def check(project):
