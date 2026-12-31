@@ -241,7 +241,7 @@ In **Codex** every scenario is one pass: there is no second chat. Watch progress
 
 ## Shopfloor Studio: build in a window of its own
 
-Shopfloor works in two ways: the skill in the chat, and Shopfloor Studio, a program of its own. Both share the same rules, requirements and checks. The window and the documents still call Studio “IDE”.
+Shopfloor works in two ways: the skill in the chat, and Shopfloor Studio, a program of its own. Both share the same rules, requirements and checks. The window and the console now say “Studio”; in the documents and commands the folder and file names stay `ide`.
 
 | | Skill in the chat | Shopfloor Studio |
 |---|---|---|
@@ -267,7 +267,36 @@ In the chat, one agent both runs the build and watches over the rules. In a long
 
 **Which one to choose:** the skill in the chat if you need the stable version, Codex or Cursor. Studio if you want the whole build in one window and accept a version in development.
 
-**Planned, not working yet:** driving Studio from a chat with Claude Code, Codex or another agent. It will be able to start a build, follow it and read the result as a second pair of eyes. That helps more when the second agent runs on a different model. The decisions stay with you.
+### Studio from the chat
+
+You can also drive Studio from a chat with an agent that has a terminal (Claude Code, Codex, OpenCode). Studio runs the build itself; the agent passes the task, waits and tells you when you are needed. This is protection against a mistake, not against bad intent: a program running with your rights can do more.
+
+**How to turn it on**
+
+- Claude Code: copy the skill into your skills folder: `cp -r ide/claude/shopfloor-studio ~/.claude/skills/` (Studio itself writes nothing to your home folder).
+- Codex and OpenCode: tell the agent to read `docs/ide/agent.md`.
+- The agent starts Studio with `python ide/agent.py --project PATH start --task "…"`. It never sees the window address with its token: Studio opens the browser itself.
+
+**What to write to the agent**
+
+- “Build this in Studio: …”
+- “What is going on in Studio?”
+- “Take a second look at the result” — only when you ask; the agent says which model it is, and the feed shows whether it is the same one that wrote the code. A second look decides nothing.
+
+**What stays with you** (the server refuses the agent, the refusal names the button):
+
+1. a paid launch and its limits;
+2. approving the specification and the plan;
+3. accepting the delivery;
+4. choosing Opus, Fable or Astra (there is no such button yet; when it appears it stays yours);
+5. paying beyond the subscription;
+6. dropping or postponing a requirement;
+7. returning a failed ticket to the queue;
+8. delivering with reservations.
+
+“Start build” and “Continue” after a stop are also pressed by you. The agent may answer ordinary questions of the planning model only if you switch on “Агент отвечает на вопросы” in the window; it is off at every start, and the feed shows that the agent answered. Details: `docs/ide/agent.md`.
+
+**Not done:** a live run with the real Claude Code and `claude` has not been made; the end-to-end test uses a fake Claude, not a live run. Choosing the model with a button and a second model for checking are not built.
 
 ### What Studio needs
 

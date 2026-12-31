@@ -240,7 +240,7 @@ In **Codex** ist jedes Szenario ein Durchgang, ohne zweiten Chat. Den Fortschrit
 
 ## Shopfloor Studio: Bauen in einem eigenen Fenster
 
-Shopfloor arbeitet auf zwei Arten: als Skill im Chat und als Shopfloor Studio, ein eigenes Programm. Regeln, Anforderungen und Prüfungen sind dieselben. Im Fenster und in den Dokumenten heißt Studio noch „IDE“.
+Shopfloor arbeitet auf zwei Arten: als Skill im Chat und als Shopfloor Studio, ein eigenes Programm. Regeln, Anforderungen und Prüfungen sind dieselben. Im Fenster und in der Konsole heißt es jetzt „Studio“; in den Dokumenten und Befehlen bleiben Ordner und Namen `ide`.
 
 | | Skill im Chat | Shopfloor Studio |
 |---|---|---|
@@ -266,7 +266,36 @@ Im Chat führt ein und derselbe Agent den Bau und achtet auch auf die Regeln. Be
 
 **Was du wählen solltest:** den Skill im Chat, wenn du die stabile Version, Codex oder Cursor brauchst. Studio, wenn du den ganzen Bau in einem Fenster sehen willst und eine Version in Entwicklung akzeptierst.
 
-**Geplant, funktioniert noch nicht:** Studio aus einem Chat mit Claude Code, Codex oder einem anderen Agenten steuern. Er kann dann einen Bau starten, ihn verfolgen und das Ergebnis als zweites Paar Augen lesen. Das hilft mehr, wenn der zweite Agent mit einem anderen Modell arbeitet. Die Entscheidungen bleiben bei dir.
+### Studio aus dem Chat
+
+Du kannst Studio auch aus einem Chat mit einem Agenten steuern, der ein Terminal hat (Claude Code, Codex, OpenCode). Den Bau führt Studio selbst; der Agent gibt die Aufgabe weiter, wartet und sagt dir, wann du gebraucht wirst. Das schützt vor einem Versehen, nicht vor böser Absicht: Ein Programm mit deinen Rechten kann mehr.
+
+**So schaltest du es ein**
+
+- Claude Code: Kopiere den Skill in deinen Skill-Ordner: `cp -r ide/claude/shopfloor-studio ~/.claude/skills/` (Studio selbst schreibt nichts in deinen Home-Ordner).
+- Codex und OpenCode: Sag dem Agenten, er solle `docs/ide/agent.md` lesen.
+- Der Agent startet Studio mit `python ide/agent.py --project PFAD start --task "…"`. Die Fensteradresse mit Token sieht er nie: Den Browser öffnet Studio selbst.
+
+**Was du dem Agenten schreibst**
+
+- „Bau das in Studio: …“
+- „Was ist gerade in Studio los?“
+- „Wirf einen zweiten Blick auf das Ergebnis“ — nur auf deine Bitte; der Agent nennt sein Modell, und der Verlauf zeigt, ob es dasselbe ist, das den Code geschrieben hat. Der zweite Blick entscheidet nichts.
+
+**Was bei dir bleibt** (der Server lehnt den Agenten ab und nennt den Knopf):
+
+1. ein bezahlter Start und seine Grenzen;
+2. die Freigabe von Spezifikation und Plan;
+3. die Abnahme der Lieferung;
+4. die Wahl von Opus, Fable oder Astra (einen solchen Knopf gibt es noch nicht; wenn er kommt, bleibt er deiner);
+5. Zahlung über das Abo hinaus;
+6. eine Anforderung streichen oder zurückstellen;
+7. einen gescheiterten Task zurück in die Warteschlange;
+8. Lieferung mit Vorbehalten.
+
+„Bau starten“ und „Fortsetzen“ nach einem Stopp drückst ebenfalls du. Gewöhnliche Fragen des Planungsmodells beantwortet der Agent nur, wenn du im Fenster „Агент отвечает на вопросы“ einschaltest; bei jedem Start ist es aus, und der Verlauf zeigt, dass der Agent geantwortet hat. Details: `docs/ide/agent.md`.
+
+**Nicht fertig:** Ein Live-Lauf mit dem echten Claude Code und `claude` wurde nicht gemacht; der Ende-zu-Ende-Test nutzt ein falsches Claude und ist kein Live-Lauf. Die Modellwahl per Knopf und ein zweites Modell zur Prüfung sind nicht gebaut.
 
 ### Was Studio braucht
 
