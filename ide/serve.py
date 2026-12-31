@@ -343,7 +343,9 @@ def main(argv=None, browser=webbrowser.open):
     parser.add_argument("--project", required=True, help="папка проекта — корень репозитория git")
     parser.add_argument("--port", type=int, default=0, help="порт на 127.0.0.1; без ключа — любой свободный")
     parser.add_argument("--url", action="store_true", help="напечатать адрес вместе с токеном (не вставляй его в чат)")
+    parser.add_argument("--no-browser", action="store_true", help="браузер не открывать (так Studio запускает агент)")
     args = parser.parse_args(argv)
+    args.url = args.url and not args.no_browser          # журнал запуска агента токена страницы не получает
     project = os.path.abspath(args.project)
     if not os.path.isdir(project):
         print("Studio: папки проекта нет: %s" % project)
@@ -375,7 +377,7 @@ def main(argv=None, browser=webbrowser.open):
         except OSError as exc:                                 # окно работает и без двери: агент к нему не подключится
             print("Файл двери агента не записан (%s): агент к этому окну не подключится" % type(exc).__name__, flush=True)
         print("Окно Studio: %s" % (link if args.url else address), flush=True)
-        if not open_page():
+        if not args.no_browser and not open_page():
             print("Браузер не открылся: " + ("открой этот адрес сам" if args.url else
                                              "останови и запусти с --url — адрес напечатается с токеном"), flush=True)
         print("Закрытая вкладка сборку не останавливает. Остановить всё: Ctrl+C", flush=True)

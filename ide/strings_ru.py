@@ -475,6 +475,64 @@ AGENT_NOT_OPENED = ("Окно не открылось: запусти в сво�
 AGENT_NOT_ASKED = "Второй взгляд — только по просьбе пользователя: передай его слова (хотя бы два слова)."
 AGENT_NOTHING_TO_SEE = "Смотреть пока нечего: нет ни одного посаженного таска."
 
+# ── команда агента (agent.py): короткий текст в терминал ────────────────────
+
+CLI_DOWN = "Studio не запущена: `start`"
+CLI_GONE = "Studio остановилась."
+CLI_ALREADY = "Studio уже работает."
+CLI_STARTED = "Studio запущена."
+CLI_NOT_STARTED = "Studio не поднялась за %d с: журнал — %s"
+CLI_NO_PROJECT = "Папки проекта нет: %s"
+CLI_NO_TASK_FILE = "Файл задачи не читается: %s"
+CLI_TASK_TWICE = "Задача одна: либо --task, либо --task-file."
+CLI_TASK_SENT = "Задача передана: планирование началось."
+CLI_FAILED = "Отказ: %s"
+CLI_ERROR = {"running": "работа уже идёт", "idle": "останавливать нечего", "closed": "карточка уже закрыта",
+             "bad-request": "запрос не принят", "not-opened": "окно не открылось", "not-asked": "нужны слова пользователя",
+             "nothing-to-see": "смотреть пока нечего", "agent-answers-off": "агент пока не отвечает на вопросы",
+             "human-only": "это решает человек"}
+CLI_STOP_SENT = "Остановка запрошена."
+CLI_CLOSE_SENT = "Studio закрывается."
+CLI_ANSWERED = "Ответ принят."
+CLI_WINDOW_OPENED = "Окно открыто."
+CLI_PHASE = {"task": "ждёт задачу", "planning": "планирование", "build": "сборка"}
+CLI_PHASE_LINE = "Фаза: %s. Работа: %s."
+CLI_RUNNING = {True: "идёт", False: "не идёт"}
+CLI_STOPPING = "Останавливается."
+CLI_TITLE = "Прогон: %s."
+CLI_PROBLEM = "Проблема: %s"
+CLI_TICKETS = "Таски:"
+CLI_TICKET_LINE = "  %s %s — %s%s"
+CLI_NO_CARDS = "Открытых карточек нет."
+CLI_CARDS = "Открытые карточки:"
+CLI_CARD_LINE = "  №%d «%s»"
+CLI_OPTIONS = "    варианты: %s"
+CLI_MAY = "    могу ответить: answer %d «текст»"
+CLI_HUMAN = "    ответит человек: %s"
+CLI_FEED_ANSWERED = "ответ на №%s: %s"
+CLI_FEED = "Последнее в ленте:"
+CLI_LEFT = "Осталось: %s."
+CLI_LEFT_PART = {"runs": "запусков %s", "minutes": "минут %s", "tokens": "токенов %s", "usd": "долларов %s",
+                 "hours": "часов %s"}
+CLI_SWITCH = {True: "Агент отвечает на обычные вопросы: включено.", False: "Агент отвечает на обычные вопросы: выключено."}
+CLI_REPORT = "Отчёт:"
+CLI_WAIT_CARD = "карточка №%d: «%s»"
+CLI_WAIT_END = "конец: %s"
+CLI_WAIT_END_CODE = {0: "работа закончена", 130: "остановлена"}
+CLI_WAIT_STOPPED = "остановлено"
+CLI_WAIT_TIMEOUT = "время вышло"
+CLI_WAIT_IDLE = "ждать нечего"
+CLI_TICKET_HEAD = "Таск %s."
+CLI_TICKET_COMMIT = "Коммит: %s %s"
+CLI_TICKET_FILES = "Файлы: %s"
+CLI_TICKET_TESTS = "Тесты: прошло %s, упало %s"
+CLI_NO_TICKET = "Такого таска нет."
+CLI_SECOND_HEAD = "Второй взгляд. Модель: %s."
+CLI_SECOND_SAME = {"same": "та же, что писала код", "other": "другая, не та, что писала код",
+                   "unknown": "кто писал код, неизвестно"}
+CLI_SECOND_TICKET = "  %s %s — коммит %s, файлов %d"
+CLI_SECOND_START = "Как запустить: %s"
+
 # ── простыми словами ────────────────────────────────────────────────────────
 
 CORE_COMMAND = "служебная команда Shopfloor"
