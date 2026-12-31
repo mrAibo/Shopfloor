@@ -381,9 +381,9 @@ class Admission(Case):
             for target in (self.project, self.project / "src", self.project / "tools"):
                 (self.project / "src").mkdir(exist_ok=True)
                 with mock.patch.object(engine, "SELF", (mine,)):
-                    self.refused("IDE лежит внутри", project=target)
+                    self.refused("Studio лежит внутри", project=target)
         with mock.patch.object(engine, "SELF", (Path(str(inside).upper()) if WIN else inside,)):
-            self.refused("IDE лежит внутри")
+            self.refused("Studio лежит внутри")
         other = self.make("сосед")
         with mock.patch.object(engine, "SELF", (inside,)):
             human = Human()
@@ -468,7 +468,7 @@ class Admission(Case):
         self.refused("разрешени", Human({"Выдать разрешение": "нет"}))
 
     def test_fresh_foreign_write_only_shows_the_state(self):
-        human = self.refused("не эта IDE", later=0)
+        human = self.refused("не это окно Studio", later=0)
         self.assertIn("Повтори после", human.output())
         self.assertIn("01", human.output())
 
@@ -476,7 +476,7 @@ class Admission(Case):
         side = home.side(str(self.project))
         side.mkdir(parents=True)
         with run_core.locked(str(side)):
-            human = self.refused("другая IDE")
+            human = self.refused("другое окно Studio")
         self.assertIn("pending", human.output())
 
     def test_foreign_edits_before_the_start_are_listed_and_untouched(self):
@@ -838,7 +838,7 @@ class StartedAgainAtOnce(Case):
         return self.ide(self.human, later=0).run()
 
     def landed_without_a_second_launch(self):
-        self.assertNotIn("не эта IDE", self.human.output())
+        self.assertNotIn("не это окно Studio", self.human.output())
         self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
         self.assertEqual([self.commits("01"), self.commits("02")], [1, 1])
         self.assertEqual(len(self.claude.sessions()), 2)          # по одному запуску на таск
@@ -858,7 +858,7 @@ class StartedAgainAtOnce(Case):
                 time.sleep(0.05)
         if lock.exists():
             self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 1, self.human.output())
-            self.assertNotIn("не эта IDE", self.human.output())
+            self.assertNotIn("не это окно Studio", self.human.output())
             self.assertIn("index.lock", self.human.output())
             self.assertEqual((self.ticket("01")["status"], len(self.claude.sessions())), ("in-progress", 1))
             lock.unlink()
@@ -872,7 +872,7 @@ class StartedAgainAtOnce(Case):
                            capture_output=True, timeout=120, env=dict(os.environ, PYTHONUTF8="1"))
         self.assertEqual(r.returncode, 99, r.stderr.decode("utf-8", "replace"))
         self.assertEqual(self.again({}), 1, self.human.output())
-        self.assertIn("не эта IDE", self.human.output())
+        self.assertIn("не это окно Studio", self.human.output())
         self.assertEqual(len(self.claude.sessions()), 1)
 
     def test_a_foreign_write_after_the_kill_still_stops(self):
@@ -880,7 +880,7 @@ class StartedAgainAtOnce(Case):
         with run_core.change(str(self.base)) as state:
             state["concerns"].append("из чата")
         self.assertEqual(self.again({"Таск 01 в работе": "продолжить"}), 1, self.human.output())
-        self.assertIn("не эта IDE", self.human.output())
+        self.assertIn("не это окно Studio", self.human.output())
         self.assertEqual((self.human.asked, self.statuses()), ([], ["in-progress", "pending"]))
         self.assertEqual((self.commits("01"), len(self.claude.sessions())), (0, 1))
 
@@ -1068,7 +1068,7 @@ class Landing(Case):
     def test_a_route_of_a_provider_without_an_executor_stops_before_any_model(self):
         self.set_route(1, provider="openai", model="gpt-test", effort="high", reason="x")
         self.assertEqual(self.run_ide(), 1, self.human.output())
-        self.assertIn("исполнителю «openai», а такого исполнителя в IDE ещё нет", self.human.output())
+        self.assertIn("исполнителю «openai», а такого исполнителя в Studio ещё нет", self.human.output())
         for known in ("anthropic", "deepseek"):                        # что известно, сказано в той же фразе
             self.assertIn(known, self.human.output().split("«openai»")[1])
         self.assertEqual((self.statuses(), self.claude.sessions(), self.dsh.sessions()), (["pending", "pending"], [], []))

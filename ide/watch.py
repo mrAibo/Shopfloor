@@ -345,9 +345,9 @@ def take(project, home, role="executor"):
     project, home = os.path.realpath(project), Path(home)
     base = os.path.join(project, brand.FOLDER)
     if link_target(base) is not None:
-        raise WatchError("%s — ссылка: с такой папкой IDE не работает" % brand.FOLDER)
+        raise WatchError("%s — ссылка: с такой папкой Studio не работает" % brand.FOLDER)
     if Path(os.path.realpath(home)).is_relative_to(base):
-        raise WatchError("папка IDE лежит внутри %s проекта: задай %s_HOME вне проекта"
+        raise WatchError("папка Studio лежит внутри %s проекта: задай %s_HOME вне проекта"
                          % (brand.FOLDER, brand.NAME.upper()))
     try:
         if not _rev(project, "--git-common-dir"):
@@ -445,7 +445,7 @@ def compare(project, home, before, expected={}):
         except (OSError, subprocess.SubprocessError, KeyError, zipfile.BadZipFile) as exc:
             fatal.append("код проекта не сверен (%s)" % type(exc).__name__)
     fatal += _delta(brand.FOLDER, *_runs(before, project, expected))
-    fatal += _delta("папка IDE", before["ide"], _ide(Path(home)))
+    fatal += _delta("папка Studio", before["ide"], _ide(Path(home)))
     try:                        # последним: `ls-files` с выключенным fsmonitor чужих программ не запускает
         ask += _delta("настройки вложенного репозитория", before["nested"], land_guard.nested(project))
     except OSError:

@@ -312,14 +312,14 @@ def main(argv=None, browser=webbrowser.open):
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(prog="ide/serve.py", description="Окно IDE: сборка Shopfloor в браузере.")
+    parser = argparse.ArgumentParser(prog="ide/serve.py", description="Окно Shopfloor Studio: сборка в браузере.")
     parser.add_argument("--project", required=True, help="папка проекта — корень репозитория git")
     parser.add_argument("--port", type=int, default=0, help="порт на 127.0.0.1; без ключа — любой свободный")
     parser.add_argument("--url", action="store_true", help="напечатать адрес вместе с токеном (не вставляй его в чат)")
     args = parser.parse_args(argv)
     project = os.path.abspath(args.project)
     if not os.path.isdir(project):
-        print("папки проекта нет: %s" % project)
+        print("Studio: папки проекта нет: %s" % project)
         return 1
     os.chdir(IDE)                       # программы и модули из папки проекта не подхватываются
     hub, token = web.Hub(), secrets.token_urlsafe(32)
@@ -334,7 +334,7 @@ def main(argv=None, browser=webbrowser.open):
     address = "http://127.0.0.1:%d/" % server.server_port
     link = address + "?t=" + token
     try:
-        print("Окно IDE: %s" % (link if args.url else address), flush=True)
+        print("Окно Studio: %s" % (link if args.url else address), flush=True)
         try:
             opened = browser(link)
         except Exception:                                      # чужое сообщение могло бы назвать адрес

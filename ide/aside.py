@@ -178,7 +178,7 @@ def _trouble(root, home, path, status, links):
     if os.name == "nt" and any(p != p.rstrip(". ") for p in parts):
         return "имя кончается точкой или пробелом"
     if Path(full).is_relative_to(home) or Path(home).is_relative_to(full):
-        return "здесь лежит папка IDE"
+        return "здесь лежит папка Studio"
     for depth in range(1, len(parts) + 1):
         step = os.path.join(root, *parts[:depth])
         if link_target(step) is not None:

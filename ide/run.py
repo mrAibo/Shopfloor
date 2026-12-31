@@ -15,7 +15,7 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(prog="ide/run.py", description="Ведёт сборку Shopfloor по плану из чата.")
+    parser = argparse.ArgumentParser(prog="ide/run.py", description="Консоль Shopfloor Studio: ведёт сборку по плану из чата.")
     parser.add_argument("--project", required=True, help="папка проекта — корень репозитория git")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--return", dest="return_ticket", metavar="NN", help="вернуть проваленный таск в очередь")

@@ -174,7 +174,7 @@ class Dsh(Executor):
         version = found[0] if found else None
         if version != self.VERIFIED:
             return info._replace(version=version, warnings=(
-                "версия DSH %s не проверялась с IDE (проверена %s); DSH пока предварительная версия"
+                "версия DSH %s не проверялась со Studio (проверена %s); DSH пока предварительная версия"
                 % (version or "не определена", self.VERIFIED),))
         return info._replace(version=version)
 
