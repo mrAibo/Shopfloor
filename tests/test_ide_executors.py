@@ -454,6 +454,19 @@ class Subagents(Case):
         self.assertIn(OPUS, outcome.text)
         self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (11, 0.4))
 
+    def test_the_total_of_a_resumed_session_counts_only_the_new_launch(self):
+        def spent(total, before, seen=30, **result):
+            said_now = {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": seen}}}
+            last = dict({"type": "result", "subtype": "success", "total_cost_usd": total / 100,
+                         "modelUsage": {SONNET: {"inputTokens": total}}}, **result)
+            usage = claude.Claude().outcome([said_now, said_now, last], claude.Usage(before, before / 100)).usage
+            return usage.tokens, round(usage.usd, 6)
+        self.assertEqual(spent(100, 0), (100, 1.0))
+        self.assertEqual(spent(100, 60), (40, 0.4))                    # 2.1.277 и новее: прежнее внутри итога
+        self.assertEqual(spent(35, 60), (35, 0.35))                    # старая версия или прежний итог не сохранился
+        self.assertEqual(spent(80, 60), (80, 0.8))                     # осталось бы меньше увиденного — не вычитаем
+        self.assertEqual(spent(100, 60, modelUsage=None, usage={"input_tokens": 50}), (50, 1.0))    # `usage` — только ход
+
     def test_denied_and_ordinary_subagents_let_the_session_finish(self):
         outcome = self.session(call(subagent_type="fork"), returned("Error: x", error=True), call(ident="toolu_2"),
                                started("toolu_2"), said(SONNET, "toolu_2"),

@@ -42,6 +42,7 @@ class Task(NamedTuple):
     round: int = 0             # ревью: сколько кругов приёмки ему отдано (`rights.Scene.round`)
     auto: bool = False         # на карточке согласия выбран «Авто» (`rights.Scene.auto`)
     granted: bool = False      # согласие на карточке дано: приёмка ставит зависимости и запускает копию без вопроса
+    before: Usage = Usage()    # что уже записано по `session`: её итог при продолжении приходит вместе с прежним
     python: str = ""           # Python окружения копии: на него идут `python` и `pip` приёмки
 
 
