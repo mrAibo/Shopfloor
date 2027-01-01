@@ -651,7 +651,7 @@ class Window(t.Case):
             return re.search(r"(?ms)^### `%s`(.*?)(?=^##|\Z)" % re.escape(name), text)[1]
         kinds = dict(re.findall(r"(?m)^\| `(\w+)` \|(.*)$", section("GET /api/events")))
         self.assertEqual(set(kinds), set(web.KINDS))
-        actions = set(re.findall(r"(?m)^\| `(\w+)` \|", section("POST /api/action")))
+        actions = set(re.findall(r"(?m)^\| `([\w-]+)` \|", section("POST /api/action")))
         self.assertEqual(actions, set(serve.ACTIONS))
         self.plan({1: [[t.answer("BLOCKED")]]})
         self.person({"не может продолжать": "", "Брать следующий": "нет"})
@@ -837,7 +837,7 @@ async function open(events, more) {
   Object.defineProperty(document, "cookie", cookie);
   const state = {boot: "b1", project: "p", title: "t", problem: null, running: true, stopping: false, last: null, tickets: [],
                  waiting: null, aside: [], left: null, spend: {runs: 0, tokens: 0, usd: 0, no_data: 0},
-                 phase: "build", checks: [], repo: true, planners: ["sonnet", "opus"], ...more};
+                 phase: "build", checks: [], repo: true, planners: ["sonnet", "opus"], agent: {answers: false}, ...more};
   class EventSource { constructor() { sources.push(this); } }
   const fetch = async (url, o) => {
     if (o && !online) throw new Error("offline");
@@ -1014,6 +1014,20 @@ const closed = (n, value) => ({seq: ++seq, kind: "answered", at: 1, data: {card:
   tab.get("split").on.dblclick({}); key(tab.get("grip"), "Home");
   out.size.reset = [{...tab.get("main").set}, {...jar}];
   }
+
+  // переключатель «Агент отвечает на вопросы» и пометка ответа агента в ленте
+  tab = await open([]);
+  const flip = tab.get("agent-answers");
+  out.agent = {off: [flip.textContent, flip.getAttribute("aria-pressed")]};
+  await flip.on.click(); await wait();
+  out.agent.askedOn = posts.at(-1);
+  tab = await open([], {agent: {answers: true}});
+  out.agent.on = [tab.get("agent-answers").textContent, tab.get("agent-answers").getAttribute("aria-pressed")];
+  await tab.get("agent-answers").on.click(); await wait();
+  out.agent.askedOff = posts.at(-1);
+  tab = await open([card(51, "Где хранить?"), {seq: ++seq, kind: "answered", at: 1, data: {card: 51, value: "SQLite", by: "agent"}},
+                    card(52, "А цвет?"), {seq: ++seq, kind: "answered", at: 1, data: {card: 52, value: "синий", by: "human"}}]);
+  out.agent.feed = tab.get("feed").kids.map((line) => line.kids[1].textContent);
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -1032,7 +1046,7 @@ class Drafts(unittest.TestCase):
         cls.seen = json.loads(r.stdout)
 
     def test_stop_keeps_what_was_typed_and_an_answer_clears_it(self):
-        others = ("first", "approve", "table", "consent", "all", "form", "copy", "size", "byPlan")
+        others = ("first", "approve", "table", "consent", "all", "form", "copy", "size", "byPlan", "agent")
         self.assertEqual({k: v for k, v in self.seen.items() if k not in others}, {
             "other": "", "afterStop": "мой черновик", "afterReload": "мой черновик", "notSent": "мой черновик",
             "notSentReload": "мой черновик", "afterAnswer": "", "sameQuestionReload": "новый"})
@@ -1083,6 +1097,14 @@ class Drafts(unittest.TestCase):
         self.assertEqual(copy["said"], "Скопировано")
         self.assertIn("Не скопировалось", copy["failed"])
         self.assertEqual(copy["selected"], ["feed"])
+
+    def test_the_switch_of_the_agent_is_the_page_s_and_its_answer_is_marked_in_the_feed(self):
+        agent = self.seen["agent"]
+        self.assertEqual(agent["off"], ["Агент отвечает на вопросы: выключено", "false"])
+        self.assertEqual(agent["askedOn"], {"name": "agent-answers", "on": True})            # включает только страница
+        self.assertEqual(agent["on"], ["Агент отвечает на вопросы: включено", "true"])
+        self.assertEqual(agent["askedOff"], {"name": "agent-answers", "on": False})
+        self.assertEqual(agent["feed"], ["Где хранить?\nАгент ответил: SQLite", "А цвет?\nТы: синий"])
 
     def test_the_edges_move_are_remembered_and_come_back(self):
         size = self.seen["size"]

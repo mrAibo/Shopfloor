@@ -180,7 +180,7 @@ class Compare(Watched):
             path.write_bytes(path.name.encode() + b" changed")
             found = self.compare(before)
             self.assertEqual(len(found.fatal), 1, path.name)
-            self.assertIn("папка IDE", found.fatal[0])
+            self.assertIn("папка Studio", found.fatal[0])
 
     def test_claude_folder_git_settings_hooks_and_exclude_ask(self):
         for change in (lambda: self.put(".claude/settings.json", '{"hooks": {}}'),
@@ -686,7 +686,7 @@ class Aside(Asided):
     def test_the_ide_folder_inside_the_project_is_not_put_aside(self):
         self.put("app.py", "2\n")
         self.put("shop/ide/p/journal.jsonl", "{}\n")
-        self.refused(lambda: aside.put_aside(self.project, self.project / "shop" / "ide" / "p", "01"), "IDE")
+        self.refused(lambda: aside.put_aside(self.project, self.project / "shop" / "ide" / "p", "01"), "Studio")
 
     def test_strange_names_and_a_tampered_list(self):
         self.put("app.py", "2\n")

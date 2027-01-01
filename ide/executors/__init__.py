@@ -17,6 +17,6 @@ def get(name, find=None):
 def for_provider(provider, find=None):
     """Исполнитель по провайдеру маршрута таска; нет провайдера — Claude, чужой — ExecutorError со списком известных."""
     if provider is not None and not (isinstance(provider, str) and provider in PROVIDERS):
-        raise ExecutorError("исполнителя для провайдера «%s» в IDE нет; известные провайдеры: %s"
+        raise ExecutorError("исполнителя для провайдера «%s» в Studio нет; известные провайдеры: %s"
                             % (provider, ", ".join(sorted(PROVIDERS))))
     return get(PROVIDERS.get(provider, Claude.name), find)

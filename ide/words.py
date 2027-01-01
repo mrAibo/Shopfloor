@@ -97,7 +97,7 @@ class Said(plan.Planning):
         if self.book:
             self._add(ident, words, prompt)
             return self._plan()
-        self.permits = permits.Permits(self.home, self.run_id, self.clock)
+        self.permits = self._permits()
         self._count_left()
         self.book = plan.current(self.project, state, "review")
         if self.book:

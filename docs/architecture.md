@@ -47,6 +47,9 @@
 | `console.py` | человек в консоли: `say`, `ask`, `text` |
 | `serve.py`, `web.py`, `page/` | окно: запуск и кнопки (`App`); человек за страницей (`Hub`) и сервер; страница, все подписи — в `strings.ru.js` |
 | `plan.py`, `review.py` | сессия планировщика и утверждение плана; ревью, слепая приёмка и сдача |
+| `agent.py` | команда агента из чата: `start`, `state`, `wait`, `answer`, `stop`, `ticket`, `window`, `second-look`; ходит по HTTP с токеном агента из `agent.json` (`docs/ide/agent.md`) |
+| `agent_door.py` | вход агента `/api/agent/*`: белый список `ALLOWED`, остальное — отказ `human-only`; вид состояния, `wait`, второй взгляд |
+| `claude/shopfloor-studio/` | навык Claude Code поверх `agent.py` (`SKILL.md`); сама программа его никуда не копирует |
 | `manifest_guard.py`, `words.py` | требования агент не снимает и не переписывает; снять, вернуть, сдать с оговорками — словами пользователя |
 | `views.py`, `firstrun.py` | что окно показывает (только чтение) и открытие файла в редакторе; первая проверка |
 | `strings_ru.py` | тексты, которые Python показывает в окне, и перевод сообщений ядра и агента на простые слова |
@@ -66,5 +69,5 @@
 
 ## Решения
 
-`docs/adr/`: ядро — 0036, защита посадки — 0039, IDE — 0040–0049. Запуск IDE и её вопросы — `docs/ide/engine.md`, обмен страницы с программой и замер (`tools/measure-ide.py`) — `docs/ide/protocol.md`.
+`docs/adr/`: ядро — 0036, защита посадки — 0039, IDE — 0040–0049, 0054, Studio из чата — 0055. Запуск IDE и её вопросы — `docs/ide/engine.md`, обмен страницы с программой и замер (`tools/measure-ide.py`) — `docs/ide/protocol.md`.
 <!-- shopfloor:end -->

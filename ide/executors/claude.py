@@ -220,7 +220,7 @@ class Claude(Executor):
                 return info._replace(problem="; ".join(lines) + ": `claude update`")
             warnings += lines if level == "warn" else []
         if not version or version[:2] != VERIFIED[:2]:
-            warnings.append("версия Claude Code %s не проверялась с IDE (проверена %s)"
+            warnings.append("версия Claude Code %s не проверялась со Studio (проверена %s)"
                             % (info.version or "не определена", ".".join(map(str, VERIFIED))))
         info = info._replace(warnings=tuple(warnings))
         try:

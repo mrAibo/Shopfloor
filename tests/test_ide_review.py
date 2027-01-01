@@ -282,6 +282,7 @@ class Way(Case):
         scene, = [r["scene"] for r in self.claude.calls("scene") if r["scene"]["role"] == "acceptance"]
         self.assertEqual(scene["checks"], [full])
         self.assertIn("`%s`" % full, prompt)
+        self.assertIn("уже прогнала её перед приёмкой", prompt)
         self.assertEqual([r["verdict"] for r in self.claude.calls("hook")], ["deny", None, None])
 
     def test_no_brief_stops_before_the_paid_launch(self):
@@ -483,6 +484,12 @@ class Broken(Case):
         self.stopped(self.work("build"), "Приёмка: ход оборвался")
         self.done(self.work("build"))
         self.assertIn("Продолжить ту же сессию приёмки", self.cards("Продолжить")[0]["question"])
+
+    def test_going_on_after_a_crash_on_a_subscription_asks_for_no_dollars(self):
+        self.claude.scenario(turns=[CLEAN, [{"exit": 3}], SEEN, LAND], auth={"loggedIn": True, "authMethod": "claude.ai"})
+        self.stopped(self.work("build"), "Приёмка: ход оборвался")
+        self.done(self.work("build"))
+        self.assertNotIn("для ключа API", self.output())
 
     def changed_code(self, role, *turns):
         self.turns(*turns)

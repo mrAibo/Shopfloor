@@ -841,7 +841,7 @@ CHECKS = (
 
 def render(rows, status_line):
     lines = [
-        "# Проба допущений IDE (волна 0, R01)", "",
+        "# Проба допущений Studio (волна 0, R01)", "",
         "Файл пишет `ide/probe.py` после каждого пункта. Платные запуски начинает только пользователь:", "",
         "```text", "python ide/probe.py --execute          все пункты (на Windows: py -3 ide/probe.py --execute)",
         "python ide/probe.py --execute --only г,е   только названные", "```", "",
@@ -933,7 +933,7 @@ def run_check(check, root, find):
 
 
 def main(argv=None, find=None, report=None):
-    parser = argparse.ArgumentParser(prog="probe.py", description="Проба допущений IDE: пункты а–ж, и (R01).")
+    parser = argparse.ArgumentParser(prog="probe.py", description="Проба допущений Studio: пункты а–ж, и (R01).")
     parser.add_argument("--execute", action="store_true", help="платные запуски моделей")
     parser.add_argument("--only", help="только названные пункты через запятую, например г,е")
     args = parser.parse_args(argv)
