@@ -313,6 +313,14 @@ class Detached(planlab.Case, Cli):
                 time.sleep(0.1)
         return ide_fakes.dies(pid)
 
+    @unittest.skipUnless(os.name == "nt", "окна консоли есть только на Windows")
+    def test_programs_of_studio_open_no_console_windows(self):
+        with mock.patch.object(agent.subprocess, "Popen") as popen:
+            agent.launch(str(self.project), True)
+        flags = popen.call_args.kwargs["creationflags"]
+        self.assertTrue(flags & subprocess.CREATE_NO_WINDOW)          # консоль есть, скрытая: её наследуют claude, git и python
+        self.assertFalse(flags & subprocess.DETACHED_PROCESS)         # с ним Windows забывает CREATE_NO_WINDOW
+
     def test_a_studio_that_did_not_come_up_in_time_is_closed(self):
         real, started = agent.launch, []
 

@@ -761,7 +761,7 @@ CHANGELOG.md                     ← что нового по версиям
 
 Всё это обычный markdown. Можно открыть и прочитать: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-В наборе <!-- tests:count -->2307<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
+В наборе <!-- tests:count -->2308<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

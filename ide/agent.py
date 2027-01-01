@@ -273,7 +273,8 @@ def launch(project, no_open):
     side.mkdir(parents=True, exist_ok=True)
     old = read_door(project) or {}
     command = [sys.executable, str(IDE / "serve.py"), "--project", project] + (["--no-browser"] if no_open else [])
-    flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {
+    # скрытая консоль, а не DETACHED_PROCESS: без консоли каждая программа Studio открывала бы своё окно терминала
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {
         "start_new_session": True}
     with open(side / LOG, "wb") as log:                    # дочерний процесс держит свой дескриптор: этот можно закрыть
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(IDE), **flags)
