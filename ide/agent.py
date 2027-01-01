@@ -31,7 +31,7 @@ import strings_ru as ui  # noqa: E402
 
 DOOR = "agent.json"
 LOG = "studio.log"
-BOOT_WAIT = 30                 # сек.: сколько ждать новый agent.json после запуска Studio
+BOOT_WAIT = 90                 # сек.: сколько ждать новый agent.json после запуска Studio; упавшую не ждём
 WAIT_DEFAULT, WAIT_MAX = 100, 3600
 SLACK = 15                     # сек.: запас сокета сверх срока ожидания
 FEED = 5                       # строк ленты в `state`
@@ -308,6 +308,8 @@ def cmd_start(args, project):
                 break
             time.sleep(0.2)
         if not info:
+            proc.kill()                                    # иначе поднялась бы позже, когда о ней уже никто не знает
+            proc.wait()
             print(ui.CLI_NOT_STARTED % (BOOT_WAIT, home.side(project) / LOG))
             return 1
         print(ui.CLI_STARTED)

@@ -275,6 +275,7 @@ Studio можно вести и из чата с агентом, у которо
 
 - Claude Code: скопируйте навык в папку навыков: `cp -r ide/claude/shopfloor-studio ~/.claude/skills/` (сама Studio в домашнюю папку ничего не пишет).
 - Codex и OpenCode: скажите агенту прочитать `docs/ide/agent.md`.
+- Скажите агенту, где лежит папка Shopfloor: `ide/agent.py` находится в ней, а не в вашем проекте, и путь к нему нужен полный.
 - Агент запускает Studio так: `python ide/agent.py --project ПУТЬ start --task "…"`. Адреса окна с токеном он не видит: браузер открывает сама Studio.
 
 **Что написать агенту**
@@ -760,7 +761,7 @@ CHANGELOG.md                     ← что нового по версиям
 
 Всё это обычный markdown. Можно открыть и прочитать: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-В наборе <!-- tests:count -->2202<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
+В наборе <!-- tests:count -->2307<!-- /tests:count --> тестов `unittest` (`python3 -m unittest discover -s tests`); число подставляет `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

@@ -602,7 +602,9 @@ def _blind(e, state, number):
         full = run_land.full_check_command(e.base, state)
         _start(e, "acceptance", lambda room: BLIND % {
             "brief": brief, "what": what, "forms": rights.BLIND_FORMS,
-            "check": " Команда проверки проекта, дословно: `%s`." % full if full else "",
+            "check": (
+                " Команда проверки проекта, дословно: `%s`. IDE уже прогнала её перед приёмкой, она зелёная: не повторяй, "
+                "время запуска ограничено — проверяй запуском самой программы и тестами нужных требований.") % full if full else "",
             "scratch": os.path.join(room, "tmp").replace("\\", "/")}, round=number)
         e._write_book(root=os.path.join(e.book["room"], "project"), first=e.book["prompt"])
     answered = e.book["step"] == "replied" and e.book["ended"] == "done"

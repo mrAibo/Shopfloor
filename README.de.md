@@ -274,6 +274,7 @@ Du kannst Studio auch aus einem Chat mit einem Agenten steuern, der ein Terminal
 
 - Claude Code: Kopiere den Skill in deinen Skill-Ordner: `cp -r ide/claude/shopfloor-studio ~/.claude/skills/` (Studio selbst schreibt nichts in deinen Home-Ordner).
 - Codex und OpenCode: Sag dem Agenten, er solle `docs/ide/agent.md` lesen.
+- Nenne dem Agenten den Shopfloor-Ordner: `ide/agent.py` liegt dort und nicht in deinem Projekt, der Agent braucht den vollen Pfad.
 - Der Agent startet Studio mit `python ide/agent.py --project PFAD start --task "…"`. Die Fensteradresse mit Token sieht er nie: Den Browser öffnet Studio selbst.
 
 **Was du dem Agenten schreibst**
@@ -759,7 +760,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->2202<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->2307<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 

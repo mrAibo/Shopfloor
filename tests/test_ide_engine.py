@@ -326,7 +326,7 @@ class LiveRun(Case):
         self.assertIn("удержано $0.10", human.output())
         again = Human({"Таск 01 в работе": "продолжить"})
         self.assertEqual(self.ide(again).run(), 0, again.output())
-        self.assertIn("Таск 01. " + engine.CONTINUE + " " + UNANSWERED, self.prompts())
+        self.assertTrue(any(p.startswith("Таск 01. " + engine.CONTINUE + " " + UNANSWERED) for p in self.prompts()))
         self.assertIn("удержано $0.10", again.output())                 # и при следующем запуске видно
 
     def test_the_stop_is_sent_even_while_the_writer_of_the_task_is_still_ending(self):
@@ -566,6 +566,14 @@ class Replies(Case):
         self.plan({1: [[{"exit": 3}], work(1)], 2: [work(2)]})
         self.assertEqual(self.run_ide({"Повторить запуск": "повторить"}), 0, self.human.output())
         self.assertEqual(self.statuses(), ["done", "done"])
+        again = next(p for p in self.prompts() if engine.CONTINUE in p)          # прежняя сессия помнит старый текст таска
+        self.assertIn(next((self.run_folder() / "tickets").glob("01-*.md")).read_text(encoding="utf-8"), again)
+
+    def test_only_a_ticket_with_a_targeted_check_is_told_to_leave_the_full_run_to_the_ide(self):
+        ide = self.ide(Human())
+        for targeted, told in ((None, False), ("python one.py", True)):
+            with mock.patch.object(engine.run_land, "targeted_check_command", return_value=targeted):
+                self.assertEqual(engine.ALL_TESTS in ide._check_note(self.state(), "01"), told)
 
     def test_an_exhausted_permit_waits_for_a_new_one_and_keeps_the_work(self):
         rules = {"Запусков модели": ["1", ""], "Выдать разрешение": ["да", "да"]}

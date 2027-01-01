@@ -345,7 +345,8 @@ def main(argv=None, browser=webbrowser.open):
     parser.add_argument("--url", action="store_true", help="напечатать адрес вместе с токеном (не вставляй его в чат)")
     parser.add_argument("--no-browser", action="store_true", help="браузер не открывать (так Studio запускает агент)")
     args = parser.parse_args(argv)
-    args.url = args.url and not args.no_browser          # журнал запуска агента токена страницы не получает
+    if args.url and args.no_browser:                      # журнал запуска агента токена страницы не получает
+        parser.error("--url и --no-browser вместе нельзя: адрес с токеном печатает только запуск человеком, без --no-browser")
     project = os.path.abspath(args.project)
     if not os.path.isdir(project):
         print("Studio: папки проекта нет: %s" % project)

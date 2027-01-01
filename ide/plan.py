@@ -67,6 +67,8 @@ RULES = """Тебя запустила IDE: ты планировщик этог
 - Спецификация готова — `ap.py ask spec`. Таски готовы и `ap.py tickets`, `ap.py check-plan` зелёные — `ap.py ask plan`.
   Вернули с замечанием — исправь и спроси так же снова.
 - %(redo)s
+- Полного прогона тестов критерии таска не требуют: его делает IDE, а один запуск исполнителя — до 30 минут. Полная проверка
+  дольше пяти минут — дай таску строку «Целевая проверка» с тестами его зоны, до десяти минут.
 - План не коммить: его закоммитит IDE после утверждения. Сборку не начинай: `stage build` и таски ведёт IDE. На этом
   твоя работа кончается.
 - Код проекта не меняй. Пиши в `.shopfloor/`, `docs/`, памятку проекта, CONTEXT.md, .gitignore, .env.example; временное —
@@ -347,7 +349,7 @@ class Planning(engine.Engine):
             return super()._allow(state)
         if self.limits:
             return self._permit()
-        self.permits = permits.Permits(self.home, self.run_id, self.clock)
+        self.permits = self._permits()
         self._count_left()
 
     def _between(self):
@@ -481,12 +483,12 @@ class Planning(engine.Engine):
         self._prepare(task)
         state = run_core.read(self.base)
         self.run_id = run_moves.run_id(state)
-        self._open_planner(state, model, dirty, limits,
-                           lambda rules: "%s\n<<<\n%s\n>>>%s" % (rules, task, "\n\n" + TASK_BY_AGENT if by_agent else ""))
-        if by_agent:                                           # слова агента не слова пользователя; пометка переживает перезапуск
+        if by_agent:                                           # до записи сессии: обрыв между ними пометку не потеряет
             manifest_guard.handed_by_agent(self.project)
         else:
             manifest_guard.heard(self.project, task)
+        self._open_planner(state, model, dirty, limits,
+                           lambda rules: "%s\n<<<\n%s\n>>>%s" % (rules, task, "\n\n" + TASK_BY_AGENT if by_agent else ""))
 
     def _ask_plan(self, model):
         """Что увидит сессия планировщика и на каких пределах — до кнопки → пределы, на которые человек нажал."""

@@ -1174,6 +1174,12 @@ class Files(t.Case):
                 self.assertEqual(page in out, bool(args))                     # `--url` — единственное место, где он печатается
                 self.assertFalse(where.exists())                              # вышли — файла нет
 
+    def test_the_address_with_the_token_is_not_asked_for_together_with_no_browser(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            serve.main(["--project", str(self.project), "--url", "--no-browser"])
+        self.assertIn("--no-browser", err.getvalue())
+
     def test_the_file_is_made_for_the_owner_only(self):
         """Права просим у системы при создании файла (на Windows их не читают); на остальных проверяем и сам файл."""
         made, real_open = [], os.open

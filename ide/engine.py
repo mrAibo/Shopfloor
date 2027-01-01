@@ -56,6 +56,8 @@ CEILING = {"runs": 1000, "minutes": 100_000, "tokens": 10_000_000_000, "usd": 10
 RULES = ("Ты исполнитель одного таска. Работай только в зоне таска. Команды — по одной простой команде за раз, без "
          "`&&`, `;`, `|` и перенаправлений: на составную спросят человека. Не коммить: коммит делает IDE после "
          "проверки. Файлы в `.shopfloor/` не меняй. Ответ — по договору ниже, первой строкой `STATUS: …`.")
+ALL_TESTS = (". Все тесты проекта не запускай, даже если это просит файл таска: полный прогон делает IDE, а в один запуск он "
+             "может не поместиться.")
 FOLLOWUP = ("Ответ не разобран. Ничего не переделывай: верни отчёт по договору — строки `STATUS:`, `FILES:`, `TESTS:`, "
             "`INTERFACES:`, `REQUIREMENTS:`, `CONCERNS:`, `BLOCKERS:`.")
 REPLY = "reply.json"         # в `.run`: ответ модели, ещё не прошедший сверку, — обрыв не оплачивается второй раз
@@ -1123,7 +1125,19 @@ class Engine:
             prompt = "Ответ человека: " + words
             if not session:                                      # без сессии (DSH) агент задания не помнит: целиком
                 prompt = self._task(ident) + "\n\n" + prompt
-        return self._work(ident, prompt, session)
+        return self._work(ident, prompt + (self._now(ident) if session else ""), session)
+
+    def _check_note(self, state, ident):
+        targeted = run_land.targeted_check_command(self.base, state, ident)
+        return "Проверка, которую IDE прогонит при посадке: `%s`" % (
+            targeted or run_land.full_check_command(self.base, state)) + (ALL_TESTS if targeted else "")
+
+    def _now(self, ident):
+        """Хвост задания для прежней сессии: пока она стояла, таск могли поправить, а сама она помнит старый текст."""
+        state = run_core.read(self.base)
+        _, path, text = self._file(state, ident)
+        return "\n\nФайл таска сейчас (%s); отличается от прежнего — верен этот:\n\n%s\n\n%s" % (
+            os.path.relpath(path, self.project), text, self._check_note(state, ident))
 
     def _task(self, ident):
         """Задание исполнителю целиком (spec §6.5)."""
@@ -1137,9 +1151,7 @@ class Engine:
                      _sections(spec.read_text(encoding="utf-8-sig") if spec.is_file() else "", text)),
                  "interfaces.md прогона:\n\n" + land_guard.interfaces_text(self.base, state),
                  "Зона (только эти пути): " + ", ".join(_ticket(state, ident).get("zone") or []),
-                 "Проверка, которую IDE прогонит при посадке: `%s`"
-                 % (run_land.targeted_check_command(self.base, state, ident)
-                    or run_land.full_check_command(self.base, state))]
+                 self._check_note(state, ident)]
         memo = [n for n in ("AGENTS.md", "CLAUDE.md") if os.path.isfile(os.path.join(self.project, n))]
         if memo:
             parts.append("Памятка проекта — прочитай: " + ", ".join(memo))
@@ -1300,13 +1312,13 @@ class Engine:
             reply = outcome.reply
             if outcome.ended in ("rate", "overage"):   # не ошибка таска: ни повтора, ни отметки в отчёте
                 self._limit_stop(outcome.ended)
-                prompt = again(CONTINUE)
+                prompt = again(CONTINUE) + (self._now(ident) if session else "")
             elif outcome.ended != "done":
                 self.say(ui.LAUNCH_FAILED % (ident, outcome.ended, run_core.redact_secrets(outcome.text)[0][:500]))
                 if self.human.ask(ui.REPEAT_ASK % ident, list(ui.REPEAT_OPTIONS)) != ui.REPEAT_OPTIONS[0]:
                     self.why[ident] = ui.LAUNCH_FAILED_WHY + outcome.ended
                     return "held"
-                prompt = again(CONTINUE)
+                prompt = again(CONTINUE) + (self._now(ident) if session else "")
             elif reply is None and not followed:
                 followed, prompt = True, again(FOLLOWUP)
             elif reply is None:

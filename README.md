@@ -275,6 +275,7 @@ You can also drive Studio from a chat with an agent that has a terminal (Claude 
 
 - Claude Code: copy the skill into your skills folder: `cp -r ide/claude/shopfloor-studio ~/.claude/skills/` (Studio itself writes nothing to your home folder).
 - Codex and OpenCode: tell the agent to read `docs/ide/agent.md`.
+- Tell the agent where the Shopfloor folder is: `ide/agent.py` lives there, not in your project, and the agent needs its full path.
 - The agent starts Studio with `python ide/agent.py --project PATH start --task "…"`. It never sees the window address with its token: Studio opens the browser itself.
 
 **What to write to the agent**
@@ -760,7 +761,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->2202<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->2307<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

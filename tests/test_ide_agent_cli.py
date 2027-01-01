@@ -301,6 +301,32 @@ class Detached(planlab.Case, Cli):
                 else:
                     os.kill(pid, 9)
 
+    def gone(self, pid):
+        """Процесс кончился. На Linux и macOS он здесь сын теста: пока не забран, числится живым (зомби)."""
+        if os.name != "nt":
+            for _ in range(100):
+                try:
+                    if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                        return True
+                except ChildProcessError:                       # забрал сам `subprocess`
+                    break
+                time.sleep(0.1)
+        return ide_fakes.dies(pid)
+
+    def test_a_studio_that_did_not_come_up_in_time_is_closed(self):
+        real, started = agent.launch, []
+
+        def launch(*args):
+            started.append(real(*args))
+            return started[0]
+        with mock.patch.object(agent, "launch", launch), mock.patch.object(agent, "BOOT_WAIT", 1), \
+                mock.patch.object(agent, "alive", return_value=False):
+            code, text = self.cli("start", "--no-open")
+        self.assertEqual(code, 1)
+        self.assertIn("не поднялась", text)
+        self.assertIsNotNone(started[0][0].returncode)
+        self.assertFalse(ide_fakes.alive(started[0][0].pid))
+
     def test_start_raises_studio_once_takes_the_task_and_close_removes_the_door(self):
         self.turns(ag.SPEC_ONE, planlab.PLAN_TURN)
         path = home.side(str(self.project)) / agent.DOOR
@@ -318,7 +344,7 @@ class Detached(planlab.Case, Cli):
         self.assertIn("Разрешить планирование", text)
         self.assertEqual(self.claude.sessions(), [])                                     # без кнопки человека модели нет
         self.assertEqual(self.cli("stop", "--close")[0], 0)
-        self.assertTrue(ide_fakes.dies(first["pid"]))
+        self.assertTrue(self.gone(first["pid"]))
         self.assertTrue(w.wait_for(lambda: not path.exists(), 10))
         self.assertEqual(self.cli("state"), (3, ui.CLI_DOWN))
         log = (home.side(str(self.project)) / agent.LOG).read_text(encoding="utf-8", errors="replace")
