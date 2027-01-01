@@ -75,16 +75,17 @@ RULES = """Тебя запустила IDE: ты ревью этого прог�
 - Не блокирующее — `ap.py add concerns "файл:строка — что"`.
 - Полную проверку, этапы, слепую приёмку, сдачу и коммит делает IDE: `stage`, `tests`, `finish`, `answered`, `await` не
   зови. `blind` — один раз и только в ходе, где IDE передала вердикт приёмки.
-- Команды — по одной простой за раз, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`.
+%(together)s
+- Файлы навыка, у которых названы offset и limit, целиком не читай.
 - Кончил — первой строкой последнего сообщения `STATUS: DONE`. Не смог — `STATUS: BLOCKED` и `BLOCKERS:` с причиной.
 
 """
-POINT = """Ревью таска %(ticket)s, режим «таск» из `prompts/review.md` навыка — прочитай его и раздел «Point review» в
-`phases/6-review.md`. Причина ревью: %(why)s. Файл таска — `%(file)s`, его коммит — %(commit)s (`git show %(commit)s`), проверка
+POINT = """Ревью таска %(ticket)s, режим «таск» из `prompts/review.md` навыка — прочитай его и раздел «Point review»:
+%(how)s. Причина ревью: %(why)s. Файл таска — `%(file)s`, его коммит — %(commit)s (`git show %(commit)s`), проверка
 при посадке: %(tests)s. Файлы вне зоны таска не открывай. Блокирует только то, что названо в `prompts/review.md`."""
-BRANCH = """Ревью всей сборки, режим «ветка» из `prompts/review.md` навыка — прочитай его, раздел «The whole-branch review» в
-`phases/6-review.md` и `prompts/review-checklist.md`. Дифф — `git diff %(base)s..HEAD`. Рядом в папке прогона — spec.md,
-interfaces.md; отложенные находки — `concerns` в `ap.py status`. Пункты плана — `ap.py plan-fact list` и `record`. Отчёт
+BRANCH = """Ревью всей сборки, режим «ветка» из `prompts/review.md` навыка — прочитай его, `prompts/review-checklist.md` и разделы
+%(how)s. Дифф — `git diff %(base)s..HEAD`. Рядом в папке прогона — spec.md, interfaces.md; отложенные находки —
+`concerns` в `ap.py status`. Пункты плана — `ap.py plan-fact list` и `record`. Всё это прочитай первым ответом сразу. Отчёт
 ревью запиши в `review-report.md` прогона и проверь `ap.py check-review-report --file`. Находки «FIX NOW» — блокеры и один
 F-таск; «REPORT» — `ap.py add report "…"`."""
 RECHECK = """IDE посадила:
@@ -97,13 +98,14 @@ VERDICT = """Слепая приёмка, круг %(round)d. Проверяла
 <<<
 %(text)s
 >>>
-%(fixed)sСверь его с manifest.md по таблице в разделе 1 `phases/8-final.md` навыка и запиши одним вызовом `ap.py blind checked=N
+%(fixed)sСверь его с manifest.md по таблице навыка — %(table)s — и запиши одним вызовом `ap.py blind checked=N
 matched=M --mismatch "…"`: расхождение — словами брифа, без номеров требований и тасков (их увидит следующий проверяющий).
 %(next)s"""
 FIRST = """Есть расхождения — F-таск на то, что чинится (блокер для них не нужен), и кончай ход: после него будет второй круг. Мешал
 только запуск — таска не надо. Нет расхождений — """
-FINISH = """готовь сдачу по разделам 2–4 `phases/8-final.md` и `phases/9-memory.md`, всё сам, без субагентов: памятка проекта (или
-`memory-proposal.md`), для T2 и выше — ADR и словарь, `.shopfloor/PROGRESS.md`. Отчёт пользователю — в `report.md` папки
+FINISH = """готовь сдачу, всё сам, без субагентов: памятка проекта (или `memory-proposal.md`), для T2 и выше — ADR и словарь,
+`.shopfloor/PROGRESS.md`, отчёт. Прочитай сразу вместе: %(report)s; %(memory)s; нет памятки проекта — ещё
+%(skeleton)s; T2 и выше — %(adr)s. Тесты не запускай: полную проверку делает IDE, команды запуска — в ответе приёмки. Отчёт пользователю — в `report.md` папки
 прогона; его первая строка без разметки — одна фраза, что теперь есть; в нём обязателен раздел «**Запустить:**» с командами;
 ни кода, ни секретов.%(ask)s"""
 ASK = """ Потом `ap.py ask accept --note "принять сдачу"` — и сразу `STATUS: DONE`: ответит пользователь в окне."""
@@ -259,8 +261,13 @@ def _start(e, role, prompt, **more):
 
 
 def _rules(e, state, room):
-    return RULES % {"run": "%s/%s" % (brand.FOLDER, state["dir"]), "scratch": os.path.join(room, "tmp").replace("\\", "/"),
+    return RULES % {"together": plan.TOGETHER, "run": "%s/%s" % (brand.FOLDER, state["dir"]), "scratch": os.path.join(room, "tmp").replace("\\", "/"),
                     "skill": os.path.join(room, "skill", ".claude", "skills", plan.SKILL).replace("\\", "/")}
+
+
+def _finish_parts():
+    return {"report": plan.part("8-final", "## 2.", "## 5."), "memory": plan.part("9-memory", "## Moment 3", "## Moment 4"),
+            "skeleton": plan.part("0-memory", "## Which file"), "adr": plan.part("9-memory", "## Moment 4", "## On resume")}
 
 
 def _send(e, at, prompt, **more):
@@ -452,7 +459,8 @@ def point(e):
             path, why = _file(e, state, ident)
             _fresh(e)
             _start(e, "review", lambda room: _rules(e, state, room) + POINT % {
-                "ticket": ident, "why": why, "file": path, "commit": tk.get("commit"), "tests": _tests(tk)},
+                "ticket": ident, "why": why, "file": path, "commit": tk.get("commit"), "tests": _tests(tk),
+                "how": plan.part("6-review", "## Point review", "## The whole-branch")},
                 ticket=ident, at="point")
         _dialog(e)
         state = _after(e)
@@ -627,7 +635,8 @@ def _verdict(e, state, number):
     ask = ASK if state.get("mode") == "manual" else ""
     _send(e, "verdict", VERDICT % {
         "round": number, "text": text, "next": (FIRST if number == 1 else "Третьего круга нет: что осталось — в отчёт. Теперь ")
-        + FINISH % {"ask": ask}, "fixed": "Перед этим кругом IDE посадила:\n%s\nЗакрой их блокеры, если они были (`ap.py blocker "
+        + FINISH % dict(_finish_parts(), ask=ask),
+        "table": plan.part("8-final", "**Then compare", "**Not confirmed"), "fixed": "Перед этим кругом IDE посадила:\n%s\nЗакрой их блокеры, если они были (`ap.py blocker "
         "resolve`).\n" % fixed if fixed else ""}, round=number, unrun=unrun)
     e.book = blind                                            # ответ приёмки уже в задании ревью: её запись не нужна
     e._close_book()
@@ -764,7 +773,8 @@ def land_run(e):
     else:
         _fresh(e)
         _stage(e, "review")
-        _start(e, "review", lambda room: _rules(e, state, room) + BRANCH % {"base": _base_of(state)}, at="branch", round=0)
+        _start(e, "review", lambda room: _rules(e, state, room) + BRANCH % {
+            "base": _base_of(state), "how": plan.part("6-review", "## What blocks")}, at="branch", round=0)
     while True:
         _dialog(e)
         state = _after(e)
