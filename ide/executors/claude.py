@@ -165,8 +165,9 @@ def session_files(task, folder):
 
 
 def _tokens(rows, fields):
-    found = [row[k] for row in rows if isinstance(row, dict) for k in fields if type(row.get(k)) is int]
-    return sum(found) if found else None
+    """Сумма полей; какого-то поля нет (Claude Code его переименовал) — None: «нет данных» вместо заниженного числа."""
+    found = [0 if k in row and row[k] is None else row.get(k) for row in rows if isinstance(row, dict) for k in fields]
+    return sum(found) if found and all(type(n) is int for n in found) else None
 
 
 def _keep(event, events, feed, done):
@@ -439,9 +440,10 @@ class Claude(Executor):
         usage = self.usage(last) if last else Usage()
         seen = {(e.get("message") or {}).get("id"): self.usage(e).tokens for e in events if e.get("type") == "assistant"}
         known = [t for t in seen.values() if t is not None]
+        total = last and not last.get("interim") and last.get("modelUsage")
         if usage.tokens is None:                             # итога нет (остановка): что программа успела сообщить
-            usage = usage._replace(tokens=sum(known) if known else None)
-        elif last.get("modelUsage") and known and usage.tokens - (before.tokens or 0) >= sum(known):
+            usage = usage._replace(tokens=sum(known) if known and not total else None)      # итог непонятен — нет данных
+        elif total and known and usage.tokens - (before.tokens or 0) >= sum(known):
             # меньше увиденного за этот запуск остаться не может: тогда прежнего в итоге нет, и вычитать нечего
             usage = Usage(usage.tokens - (before.tokens or 0),
                           None if usage.usd is None else max(usage.usd - (before.usd or 0), 0.0))
