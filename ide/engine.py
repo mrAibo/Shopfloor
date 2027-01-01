@@ -1181,6 +1181,7 @@ class Engine:
         executor = executor or self.executor
         self._drop_reply()
         self.withdrawn = False
+        task = task._replace(before=self._spent_by(task.session))
         # класс, модель и роль — для прогноза по истории (`forecast.py`)
         self.journal.add("start", run=self.run_id, ticket=ident, launch=launch.ident, model=task.model,
                          effort=task.effort, role=task.role, difficulty=difficulty, billing=self.billing)
@@ -1205,6 +1206,12 @@ class Engine:
             raise Stop(ui.AFTER_COMPARE)
         self._apply_routes()                           # сверено: отложенные из окна смены можно писать
         return outcome, verdict
+
+    def _spent_by(self, session):
+        """Сколько журнал уже записал по этой сессии Claude; повторная запись `end` того же запуска — одна."""
+        ends = {r.get("launch"): r for r in self.journal.read()
+                if r["event"] == "end" and session and r.get("session") == session}.values()
+        return permits.Usage(*(sum(r.get(key) or 0 for r in ends) for key in ("tokens", "usd")))
 
     def _replied(self, outcome):
         """Ответ модели получен, сверки ещё не было."""

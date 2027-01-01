@@ -403,7 +403,7 @@ class Claude(Executor):
                 session.close(CLOSE_WAIT) if ready else session.kill()
             shutil.rmtree(folder, ignore_errors=True)
         # разговор оборван (выход, время, стоп): промежуточный `result` не говорит, что работа кончена
-        outcome = self.outcome(events if final else [e for e in events if not e.get("interim")])
+        outcome = self.outcome(events if final else [e for e in events if not e.get("interim")], task.before)
         if not ended and outcome.ended == "crash" and stop.is_set():
             ended = "stopped"                                # Ctrl+C дошёл до программы раньше, чем до нас
         if ended:
@@ -431,16 +431,20 @@ class Claude(Executor):
             return Usage(_tokens([(event.get("message") or {}).get("usage")], TOKEN_FIELDS))
         return None
 
-    def outcome(self, events):
-        """Итог по событиям: чем кончилось, номер сессии, расход, ответ."""
+    def outcome(self, events, before=Usage()):
+        """Итог по событиям: чем кончилось, номер сессии, расход, ответ. `before` — записанное по этой сессии раньше:
+        с Claude Code 2.1.277 итог продолженной сессии включает прежние запуски."""
         init = next((e for e in events if e.get("subtype") == "init"), {})
         last = next((e for e in reversed(events) if e.get("type") == "result"), None)
         usage = self.usage(last) if last else Usage()
+        seen = {(e.get("message") or {}).get("id"): self.usage(e).tokens for e in events if e.get("type") == "assistant"}
+        known = [t for t in seen.values() if t is not None]
         if usage.tokens is None:                             # итога нет (остановка): что программа успела сообщить
-            seen = {(e.get("message") or {}).get("id"): self.usage(e).tokens
-                    for e in events if e.get("type") == "assistant"}
-            known = [t for t in seen.values() if t is not None]
             usage = usage._replace(tokens=sum(known) if known else None)
+        elif last.get("modelUsage") and known and usage.tokens - (before.tokens or 0) >= sum(known):
+            # меньше увиденного за этот запуск остаться не может: тогда прежнего в итоге нет, и вычитать нечего
+            usage = Usage(usage.tokens - (before.tokens or 0),
+                          None if usage.usd is None else max(usage.usd - (before.usd or 0), 0.0))
         ended, text = "crash", ""
         if last:
             subtype = last.get("subtype")

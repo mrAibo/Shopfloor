@@ -562,6 +562,13 @@ class Replies(Case):
         self.assertEqual(self.statuses(), ["done", "done"], self.human.output())
         self.assertIn("stray.txt", self.prompts("01")[1])
 
+    def test_what_the_journal_has_on_a_session_goes_to_its_next_launch_once(self):
+        ide = self.ide(Human())
+        for launch, session, tokens, usd in (("a", "s1", 10, 0.1), ("a", "s1", 10, 0.1), ("b", "s1", 5, None), ("c", "s2", 7, 1)):
+            ide.journal.add("end", launch=launch, session=session, tokens=tokens, usd=usd)
+        self.assertEqual(ide._spent_by("s1")[:2], (15, 0.1))
+        self.assertEqual(ide._spent_by(None)[:2], (0, 0))
+
     def test_a_run_ended_by_the_program_asks_before_repeating(self):
         self.plan({1: [[{"exit": 3}], work(1)], 2: [work(2)]})
         self.assertEqual(self.run_ide({"Повторить запуск": "повторить"}), 0, self.human.output())
