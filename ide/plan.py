@@ -55,6 +55,11 @@ PLANNERS = {"sonnet": "Claude Sonnet", "opus": "Claude Opus"}
 EFFORT = "high"
 LIMITS = {"runs": 10, "minutes": 90, "tokens": 10_000_000, "usd": 10.0, "hours": 24}       # предлагаются на план
 APPROVE = ui.APPROVE
+# общее для планировщика и ревью: каждый ответ модели заново читает весь разговор, число ответов и есть расход
+TOGETHER = """- Каждый твой ответ заново отправляет весь разговор: лишний ответ дороже лишнего чтения. Вызовы, которым не нужен
+  результат друг друга (чтение, запись, правки, команды `ap.py`), отправляй вместе, одним ответом: команды и записи
+  выполнятся по порядку. Отдельным ответом — то, чему нужен прежний результат, вопросы и `ap.py ask`.
+- В одном вызове — одна простая команда, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`."""
 RULES = """Тебя запустила IDE: ты планировщик этого прогона, пользователь читает и отвечает в её окне. Правила IDE главнее
 навыка.
 - Подготовка сделана: `bootstrap`, `init` и режим manual. Прогон — `%(run)s`. Начинай с фазы 1; `bootstrap` и `init` не
@@ -73,10 +78,15 @@ RULES = """Тебя запустила IDE: ты планировщик этог
   твоя работа кончается.
 - Код проекта не меняй. Пиши в `.shopfloor/`, `docs/`, памятку проекта, CONTEXT.md, .gitignore, .env.example; временное —
   в `%(scratch)s`.
-- Команды — по одной простой за раз, без `&&`, `;`, `|` и подстановок; к `ap.py` добавляй `--no-serve`: дашборд не нужен.
+%(together)s
+- Первым ответом прочитай сразу всё, что понадобится: `phases/short/1-manifest.md`, `phases/2-briefing.md`,
+  `phases/2-adversarial.md`, `phases/short/3-spec.md`, `phases/short/4-plan.md`%(also)s. Полные `3-spec.md` и `4-plan.md`
+  целиком не читай, из них нужны два куска: %(coverage)s — задание независимой сверки; %(ticket)s — образец таска и
+  `interfaces.md`.
+- Независимую сверку делает `shopfloor-reviewer` с `model` sonnet; `model_router.py` для этого не зови.
 - Ответ с пометкой «Ответ агента пользователя» дала программа-посредник, а не сам пользователь: по нему требование не
   снимай, не откладывай и не цитируй его в манифесте как слова пользователя.
-%(memo)s"""
+"""
 REDO = ("Если после правки `ap.py check-plan` сбросил проверки (plan-changed), до `ap.py ask plan` повтори их: независимая "
         "сверка требований и `ap.py coverage …`, затем `ap.py stage spec done`.")
 GO_ON = ("Прошлый ход оборвался. Посмотри, что уже сделано в файлах прогона, и продолжай с того же места по правилам IDE; "
@@ -203,6 +213,19 @@ def skill_copy(folder):
         raise PlanError(ui.NO_SKILL_NAME)
     (target / "SKILL.md").write_text(text.replace("\nname: shopfloor\n", "\nname: %s\n" % SKILL, 1), encoding="utf-8")
     return str(folder), str(target)
+
+
+def part(phase, first, after=None):
+    """Какие строки файла фазы прочитать: от заголовка `first` до заголовка `after` (None — до конца). Заголовка нет —
+    ValueError: его переименовали в навыке."""
+    lines = (Path(rights.SKILL) / "phases" / (phase + ".md")).read_text(encoding="utf-8").splitlines()
+
+    def at(head):
+        return next((n for n, line in enumerate(lines) if line.startswith(head)), None)
+    start, end = at(first), at(after) if after else len(lines)
+    if start is None or end is None or end <= start:
+        raise ValueError("%s.md: нет раздела %s — %s" % (phase, first, after))
+    return "`phases/%s.md` (Read: offset %d, limit %d)" % (phase, start + 1, end - start)
 
 
 def _doc(title, text, shown=False):
@@ -508,7 +531,9 @@ class Planning(engine.Engine):
             "run": "%s/%s" % (brand.FOLDER, state["dir"]), "scratch": os.path.join(room, "tmp").replace("\\", "/"),
             "skill": os.path.join(room, "skill", ".claude", "skills", SKILL).replace("\\", "/"),
             "redo": REDO,
-            "memo": "- Памятка проекта — прочитай: %s.\n" % ", ".join(memo) if memo else ""}
+            "together": TOGETHER, "also": ", памятку проекта (%s)" % ", ".join(memo) if memo else "",
+            "coverage": part("3-spec", "## Gate G2", "## Showing it"),
+            "ticket": part("4-plan", "## The ticket file", "## Gate G3")}
         self.book = dict({"run": self.run_id, "role": "planner", "model": model, "session": None, "room": room,
                           "dirty": dirty}, **more)
         self._write_book(step="ready", prompt="/%s manual\n\n%s" % (SKILL, prompt(rules)), ended=None, text="", asked=None)

@@ -27,6 +27,8 @@ import home  # noqa: E402
 import manifest_guard  # noqa: E402
 import permits  # noqa: E402
 import plan  # noqa: E402
+import review  # noqa: E402
+import rights  # noqa: E402
 import run_core  # noqa: E402
 import run_moves  # noqa: E402
 import serve  # noqa: E402
@@ -275,6 +277,28 @@ class Way(Case):
         self.rules.update(lab.Human.DEFAULT)
         self.done(self.go())
         self.assertEqual([t["status"] for t in self.state()["tickets"]], ["done"])
+
+    def test_the_pieces_of_the_skill_named_in_the_rules_hold_what_they_promise(self):
+        def text(found):
+            path, offset, limit = re.match(r"`(.+)` \(Read: offset (\d+), limit (\d+)\)$", found).groups()
+            lines = Path(rights.SKILL, path).read_text(encoding="utf-8").splitlines()
+            return "\n".join(lines[int(offset) - 1:int(offset) - 1 + int(limit)])
+        finish = review._finish_parts()
+        for found, first, inside, outside in (
+                (plan.part("3-spec", "## Gate G2", "## Showing it"), "## Gate G2", "Открой только названные файлы", "## Showing"),
+                (plan.part("4-plan", "## The ticket file", "## Gate G3"), "## The ticket", "Полная проверка", "## Gate G3"),
+                (finish["report"], "## 2.", "# <Название проекта> — что осталось", "## 5."),
+                (finish["memory"], "## Moment 3", "", "## Moment 4"), (finish["adr"], "## Moment 4", "", "## On resume"),
+                (finish["skeleton"], "## Which file", "shopfloor:start", "# Phase 0"),
+                (plan.part("8-final", "**Then compare", "**Not confirmed"), "**Then compare", "**drift**", "**Not confirmed"),
+                (plan.part("6-review", "## Point review", "## The whole-branch"), "## Point", "## What blocks", "## The whole"),
+                (plan.part("6-review", "## What blocks"), "## What blocks", "## The whole-branch", "## Point")):
+            with self.subTest(found):
+                self.assertTrue(text(found).startswith(first))
+                self.assertIn(inside, text(found))
+                self.assertNotIn(outside, text(found))
+        with self.assertRaises(ValueError):
+            plan.part("4-plan", "## Нет такого")
 
     def test_the_four_questions_are_on_the_screen_together(self):
         self.assertIn("Где хранить", self.begin([ask_user(*FOUR), end()]))

@@ -27,6 +27,15 @@ OWN = {"claude": {"version": "2.1.330", "choices": True, "session": "fake-sessio
        "dsh": {"version": "0.2.2-rc.1", "choices": False, "session": None, "usd": None}}
 
 
+def usage_of(inp, out=0):
+    """Расход в форме Claude Code: все четыре поля есть всегда."""
+    return dict(dict.fromkeys(claude.TOKEN_FIELDS, 0), input_tokens=inp, output_tokens=out)
+
+
+def model_usage(inp, out=0):
+    return dict(dict.fromkeys(claude.MODEL_FIELDS, 0), inputTokens=inp, outputTokens=out)
+
+
 class Tty(io.StringIO):
     def isatty(self):
         return True
@@ -448,7 +457,7 @@ class Subagents(Case):
                 self.assertTrue(ide_fakes.dies(row["child"]))
 
     def test_a_forbidden_model_in_the_total_is_not_a_done_task_and_keeps_the_bill(self):
-        usage = {SONNET: {"inputTokens": 5}, OPUS: {"inputTokens": 6}}
+        usage = {SONNET: model_usage(5), OPUS: model_usage(6)}
         outcome = self.run_task(steps=[{"result": {"modelUsage": usage, "total_cost_usd": 0.4}}])
         self.assertEqual((outcome.ended, outcome.reply), ("crash", None))
         self.assertIn(OPUS, outcome.text)
@@ -456,16 +465,28 @@ class Subagents(Case):
 
     def test_the_total_of_a_resumed_session_counts_only_the_new_launch(self):
         def spent(total, before, seen=30, **result):
-            said_now = {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": seen}}}
+            said_now = {"type": "assistant", "message": {"id": "m1", "usage": usage_of(seen)}}
             last = dict({"type": "result", "subtype": "success", "total_cost_usd": total / 100,
-                         "modelUsage": {SONNET: {"inputTokens": total}}}, **result)
+                         "modelUsage": {SONNET: model_usage(total)}}, **result)
             usage = claude.Claude().outcome([said_now, said_now, last], claude.Usage(before, before / 100)).usage
             return usage.tokens, round(usage.usd, 6)
         self.assertEqual(spent(100, 0), (100, 1.0))
         self.assertEqual(spent(100, 60), (40, 0.4))                    # 2.1.277 и новее: прежнее внутри итога
         self.assertEqual(spent(35, 60), (35, 0.35))                    # старая версия или прежний итог не сохранился
         self.assertEqual(spent(80, 60), (80, 0.8))                     # осталось бы меньше увиденного — не вычитаем
-        self.assertEqual(spent(100, 60, modelUsage=None, usage={"input_tokens": 50}), (50, 1.0))    # `usage` — только ход
+        self.assertEqual(spent(100, 60, modelUsage=None, usage=usage_of(50)), (50, 1.0))    # `usage` — только ход
+
+    def test_a_renamed_usage_field_is_no_data_and_not_a_smaller_number(self):
+        full, renamed = model_usage(5, 6), {"inputTokens": 5, "outputTokens": 6, "cacheReadTokens": 900, "cacheCreationInputTokens": 0}
+        for models, tokens in (({SONNET: full}, 11), ({SONNET: dict(full, cacheReadInputTokens=None)}, 11),
+                               ({SONNET: renamed}, None), ({SONNET: full, "claude-haiku-x": renamed}, None),
+                               ({SONNET: dict(full, inputTokens="5")}, None)):
+            with self.subTest(models):
+                usage = claude.Claude().usage({"type": "result", "modelUsage": models, "total_cost_usd": 0.1})
+                self.assertEqual((usage.tokens, usage.usd), (tokens, 0.1))
+        said_now = {"type": "assistant", "message": {"id": "m1", "usage": usage_of(30)}}
+        last = {"type": "result", "subtype": "success", "modelUsage": {SONNET: renamed}}
+        self.assertIsNone(claude.Claude().outcome([said_now, last]).usage.tokens)      # и не сумма по сообщениям: она меньше
 
     def test_denied_and_ordinary_subagents_let_the_session_finish(self):
         outcome = self.session(call(subagent_type="fork"), returned("Error: x", error=True), call(ident="toolu_2"),
@@ -748,7 +769,7 @@ class Results(Case):
     def test_usage_is_summed_over_the_models_of_the_session(self):
         models = {"claude-sonnet-x": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 300,
                                       "cacheCreationInputTokens": 4000, "costUSD": 0.2},
-                  "claude-haiku-x": {"inputTokens": 1, "outputTokens": 2, "costUSD": 0.01}}
+                  "claude-haiku-x": dict(model_usage(1, 2), costUSD=0.01)}
         outcome = self.run_task(steps=[{"result": {"modelUsage": models, "total_cost_usd": 0.21}}])
         self.assertEqual((outcome.usage.tokens, outcome.usage.usd), (4333, 0.21))
 
@@ -824,7 +845,7 @@ class Results(Case):
 # фоновый субагент и `result` хода, пока он работает: числа в нём — ещё не итог
 STARTED = {"system": {"subtype": "task_started", "task_type": "local_agent", "task_id": "a1"}}
 ENDED = {"system": {"subtype": "task_notification", "task_id": "a1", "status": "completed"}}
-EARLY = {"total_cost_usd": 0.01, "modelUsage": {"claude-haiku-x": {"inputTokens": 9}}}
+EARLY = {"total_cost_usd": 0.01, "modelUsage": {"claude-haiku-x": model_usage(9)}}
 INTERIM = {"result": EARLY}
 SAID = {"say": "дальше"}
 
@@ -890,7 +911,7 @@ class Turns(Case):
 
     def test_the_turn_about_an_old_task_is_not_the_end_of_a_resumed_session(self):
         self.short()
-        real = dict(NOTHING["result"], usage={"input_tokens": 5}, total_cost_usd=0.1)
+        real = dict(NOTHING["result"], usage=usage_of(5), total_cost_usd=0.1)
         for name, early in (("notification", [STALE, {"result": real}]), ("empty", [NOTHING])):
             with self.subTest(name):
                 human = Human("да")
@@ -971,8 +992,8 @@ class Timing(Case):
         self.assertEqual(len(self.fake.calls("interrupted")), 1)
 
     def test_a_killed_turn_keeps_the_tokens_already_reported(self):
-        message = {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 5}, "content": []}
-        other = {"id": "m2", "usage": {"input_tokens": 7}, "content": []}
+        message = {"id": "m1", "usage": usage_of(100, 5), "content": []}
+        other = {"id": "m2", "usage": usage_of(7), "content": []}
         with mock.patch.object(claude, "TIME_LIMIT", 3), mock.patch.object(claude, "GRACE", 0.3), \
                 mock.patch.object(claude, "CLOSE_WAIT", 0.3):
             outcome = self.run_task(steps=[{"assistant": message}, {"assistant": message}, {"assistant": other},

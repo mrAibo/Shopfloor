@@ -219,7 +219,8 @@ for step in steps:
         emit(type="result", **dict({"subtype": "error_during_execution", "is_error": True, "session_id": SESSION}, **value))
     elif kind == "result":
         event = {"subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.5,
-                 "result": "STATUS: DONE\nFILES: a.py", "usage": {"input_tokens": 3, "output_tokens": 4}}
+                 "result": "STATUS: DONE\nFILES: a.py", "usage": {"input_tokens": 3, "output_tokens": 4,
+                                                                    "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}
         event.update(value)
         emit(type="result", **{k: v for k, v in event.items() if v is not None})
     elif kind == "exit":
