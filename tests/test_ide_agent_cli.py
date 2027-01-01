@@ -92,6 +92,12 @@ class Parser(unittest.TestCase):
                 agent.parser().parse_args(argv[2:])            # непонятная парсеру команда — SystemExit
         self.assertNotRegex(text, r"[A-Za-z]:\\|/home/|/Users/|\?t=|token=")
 
+    def test_a_card_is_printed_whole(self):
+        command = "Агент просит Bash: cd tmp && " + "x" * 400 + " && rm -rf build"
+        text = "\n".join(agent.card_lines({"card": 8, "question": command + "\nудаляет файлы", "todo": "нажми"}))
+        self.assertIn(command, text)
+        self.assertIn("удаляет файлы", text)
+
     def test_every_name_of_a_ban_is_a_command_and_the_client_decides_nothing(self):
         self.assertEqual(set(agent.TRAPS), set(agent_door.HUMAN_ONLY))
         for name in agent.TRAPS:
