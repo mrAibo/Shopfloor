@@ -108,7 +108,8 @@ def act(project, name, **data):
 # ── вид ────────────────────────────────────────────────────────────────────
 
 def card_lines(card, head=ui.CLI_CARD_LINE):
-    out = [head % (card["card"], short(str(card["question"]).split("\n")[0]))]
+    # вопрос целиком: по обрезанной команде агент советовал бы человеку вслепую
+    out = [head % (card["card"], str(card["question"]).strip().replace("\n", "\n    "))]
     labels = [o.get("label") for o in card.get("options") or [] if isinstance(o, dict) and o.get("label")]
     if labels and card.get("type") != "form":
         out.append(ui.CLI_OPTIONS % " | ".join(labels))

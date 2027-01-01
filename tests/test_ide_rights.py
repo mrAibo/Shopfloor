@@ -279,6 +279,17 @@ class Live(Case):
                    auto=True, scratch=str(self.scratch))
         self.table("ask", ["rm %s/a.txt" % scratch], auto=False, scratch=str(self.scratch))
 
+    @unittest.skipIf(sys.platform == "darwin", "у BSD sed после -i идёт суффикс: там всегда вопрос")
+    def test_a_plain_replacement_in_the_own_scratch_folder_is_not_asked_about(self):
+        file, kw = self.scratch.as_posix() + "/a.txt", dict(auto=True, scratch=str(self.scratch))
+        self.table("allow", ["sed -i 's/key=(-x\\[1\\], x\\[0\\])/key=-x[1]/' " + file, "sed -i -E 's/a+/b/g' " + file,
+                             "cd %s && sed -i 's/a/b/' a.txt" % self.scratch.as_posix()], **kw)
+        self.table("ask", ["sed -i 's/a/b/' src/app.py", "sed -i 's/a/b/' %s src/app.py" % file, "sed -i 's/a/b/e' " + file,
+                           "sed -i 's/a/b/w out' " + file, "sed -i 's/a/b/;1e id' " + file, "sed -i.bak 's/a/b/' " + file,
+                           "sed -i -f x.sed " + file, "sed -i 's/a/b/' %s/../other.txt" % self.scratch.as_posix()],
+                   roles=("executor",), **kw)
+        self.table("ask", ["sed -i 's/a/b/' " + file], auto=False, scratch=str(self.scratch))
+
     def test_auto_judges_a_full_path_in_code_by_its_place(self):
         project, scratch, other = self.project.as_posix(), self.scratch.as_posix(), (self.top / "other").as_posix()
         kw = dict(auto=True, scratch=str(self.scratch))

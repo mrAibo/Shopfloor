@@ -297,7 +297,7 @@ You can also drive Studio from a chat with an agent that has a terminal (Claude 
 
 “Start build” and “Continue” after a stop are also pressed by you. The agent may answer ordinary questions of the planning model only if you switch on “Агент отвечает на вопросы” in the window; it is off at every start, and the feed shows that the agent answered. Details: `docs/ide/agent.md`.
 
-**Not done:** a live run with the real Claude Code and `claude` has not been made; the end-to-end test uses a fake Claude, not a live run. Choosing the model with a button and a second model for checking are not built.
+**Checked live:** one small build on Windows, from task to hand-over, with Claude Code as the agent. There were no live runs with Codex or OpenCode, or on Linux and macOS. **Not done:** choosing the model with a button and a second model for checking are not built.
 
 ### What Studio needs
 
@@ -761,7 +761,7 @@ The agent reads the `phases/` files one at a time, only when the matching phase 
 
 It's all plain markdown. You can open it and read it: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-The test suite has <!-- tests:count -->2308<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
+The test suite has <!-- tests:count -->2310<!-- /tests:count --> `unittest` tests (`python3 -m unittest discover -s tests`); the number is filled in by `skills/shopfloor/tools/test_count.py --write`.
 
 ---
 

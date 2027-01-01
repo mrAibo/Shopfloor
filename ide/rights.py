@@ -990,6 +990,9 @@ def _find(ctx, args):
     return _worst(found)
 
 
+SED_REPLACE = r"s/(?:[^/\\\n]|\\.)+/(?:[^/\\\n]|\\.)*/[gI0-9]*"     # без флагов e и w: они запускают и пишут
+
+
 def _sed(ctx, args):
     flags = [a for a in args if a.startswith("-")]
     rest = [a for a in args if not a.startswith("-")]
@@ -998,6 +1001,10 @@ def _sed(ctx, args):
     inplace = any(re.match(r"-[a-zA-Z]*i|--in-place", a) for a in flags)
     printing = ("-n" in flags and set(flags) <= {"-n", "-E", "-r"} and rest
                 and re.fullmatch(shell.SED_PRINT, rest[0]))
+    # замена в своей временной папке: пишет только названные файлы. BSD sed (macOS) после -i ждёт суффикс — там спросим
+    if ctx.scene.auto and sys.platform != "darwin" and "-i" in flags and set(flags) <= {"-i", "-E", "-r"} and files \
+            and re.fullmatch(SED_REPLACE, rest[0]) and all(_scratched(ctx, _full(f, ctx.cwd)[1]) for f in files):
+        return _worst([_mentions(rest[0])] + [_write(ctx, f) for f in files])
     found = [_ask("sed -i меняет файлы")] + [_write(ctx, f) for f in files] if inplace else [
         _operand(ctx, f) for f in files]
     if printing and not inplace:

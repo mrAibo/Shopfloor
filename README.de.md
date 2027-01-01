@@ -296,7 +296,7 @@ Du kannst Studio auch aus einem Chat mit einem Agenten steuern, der ein Terminal
 
 „Bau starten“ und „Fortsetzen“ nach einem Stopp drückst ebenfalls du. Gewöhnliche Fragen des Planungsmodells beantwortet der Agent nur, wenn du im Fenster „Агент отвечает на вопросы“ einschaltest; bei jedem Start ist es aus, und der Verlauf zeigt, dass der Agent geantwortet hat. Details: `docs/ide/agent.md`.
 
-**Nicht fertig:** Ein Live-Lauf mit dem echten Claude Code und `claude` wurde nicht gemacht; der Ende-zu-Ende-Test nutzt ein falsches Claude und ist kein Live-Lauf. Die Modellwahl per Knopf und ein zweites Modell zur Prüfung sind nicht gebaut.
+**Live geprüft:** ein kleiner Bau unter Windows, von der Aufgabe bis zur Übergabe, mit Claude Code als Agent. Mit Codex und OpenCode sowie unter Linux und macOS gab es keine Live-Läufe. **Nicht fertig:** Die Modellwahl per Knopf und ein zweites Modell zur Prüfung sind nicht gebaut.
 
 ### Was Studio braucht
 
@@ -760,7 +760,7 @@ Der Agent liest die Dateien in `phases/` einzeln und erst, wenn die passende Pha
 
 Alles ist schlichtes Markdown. Du kannst es öffnen und lesen: [skills/shopfloor/SKILL.md](skills/shopfloor/SKILL.md).
 
-Die Testsuite hat <!-- tests:count -->2308<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
+Die Testsuite hat <!-- tests:count -->2310<!-- /tests:count --> `unittest`-Tests (`python3 -m unittest discover -s tests`); die Zahl trägt `skills/shopfloor/tools/test_count.py --write` ein.
 
 ---
 
